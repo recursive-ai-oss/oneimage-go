@@ -8,7 +8,9 @@
 !/go.mod
 !/*.go
 !/internal
+!/text
 !/web
+!/psd
 !/testdata
 !/bench
 !/tools

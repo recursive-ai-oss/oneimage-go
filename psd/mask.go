@@ -1,0 +1,145 @@
+package psd
+
+import (
+	"image"
+
+	"recursiveai.org/go/oneimage"
+)
+
+// maskPlane converts a decoded mask plane (document depth) to 8-bit values.
+func maskPlane(plane []byte, n, depth int) []byte {
+	out := make([]byte, n)
+	switch sampleDepth(depth) {
+	case 8:
+		copy(out, plane)
+	case 16:
+		for i := range out {
+			v := uint32(plane[i*2])<<8 | uint32(plane[i*2+1])
+			out[i] = uint8((v*255 + 32767) / 65535)
+		}
+	default:
+		for i := range out {
+			out[i] = uint8(clamp01(f32at(plane, i))*255 + 0.5)
+		}
+	}
+	return out
+}
+
+// readMask attaches the layer's raster mask, with a vector mask folded in
+// (the path rasterised with the non-zero rule and multiplied).
+func (f *File) readMask(l oneimage.Layer, rec *rawLayer, p *parsed, c *readConfig, st *layerState) error {
+	mh, ok := parseMaskHeader(rec.maskData)
+	var user, real *rawChan
+	for i := range rec.chans {
+		switch rec.chans[i].id {
+		case -2:
+			if user == nil {
+				user = &rec.chans[i]
+			}
+		case -3:
+			if real == nil {
+				real = &rec.chans[i]
+			}
+		}
+	}
+	vm := rec.block("vmsk")
+	if vm == nil {
+		vm = rec.block("vsms")
+	}
+	if !ok || (user == nil && real == nil) {
+		if vm == nil {
+			return nil
+		}
+		ok = false
+	}
+	var raster *oneimage.LayerMask
+	rect, def, flags := mh.rect, mh.def, mh.flags
+	src := user
+	if mh.hasReal && real != nil {
+		rect, def, flags, src = mh.realRect, mh.realDef, mh.realFlags, real
+	}
+	st.maskFlags = flags
+	if ok && src != nil {
+		var plane []byte
+		var err error
+		w, h := rect.Dx(), rect.Dy()
+		if w > 0 && h > 0 {
+			if err = c.ilim.CheckFrame(Name, w, h); err != nil {
+				return err
+			}
+			plane, err = channelPlane(*src, w, h, p.hdr.depth, p.hdr.large, c.lim, c.ilim)
+			if err != nil {
+				return err
+			}
+		}
+		m, err := oneimage.NewLayerMask(rect, def == 255)
+		if err != nil {
+			return err
+		}
+		if plane != nil {
+			vals := maskPlane(plane, w*h, p.hdr.depth)
+			_ = m.Edit(func(pm *oneimage.Pixmap) error {
+				for y := 0; y < h; y++ {
+					copy(pm.Pix8[y*pm.Stride:y*pm.Stride+w], vals[y*w:(y+1)*w])
+				}
+				return nil
+			})
+		}
+		m.SetOutsideValue(def)
+		m.SetEnabled(flags&2 == 0)
+		_ = m.SetDensity(float64(mh.density) / 255)
+		_ = m.SetFeather(min(max(mh.feather, 0), 1000))
+		raster = m
+	}
+	if vm != nil && flags&8 == 0 || vm != nil && raster == nil {
+		area := image.Rect(rec.left, rec.top, max(rec.right, rec.left), max(rec.bottom, rec.top))
+		if area.Empty() {
+			area = f.doc.Bounds()
+		}
+		if vec, ok := vectorRaster(vm.Data, area, f.doc.Width(), f.doc.Height()); ok {
+			st.vectorMask = true
+			if raster == nil {
+				m, err := oneimage.NewLayerMaskFromImage(vec, area.Min.X, area.Min.Y)
+				if err != nil {
+					return err
+				}
+				raster = m
+			} else {
+				raster = multiplyMasks(raster, vec, area)
+			}
+		}
+	}
+	if vm != nil && flags&8 != 0 && raster != nil {
+		// the raster is already the rendered path; remember it for writing
+		st.vectorMask = true
+	}
+	if raster == nil {
+		return nil
+	}
+	return l.SetMask(raster)
+}
+
+// multiplyMasks returns a mask over area: the raster mask's value (inside or
+// outside its pixels) times the vector coverage.
+func multiplyMasks(m *oneimage.LayerMask, vec *image.Gray, area image.Rectangle) *oneimage.LayerMask {
+	out, _ := oneimage.NewLayerMask(area, false)
+	mp, off := m.Pixels(), m.Offset()
+	_ = out.Edit(func(pm *oneimage.Pixmap) error {
+		for y := 0; y < area.Dy(); y++ {
+			for x := 0; x < area.Dx(); x++ {
+				ux, uy := area.Min.X+x-off.X, area.Min.Y+y-off.Y
+				uv := m.OutsideValue()
+				if ux >= 0 && uy >= 0 && ux < mp.Rect.Dx() && uy < mp.Rect.Dy() {
+					uv = mp.Pix8[uy*mp.Stride+ux]
+				}
+				vv := vec.Pix[y*vec.Stride+x]
+				pm.Pix8[y*pm.Stride+x] = uint8((int(uv)*int(vv) + 127) / 255)
+			}
+		}
+		return nil
+	})
+	out.SetEnabled(m.Enabled())
+	_ = out.SetDensity(m.Density())
+	_ = out.SetFeather(m.Feather())
+	return out
+}

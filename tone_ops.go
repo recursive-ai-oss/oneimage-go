@@ -34,9 +34,25 @@ func BrightnessContrast(brightness, contrast float64, opts ...OpOption) Op {
 			}
 			return out / 255
 		}
+	case BrightnessPhotoshopSmooth:
+		// Photoshop's current mode bends the tone curve: a quadratic bow for
+		// brightness, then a soft contrast slope about the middle (the legacy
+		// slope to the power 0.2). An approximation fitted to stored
+		// composites; the exact curve is not published.
+		c8 := math.Trunc(contrast * 255)
+		var k float64
+		if contrast >= 0 {
+			k = 255 / (255 - c8)
+		} else {
+			k = (255 + c8) / 255
+		}
+		slope := math.Pow(k, 0.2)
+		f = func(v float64) float64 {
+			v = math.Min(math.Max(v, 0), 1)
+			v += 1.7 * brightness * v * (1 - v)
+			return (v-0.5)*slope + 0.5
+		}
 	default:
-		// BrightnessPhotoshopSmooth shares the linear formula: its exact curve
-		// is not published.
 		k := math.Tan((math.Min(contrast, 0.9999) + 1) * math.Pi / 4)
 		f = func(v float64) float64 { return (v-0.5)*k + 0.5 + brightness }
 	}

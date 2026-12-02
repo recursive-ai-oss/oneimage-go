@@ -1,0 +1,315 @@
+package psd
+
+import (
+	"encoding/binary"
+	"errors"
+	"image"
+	"io"
+
+	"recursiveai.org/go/oneimage"
+)
+
+func image16rect(w, h int) image.Rectangle { return image.Rect(0, 0, w, h) }
+
+// Details are the facts of a PSD or PSB file, carried as
+// [oneimage.Image.Details] and [oneimage.Info.Details].
+type Details struct {
+	// ColorMode is the document's colour mode.
+	ColorMode ColorMode
+	// SourceBitDepth is the stored bit depth: 1, 8, 16 or 32.
+	SourceBitDepth int
+	// Large reports a PSB (8-byte lengths, up to 300,000 pixels a side).
+	Large bool
+	// Channels is the number of channels the header declares.
+	Channels int
+	// Profile is the embedded ICC profile when it parses as one, else nil.
+	Profile []byte
+}
+
+// validProfile returns b when it is the readable CMYK or Lab profile of a
+// file in that colour mode. The source profile is the one the colour
+// conversion needs; an RGB or gray file's embedded profile stays in the
+// metadata only.
+func validProfile(mode ColorMode, b []byte) []byte {
+	if b == nil || (mode != ModeCMYK && mode != ModeLab) {
+		return nil
+	}
+	if _, err := oneimage.ParseProfile(b); err != nil {
+		return nil
+	}
+	return b
+}
+
+// errNoComposite says the merged image section is missing or too short; the
+// layers then stand in for it.
+var errNoComposite = errors.New("psd: no usable merged image")
+
+// The format the package registers: the default limits, white matte removed
+// from a merged image with transparency.
+func init() { oneimage.RegisterFormat(NewFormat(Limits{}, true)) }
+
+// NewFormat returns the PSD format for registries of your own
+// ([oneimage.NewRegistry]). lim bounds the reader (zero fields are the
+// defaults). unmatte removes the white matte Photoshop blends a merged
+// image's transparency with, so the result has straight alpha; false returns
+// the stored samples with that alpha.
+func NewFormat(lim Limits, unmatte bool) oneimage.Format {
+	return oneimage.Format{
+		Name:       Name,
+		MIMEType:   "image/vnd.adobe.photoshop",
+		Extensions: []string{".psd", ".psb"},
+		Sniff:      sniff,
+		Decoder:    Decoder{Limits: lim, KeepMatte: !unmatte},
+		Encoder:    encoder{},
+	}
+}
+
+func sniff(head []byte) bool {
+	return len(head) >= 6 && string(head[:4]) == "8BPS" && head[4] == 0 && (head[5] == 1 || head[5] == 2)
+}
+
+// Decoder reads the merged image of a PSD or PSB. Its zero value uses the
+// default limits and removes the white matte.
+type Decoder struct {
+	// Limits bound the reader; zero fields are the defaults.
+	Limits Limits
+	// KeepMatte returns the stored samples of a merged image with
+	// transparency (colours blended with white) instead of straight colours.
+	KeepMatte bool
+}
+
+// Capabilities reports none: the whole merged image is decoded.
+func (Decoder) Capabilities() oneimage.Capabilities { return 0 }
+
+func (d Decoder) Identify(data []byte, lim oneimage.Limits) (oneimage.Info, error) {
+	lim = lim.Resolved()
+	p, err := parseContainer(data, d.Limits.Resolved(), lim, false)
+	if err != nil {
+		return oneimage.Info{}, err
+	}
+	depth := 8
+	if p.hdr.depth == 16 {
+		depth = 16
+	}
+	if p.hdr.mode == ModeLab && p.hdr.depth == 32 {
+		depth = 8
+	}
+	alpha := p.alphaFirst && p.hdr.channels > baseChannels(p.hdr.mode) && p.hdr.mode != ModeBitmap
+	icc := iccOf(p.resources)
+	return oneimage.Info{Format: Name, Width: p.hdr.w, Height: p.hdr.h, Frames: 1, BitDepth: depth, HasAlpha: alpha,
+		HasICC: len(icc) > 0, Metadata: oneimage.Metadata{ICC: icc},
+		Details: &Details{ColorMode: p.hdr.mode, SourceBitDepth: p.hdr.depth, Large: p.hdr.large, Channels: p.hdr.channels,
+			Profile: validProfile(p.hdr.mode, icc)}}, nil
+}
+
+// iccOf returns the ICC profile resource (id 1039).
+func iccOf(rs []Resource) []byte {
+	for _, r := range rs {
+		if r.ID == 1039 && len(r.Data) > 0 {
+			return r.Data
+		}
+	}
+	return nil
+}
+
+// xmpOf, exifOf return the XMP (1060) and Exif (1058) resources.
+func resourceData(rs []Resource, id int) []byte {
+	for _, r := range rs {
+		if r.ID == id && len(r.Data) > 0 {
+			return r.Data
+		}
+	}
+	return nil
+}
+
+func (d Decoder) Decode(data []byte, req *oneimage.DecodeRequest) (*oneimage.Image, error) {
+	var lim oneimage.Limits
+	if req != nil {
+		lim = req.Limits
+	}
+	lim = lim.Resolved()
+	p, err := parseContainer(data, d.Limits.Resolved(), lim, false)
+	if err != nil {
+		return nil, err
+	}
+	s, err := p.mergedSamples(d.Limits.Resolved(), lim)
+	if errors.Is(err, errNoComposite) {
+		return d.fromLayers(data, lim)
+	}
+	if err != nil {
+		return nil, err
+	}
+	s.profile = cmykProfile(p.resources)
+	pm, err := s.pixmap(false, !d.KeepMatte)
+	if err != nil {
+		return nil, err
+	}
+	img := &oneimage.Image{Format: Name, Frames: []oneimage.Frame{{Image: pm}},
+		Details: &Details{ColorMode: p.hdr.mode, SourceBitDepth: p.hdr.depth, Large: p.hdr.large, Channels: p.hdr.channels,
+			Profile: validProfile(p.hdr.mode, iccOf(p.resources))}}
+	img.Metadata.ICC = iccOf(p.resources)
+	img.Metadata.XMP = resourceData(p.resources, 1060)
+	img.Metadata.Exif = exifTIFF(resourceData(p.resources, 1058))
+	return img, nil
+}
+
+// exifTIFF returns the TIFF stream of an Exif resource (which holds it bare,
+// or after the "Exif\0\0" prefix).
+func exifTIFF(b []byte) []byte {
+	if len(b) >= 6 && string(b[:4]) == "Exif" {
+		b = b[6:]
+	}
+	if len(b) >= 4 && (string(b[:2]) == "II" || string(b[:2]) == "MM") {
+		return b
+	}
+	return nil
+}
+
+// cmykProfile returns the embedded profile when it is a CMYK profile.
+func cmykProfile(rs []Resource) *oneimage.Profile {
+	b := iccOf(rs)
+	if b == nil {
+		return nil
+	}
+	pr, err := oneimage.ParseProfile(b)
+	if err != nil || pr.Model() != oneimage.CMYK {
+		return nil
+	}
+	return pr
+}
+
+// fromLayers renders the layered document when the file has no merged image.
+func (d Decoder) fromLayers(data []byte, lim oneimage.Limits) (*oneimage.Image, error) {
+	f, err := Load(data, WithLimits(d.Limits), WithImageLimits(lim))
+	if err != nil {
+		return nil, err
+	}
+	if f.doc.Root().Len() == 0 {
+		return nil, fmtErr("the file has no merged image and no layers")
+	}
+	img, err := f.doc.Render()
+	if err != nil {
+		return nil, err
+	}
+	img.Format = Name
+	img.Details = &Details{ColorMode: f.mode, SourceBitDepth: f.depth, Large: f.large, Profile: f.profile}
+	img.Metadata.ICC = f.profile
+	return img, nil
+}
+
+// mergedSamples decodes the image data section: the colour channels and,
+// for a negative layer count, the transparency channel.
+func (p *parsed) mergedSamples(lim Limits, ilim oneimage.Limits) (*samples, error) {
+	h := p.hdr
+	base := baseChannels(h.mode)
+	if h.channels < base {
+		return nil, fmtErr("the header declares %d channels, fewer than the colour mode needs", h.channels)
+	}
+	need := base
+	hasAlpha := p.alphaFirst && h.channels > base && h.mode != ModeBitmap
+	if hasAlpha {
+		need++
+	}
+	d := p.image
+	if len(d) < 2 {
+		return nil, errNoComposite
+	}
+	code := int(binary.BigEndian.Uint16(d))
+	d = d[2:]
+	rb := rowBytes(h.w, h.depth)
+	plane := int64(rb) * int64(h.h)
+	if plane > lim.MaxChannelBytes {
+		return nil, limitErr("channel bytes", plane, lim.MaxChannelBytes)
+	}
+	if plane*int64(need) > lim.MaxDecodedChannelBytes {
+		return nil, limitErr("decoded channel bytes", plane*int64(need), lim.MaxDecodedChannelBytes)
+	}
+	if err := ilim.CheckFrameBytes(Name, h.w, h.h, need*max(h.depth/8, 1)); err != nil {
+		return nil, err
+	}
+	big := int64(h.w)*int64(h.h) >= 1<<18
+	var planes [][]byte
+	var err error
+	switch code {
+	case 0:
+		if int64(len(d)) < plane*int64(need) {
+			return nil, errNoComposite
+		}
+		for c := 0; c < need; c++ {
+			planes = append(planes, d[int64(c)*plane:int64(c+1)*plane:int64(c+1)*plane])
+		}
+	case 1:
+		cs := 2
+		if h.large {
+			cs = 4
+		}
+		rows := int64(h.channels) * int64(h.h)
+		if int64(len(d)) < rows*int64(cs) {
+			return nil, fmtErr("the run-length image data ends inside its row counts")
+		}
+		pos := rows * int64(cs)
+		starts := make([]int64, need+1)
+		starts[0] = pos
+		for c := 0; c < need; c++ {
+			for y := 0; y < h.h; y++ {
+				i := int64(c*h.h+y) * int64(cs)
+				var n int64
+				if h.large {
+					n = int64(binary.BigEndian.Uint32(d[i:]))
+				} else {
+					n = int64(binary.BigEndian.Uint16(d[i:]))
+				}
+				pos += n
+				if pos > int64(len(d)) {
+					return nil, fmtErr("a run-length row runs past the image data")
+				}
+			}
+			starts[c+1] = pos
+		}
+		planes, err = decodePlanes(need, big, func(c int) ([]byte, error) {
+			out := make([]byte, plane)
+			cp := starts[c]
+			for y := 0; y < h.h; y++ {
+				i := int64(c*h.h+y) * int64(cs)
+				var n int64
+				if h.large {
+					n = int64(binary.BigEndian.Uint32(d[i:]))
+				} else {
+					n = int64(binary.BigEndian.Uint16(d[i:]))
+				}
+				if err := unpackBits(out[int64(y)*int64(rb):int64(y+1)*int64(rb)], d[cp:cp+n]); err != nil {
+					return nil, err
+				}
+				cp += n
+			}
+			return out, nil
+		})
+		if err != nil {
+			return nil, err
+		}
+	case 2, 3:
+		all := make([]byte, plane*int64(need))
+		if err := inflateExact(all, d, ilim.MaxExpansionRatio); err != nil {
+			return nil, err
+		}
+		for c := 0; c < need; c++ {
+			pl := all[int64(c)*plane : int64(c+1)*plane : int64(c+1)*plane]
+			if code == 3 {
+				undoPrediction(pl, h.w, h.h, h.depth)
+			}
+			planes = append(planes, pl)
+		}
+	default:
+		return nil, fmtErr("unknown compression code %d", code)
+	}
+	s := &samples{mode: h.mode, depth: h.depth, w: h.w, h: h.h, ch: planes[:base], palette: p.colorData}
+	if hasAlpha {
+		s.alpha = planes[base]
+	}
+	if h.mode == ModeIndexed && len(p.colorData) != 768 {
+		return nil, fmtErr("an indexed document needs a 768-byte palette")
+	}
+	return s, nil
+}
+
+var _ io.Reader
