@@ -41,6 +41,7 @@ type Param struct {
 // list of identity operations, returns img itself. Errors carry the failing
 // operation's name and match [ErrOperation], [ErrLimit] or [ErrUnsupported].
 func Apply(img *Image, ops ...Op) (*Image, error) {
+	ops = opFuse(ops)
 	for _, op := range ops {
 		out, err := op.Apply(img)
 		if err != nil {
@@ -405,6 +406,10 @@ type opConfig struct {
 	edge       Edge
 	noExpand   bool
 	limits     Limits
+	// linearSet and edgeSet record that the caller chose the space or the edge
+	// mode, so an operation whose default differs from the zero value can tell.
+	linearSet, edgeSet bool
+	x                  opExtra
 }
 
 // OpOption adjusts an operation built by a constructor such as [Resize] or
@@ -438,7 +443,9 @@ func WithUpscale(on bool) OpOption { return func(c *opConfig) { c.noUpscale = !o
 // WithLinear chooses the space resampling and interpolation work in: true
 // (the default) converts sRGB-encoded colour to linear light and back, false
 // works on the stored values. Alpha is always premultiplied for the maths.
-func WithLinear(on bool) OpOption { return func(c *opConfig) { c.stored = !on } }
+func WithLinear(on bool) OpOption {
+	return func(c *opConfig) { c.stored, c.linearSet = !on, true }
+}
 
 // WithBackground sets the colour of areas the result has no source for
 // (canvas padding, the corners of a rotated image). The default is
@@ -448,7 +455,7 @@ func WithBackground(c color.Color) OpOption { return func(o *opConfig) { o.backg
 
 // WithEdge selects what samples outside the source see (default
 // [EdgeConstant]).
-func WithEdge(e Edge) OpOption { return func(c *opConfig) { c.edge = e } }
+func WithEdge(e Edge) OpOption { return func(c *opConfig) { c.edge, c.edgeSet = e, true } }
 
 // WithExpand chooses whether a transform grows the canvas to hold the whole
 // transformed image (the default) or keeps the source size.
