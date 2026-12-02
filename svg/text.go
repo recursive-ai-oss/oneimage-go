@@ -364,15 +364,14 @@ func (r *renderer) faceList(ts *textStyle, size float64) []*text.Font {
 
 // tchar is one character of a text element with the style it is drawn in.
 type tchar struct {
-	r        rune
-	st       *style
-	el       *node
-	x, y     float64 // absolute position, NaN when none
-	dx, dy   float64
-	rot      float64 // degrees; NaN when unset
-	path     *node   // textPath element it sits in
-	hidden   bool
-	startRun bool // begins a new text chunk
+	r      rune
+	st     *style
+	el     *node
+	x, y   float64 // absolute position, NaN when none
+	dx, dy float64
+	rot    float64 // degrees; NaN when unset
+	path   *node   // textPath element it sits in
+	hidden bool
 }
 
 // glyphGroup is the outline of consecutive glyphs sharing a style.
@@ -405,7 +404,6 @@ type textCollector struct {
 	vp     [2]float64
 	lastSp bool // the last collected character was a collapsible space
 	err    error
-	depth  int
 }
 
 type listSpec struct {
@@ -584,7 +582,6 @@ type placed struct {
 	hasOut   bool
 	x, y     float64 // pen position, filled by layout
 	rot      float64
-	skip     bool
 	vertical bool
 	sideways bool
 	xs       float64 // horizontal glyph scale from textLength; 0 means 1

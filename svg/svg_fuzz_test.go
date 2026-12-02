@@ -3,6 +3,7 @@ package svg
 import (
 	"bytes"
 	"errors"
+	"os"
 	"testing"
 
 	"recursiveai.org/go/oneimage"
@@ -98,6 +99,45 @@ func FuzzDocument(f *testing.F) {
 			return
 		}
 		b, err := d.Render(w, h)
+		if err != nil || !bytes.Equal(a.Pix8, b.Pix8) {
+			t.Fatalf("rendering twice differs (err %v)", err)
+		}
+	})
+}
+
+// FuzzText wraps random attribute values and character data in a text element,
+// drawn with the test fonts: no panic, no hang, and the same pixels twice.
+func FuzzText(f *testing.F) {
+	f.Add("text-anchor=\"middle\" dx=\"-3 2\" rotate=\"10 20\"", "Box<tspan y=\"20\" fill=\"red\">es</tspan>")
+	f.Add("writing-mode=\"tb\" letter-spacing=\"5%\" textLength=\"90\"", "A B")
+	f.Add("style=\"font: bold 12px KitBox\" font-variation-settings=\"'wght' 900\"", "x<tref xlink:href=\"#t\"/>")
+	f.Add("text-decoration=\"underline overline\" direction=\"rtl\"", "\u0628\u062c A")
+	f.Add("", "<textPath xlink:href=\"#p\" startOffset=\"50%\">on a path</textPath>")
+	fonts := [][]byte{}
+	for _, n := range []string{"own/KitBox-Regular.ttf", "noto/NotoSansArabic-Subset-Regular.ttf", "variable/RobotoFlex.subset.ttf", "own/KitColorV0-Regular.ttf"} {
+		data, err := os.ReadFile(textFonts + n)
+		if err != nil {
+			f.Fatal(err)
+		}
+		fonts = append(fonts, data)
+	}
+	f.Fuzz(func(t *testing.T, attrs, body string) {
+		doc := `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="64" height="64" font-family="KitBox" font-size="10"><defs><path id="p" d="M5 40 C 20 5 40 60 60 30"/><text id="t">ref</text></defs><text x="5" y="30" ` + attrs + `>` + body + `</text></svg>`
+		opts := []Option{WithLimits(fuzzLimits()), WithSystemFonts(false)}
+		for _, fd := range fonts {
+			opts = append(opts, WithFont(fd))
+		}
+		d, err := Parse([]byte(doc), opts...)
+		if err != nil {
+			fuzzErr(t, err)
+			return
+		}
+		a, err := d.Render(64, 64)
+		if err != nil {
+			fuzzErr(t, err)
+			return
+		}
+		b, err := d.Render(64, 64)
 		if err != nil || !bytes.Equal(a.Pix8, b.Pix8) {
 			t.Fatalf("rendering twice differs (err %v)", err)
 		}

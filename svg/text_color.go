@@ -7,6 +7,7 @@ import (
 	"math"
 	"strconv"
 	"sync"
+	"unicode/utf8"
 
 	"recursiveai.org/go/oneimage"
 	"recursiveai.org/go/oneimage/internal/geom"
@@ -50,13 +51,12 @@ type colourTables struct {
 }
 
 type cbStrike struct {
-	ppem   int
-	subs   []cbSub
-	array  int // offset of the index subtable array
-	nsubs  int
-	hAsc   int8
-	hDesc  int8
-	bitDep int
+	ppem  int
+	subs  []cbSub
+	array int // offset of the index subtable array
+	nsubs int
+	hAsc  int8
+	hDesc int8
 }
 
 type cbSub struct {
@@ -406,11 +406,8 @@ func (r *renderer) colourOf(f *text.Font, str string, gids []uint32, size float6
 		return colourNone, false
 	}
 	// COLR is painted by the text package, one character at a time.
-	for _, ch := range str {
-		if f.HasColorGlyph(ch) {
-			return colourCOLR, true
-		}
-		break
+	if ch, _ := utf8.DecodeRuneInString(str); str != "" && f.HasColorGlyph(ch) {
+		return colourCOLR, true
 	}
 	t := r.colourTablesOf(f)
 	if t == nil {
