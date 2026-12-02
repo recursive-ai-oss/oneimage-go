@@ -1,0 +1,250 @@
+package svg
+
+import (
+	"image"
+	"math"
+
+	"recursiveai.org/go/oneimage/internal/blend"
+	"recursiveai.org/go/oneimage/internal/geom"
+	"recursiveai.org/go/oneimage/internal/raster"
+)
+
+// layer is a premultiplied float32 RGBA raster over a rectangle of device
+// space. Layers are the offscreen buffers of groups, masks, patterns and
+// filters.
+type layer struct {
+	r   image.Rectangle
+	pix []float32
+}
+
+func newLayer(r image.Rectangle) *layer {
+	r = r.Canon()
+	return &layer{r: r, pix: make([]float32, 4*r.Dx()*r.Dy())}
+}
+
+func (l *layer) row(y int) []float32 {
+	o := 4 * (y - l.r.Min.Y) * l.r.Dx()
+	return l.pix[o : o+4*l.r.Dx()]
+}
+
+// span returns the pixels of row y between x0 and x1 (within the layer).
+func (l *layer) span(y, x0, x1 int) []float32 {
+	o := 4 * ((y-l.r.Min.Y)*l.r.Dx() + x0 - l.r.Min.X)
+	return l.pix[o : o+4*(x1-x0)]
+}
+
+func (l *layer) clone() *layer {
+	c := &layer{r: l.r, pix: make([]float32, len(l.pix))}
+	copy(c.pix, l.pix)
+	return c
+}
+
+// painter produces premultiplied source pixels for a row of device pixels.
+type painter interface {
+	// paintRow fills out (4 floats per pixel) for n pixels starting at (x, y).
+	paintRow(x, y, n int, out []float32)
+}
+
+type solidPainter struct{ c [4]float32 }
+
+func (s *solidPainter) paintRow(_, _, n int, out []float32) {
+	for i := 0; i < n; i++ {
+		copy(out[4*i:4*i+4], s.c[:])
+	}
+}
+
+func premulColor(c color, opacity float64) [4]float32 {
+	a := clamp01(c.a * opacity)
+	return [4]float32{float32(c.r * a), float32(c.g * a), float32(c.b * a), float32(a)}
+}
+
+// fillFlat paints the coverage of the flattened shape fl (device
+// coordinates) with p onto dst.
+func (r *renderer) fillFlat(dst *layer, fl *geom.Flat, rule raster.Rule, aa bool, p painter) error {
+	w, h := dst.r.Dx(), dst.r.Dy()
+	if w <= 0 || h <= 0 {
+		return nil
+	}
+	// raster works in canvas-local coordinates.
+	if dst.r.Min.X != 0 || dst.r.Min.Y != 0 {
+		ox, oy := float64(dst.r.Min.X), float64(dst.r.Min.Y)
+		shifted := geom.Flat{Pts: make([]float64, len(fl.Pts)), Figs: fl.Figs}
+		for i := 0; i+1 < len(fl.Pts); i += 2 {
+			shifted.Pts[i], shifted.Pts[i+1] = fl.Pts[i]-ox, fl.Pts[i+1]-oy
+		}
+		fl = &shifted
+	}
+	bh := max(1, min(64, (1<<18)/max(w, 1)))
+	rz, err := raster.New(fl, w, h, bh, rule, aa)
+	if err != nil {
+		return nil // an over-large shape is skipped, not fatal
+	}
+	if rz.Empty() {
+		return nil
+	}
+	nw := rz.X1 - rz.X0
+	cov := make([]float32, bh*nw)
+	var src []float32
+	sp, solid := p.(*solidPainter)
+	if !solid {
+		src = make([]float32, 4*nw)
+	}
+	first, end := rz.Bands()
+	for b := first; b < end; b++ {
+		y0, y1 := rz.Rows(b, cov)
+		for y := y0; y < y1; y++ {
+			row := cov[(y-y0)*nw : (y-y0+1)*nw]
+			i0, i1 := 0, nw
+			for i0 < i1 && row[i0] <= 0 {
+				i0++
+			}
+			for i1 > i0 && row[i1-1] <= 0 {
+				i1--
+			}
+			if i0 >= i1 {
+				continue
+			}
+			gy := y + dst.r.Min.Y
+			gx := rz.X0 + i0 + dst.r.Min.X
+			d := dst.span(gy, gx, gx+(i1-i0))
+			if solid {
+				c := sp.c
+				for i := i0; i < i1; i++ {
+					cv := row[i]
+					if cv <= 0 {
+						continue
+					}
+					o := 4 * (i - i0)
+					if cv >= 1 && c[3] >= 1 {
+						d[o], d[o+1], d[o+2], d[o+3] = c[0], c[1], c[2], 1
+						continue
+					}
+					sa := c[3] * cv
+					k := 1 - sa
+					d[o] = c[0]*cv + d[o]*k
+					d[o+1] = c[1]*cv + d[o+1]*k
+					d[o+2] = c[2]*cv + d[o+2]*k
+					d[o+3] = sa + d[o+3]*k
+				}
+				continue
+			}
+			p.paintRow(gx, gy, i1-i0, src[:4*(i1-i0)])
+			for i := i0; i < i1; i++ {
+				cv := row[i]
+				if cv <= 0 {
+					continue
+				}
+				o := 4 * (i - i0)
+				sa := src[o+3] * cv
+				k := 1 - sa
+				d[o] = src[o]*cv + d[o]*k
+				d[o+1] = src[o+1]*cv + d[o+1]*k
+				d[o+2] = src[o+2]*cv + d[o+2]*k
+				d[o+3] = sa + d[o+3]*k
+			}
+		}
+	}
+	return nil
+}
+
+// coverage rasterises a device-space shape into a single-channel mask over
+// rect (one float per pixel).
+func coverage(rect image.Rectangle, fl *geom.Flat, rule raster.Rule, aa bool) []float32 {
+	w, h := rect.Dx(), rect.Dy()
+	out := make([]float32, w*h)
+	if w <= 0 || h <= 0 {
+		return out
+	}
+	if rect.Min.X != 0 || rect.Min.Y != 0 {
+		ox, oy := float64(rect.Min.X), float64(rect.Min.Y)
+		shifted := geom.Flat{Pts: make([]float64, len(fl.Pts)), Figs: fl.Figs}
+		for i := 0; i+1 < len(fl.Pts); i += 2 {
+			shifted.Pts[i], shifted.Pts[i+1] = fl.Pts[i]-ox, fl.Pts[i+1]-oy
+		}
+		fl = &shifted
+	}
+	bh := max(1, min(64, (1<<18)/max(w, 1)))
+	rz, err := raster.New(fl, w, h, bh, rule, aa)
+	if err != nil || rz.Empty() {
+		return out
+	}
+	nw := rz.X1 - rz.X0
+	buf := make([]float32, bh*nw)
+	first, end := rz.Bands()
+	for b := first; b < end; b++ {
+		y0, y1 := rz.Rows(b, buf)
+		for y := y0; y < y1; y++ {
+			copy(out[y*w+rz.X0:y*w+rz.X1], buf[(y-y0)*nw:(y-y0+1)*nw])
+		}
+	}
+	return out
+}
+
+// multiplyMask scales every pixel of l by the mask (one value per pixel of l.r).
+func (l *layer) multiplyMask(m []float32) {
+	for i, v := range m {
+		if v >= 1 {
+			continue
+		}
+		p := l.pix[4*i : 4*i+4]
+		p[0], p[1], p[2], p[3] = p[0]*v, p[1]*v, p[2]*v, p[3]*v
+	}
+}
+
+// composite draws src over dst (the layers' rectangles may differ) with an
+// opacity and a blend mode (blend.ModeNormal for plain source-over).
+func compositeLayer(dst, src *layer, opacity float32, mode uint8) {
+	x0, x1 := max(dst.r.Min.X, src.r.Min.X), min(dst.r.Max.X, src.r.Max.X)
+	y0, y1 := max(dst.r.Min.Y, src.r.Min.Y), min(dst.r.Max.Y, src.r.Max.Y)
+	if x0 >= x1 || y0 >= y1 {
+		return
+	}
+	for y := y0; y < y1; y++ {
+		d := dst.span(y, x0, x1)
+		s := src.span(y, x0, x1)
+		if mode != blend.ModeNormal {
+			blend.Row(d, s, mode, blend.CompSrcOver, opacity)
+			continue
+		}
+		for i := 0; i < len(d); i += 4 {
+			sa := s[i+3] * opacity
+			if sa <= 0 {
+				continue
+			}
+			k := 1 - sa
+			d[i] = s[i]*opacity + d[i]*k
+			d[i+1] = s[i+1]*opacity + d[i+1]*k
+			d[i+2] = s[i+2]*opacity + d[i+2]*k
+			d[i+3] = sa + d[i+3]*k
+		}
+	}
+}
+
+// toStraight8 converts the layer to straight 8-bit RGBA.
+func (l *layer) toStraight8(dst []uint8, stride int, rect image.Rectangle) {
+	for y := rect.Min.Y; y < rect.Max.Y; y++ {
+		o := (y - rect.Min.Y) * stride
+		for x := rect.Min.X; x < rect.Max.X; x++ {
+			var r, g, b, a float32
+			if image.Pt(x, y).In(l.r) {
+				p := l.pix[4*((y-l.r.Min.Y)*l.r.Dx()+x-l.r.Min.X):]
+				r, g, b, a = p[0], p[1], p[2], p[3]
+			}
+			if a > 0 {
+				r, g, b = r/a, g/a, b/a
+			}
+			dst[o], dst[o+1], dst[o+2], dst[o+3] = q8(r), q8(g), q8(b), q8(a)
+			o += 4
+		}
+	}
+}
+
+func q8(v float32) uint8 {
+	if !(v > 0) {
+		return 0
+	}
+	if v >= 1 {
+		return 255
+	}
+	return uint8(math.Floor(float64(v)*255 + 0.5))
+}
