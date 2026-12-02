@@ -267,8 +267,18 @@ func (r *renderer) filterRegionFor(f *filterSpec, c *rctx, bb func() (rect, bool
 			out = out.Union(d)
 		}
 	}
-	// What the output can use: the canvas plus a margin the primitives reach,
-	// so a huge region costs no more than the picture does.
+	// What the output can use is the canvas plus the margin the primitives
+	// reach (Filter Effects 1 section 6: the region only says where the filter
+	// may draw). Clipping to that keeps the cost of a filter on a huge element
+	// proportional to the picture instead of the element.
+	if !out.In(visible) {
+		if reach, ok := r.filterSpecReach(f, c, bb); ok {
+			m := int(math.Ceil(reach)) + 4
+			if cl := out.Intersect(visible.Inset(-m)); !cl.Empty() {
+				out = cl
+			}
+		}
+	}
 	if int64(out.Dx())*int64(out.Dy()) > int64(r.lim.MaxFilterPixels) {
 		margin := 512
 		clip := visible.Inset(-margin)
@@ -646,4 +656,101 @@ func (f *fimg) crop(sub image.Rectangle) {
 			}
 		}
 	}
+}
+
+// filterSpecReach is how far, in device pixels, the output of the filter
+// chain at one pixel can depend on input pixels away from it: the sum over the
+// chain of each primitive's reach. It is false when some primitive has no
+// bound (feTile repeats a region, feImage and stitched turbulence depend on
+// the region itself), and the region is then kept whole.
+func (r *renderer) filterSpecReach(f *filterSpec, c *rctx, bb func() (rect, bool)) (float64, bool) {
+	total := 0.0
+	for i := range f.items {
+		it := &f.items[i]
+		if it.ref == nil {
+			continue // a filter function already works on the visible area
+		}
+		v, ok := r.filterElementReach(it.ref, c, bb)
+		if !ok {
+			return 0, false
+		}
+		total += v
+	}
+	return total, true
+}
+
+func (r *renderer) filterElementReach(fe *node, c *rctx, bb func() (rect, bool)) (float64, bool) {
+	chain := r.hrefChain(fe, func(n *node) bool { return n.name == "filter" })
+	var content *node
+	for _, n := range chain {
+		for _, k := range n.kids {
+			if !k.isText() && k.ns == nsSVG && strings.HasPrefix(k.name, "fe") {
+				content = n
+				break
+			}
+		}
+		if content != nil {
+			break
+		}
+	}
+	if content == nil {
+		return 0, true
+	}
+	// User units to device pixels: the larger scale of the two axes, and the
+	// box size when primitiveUnits is objectBoundingBox.
+	scale := math.Max(math.Hypot(c.ctm[0], c.ctm[1]), math.Hypot(c.ctm[2], c.ctm[3]))
+	if v, _, ok := firstAttr(chain, "primitiveUnits"); ok && keyword(v) == "objectboundingbox" {
+		b, ok := bb()
+		if !ok {
+			return 0, false
+		}
+		scale *= math.Max(b.w(), b.h())
+	}
+	if math.IsNaN(scale) || math.IsInf(scale, 0) {
+		return 0, false
+	}
+	maxAbs := func(k *node, name string, def float64) float64 {
+		v, ok := k.get(name)
+		if !ok {
+			return def
+		}
+		l, ok := parseNumberList(v)
+		if !ok {
+			return def
+		}
+		m := 0.0
+		for _, x := range l {
+			m = math.Max(m, math.Abs(x))
+		}
+		return m
+	}
+	total := 0.0
+	for _, k := range content.kids {
+		if k.isText() || k.ns != nsSVG || !strings.HasPrefix(k.name, "fe") {
+			continue
+		}
+		switch k.name {
+		case "feTile", "feImage":
+			return 0, false
+		case "feTurbulence":
+			if v, ok := k.get("stitchTiles"); ok && keyword(v) == "stitch" {
+				return 0, false
+			}
+		case "feGaussianBlur":
+			total += (4*maxAbs(k, "stdDeviation", 0) + 1) * scale
+		case "feDropShadow":
+			total += (4*maxAbs(k, "stdDeviation", 2) + maxAbs(k, "dx", 2) + maxAbs(k, "dy", 2) + 1) * scale
+		case "feOffset":
+			total += (maxAbs(k, "dx", 0) + maxAbs(k, "dy", 0)) * scale
+		case "feMorphology":
+			total += (maxAbs(k, "radius", 0) + 1) * scale
+		case "feDisplacementMap":
+			total += (maxAbs(k, "scale", 0) + 1) * scale
+		case "feConvolveMatrix":
+			total += maxAbs(k, "order", 3) + 1
+		case "feDiffuseLighting", "feSpecularLighting":
+			total += 2
+		}
+	}
+	return total, true
 }
