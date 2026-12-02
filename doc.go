@@ -33,6 +33,20 @@
 // a loop count, [Metadata] (ICC profile, Exif, XMP and text blobs, carried
 // through decode and encode) and the source format's own facts in Details.
 //
+// # Colour management
+//
+// [ParseProfile] reads ICC v2 and v4 profiles (matrix/TRC, gray, and lut8,
+// lut16, lutAToB and lutBToA tables for RGB, CMYK and Lab) and the built-ins
+// ([SRGB], [DisplayP3], [GenericCMYK], ...) need no files. [Pixmap.ConvertColor]
+// and [Image.ConvertColor] convert between profiles under any of the four
+// [RenderingIntent] values, with black point compensation on by default;
+// [NewColorTransform] is the reusable low-level form, cached in a byte-bounded
+// cache. [ToSRGB] is the happy path. Eight- and sixteen-bit images of 262,144
+// pixels or more convert table-based profiles through a precomputed grid,
+// smaller ones and all float data use the exact arithmetic. CMYK and Lab
+// pixmaps convert to other pixel formats ([Pixmap.Convert]) through the default
+// profiles.
+//
 // # Errors and limits
 //
 // Failures fall in the categories [ErrFormat] (damaged or unrecognised data),
