@@ -160,6 +160,9 @@ func resizePlan(sw, sh, width, height int, fit Fit, upscale bool) (resizePlanT, 
 	if width < 0 || height < 0 || (width == 0 && height == 0) {
 		return resizePlanT{}, fmt.Errorf("%w: resize needs a width or a height", ErrOperation)
 	}
+	if width > math.MaxInt32 || height > math.MaxInt32 {
+		return resizePlanT{}, &LimitError{Format: "resize", Limit: "dimension", Value: int64(max(width, height)), Max: math.MaxInt32}
+	}
 	if int(fit) >= len(fitNames) {
 		return resizePlanT{}, fmt.Errorf("%w: unknown fit %v", ErrOperation, fit)
 	}

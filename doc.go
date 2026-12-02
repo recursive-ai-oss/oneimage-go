@@ -33,6 +33,20 @@
 // a loop count, [Metadata] (ICC profile, Exif, XMP and text blobs, carried
 // through decode and encode) and the source format's own facts in Details.
 //
+// # Operations
+//
+// An [Op] is an immutable value with a language-neutral name and parameters
+// that applies to every frame of an [Image]: [Resize], [Crop], [Pad],
+// [Rotate], [Flip], [AutoOrient], [Affine], [Perspective] and the others.
+// [Apply] runs a chain, [Describe] lists its graph, and an operation whose
+// parameters change nothing returns its input itself. [Thumbnail] is the happy
+// path: decode (at reduced size where the format allows), turn upright, scale,
+// keep only the colour profile.
+//
+// Resampling is separable float32 on premultiplied alpha, in linear light unless
+// [WithLinear](false), with pixel-centre mapping and replicated edges; results
+// do not depend on how many goroutines did the work.
+//
 // # Errors and limits
 //
 // Failures fall in the categories [ErrFormat] (damaged or unrecognised data),
