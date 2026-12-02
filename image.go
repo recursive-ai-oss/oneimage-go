@@ -22,11 +22,30 @@ type Frame struct {
 	Delay time.Duration
 }
 
+// Pixmap returns the frame's pixels as a *[Pixmap]. A *Pixmap frame is
+// returned as is (shared, not copied); an *image.Paletted or any other
+// image.Image is converted as [FromImage] does, so the common case needs no
+// type assertion. The result is never nil when the error is nil; a frame
+// without an Image is an [ErrOperation].
+func (f Frame) Pixmap() (*Pixmap, error) {
+	pm := FromImage(f.Image)
+	if pm == nil {
+		return nil, errNoPixels()
+	}
+	return pm, nil
+}
+
 // Image is a decoded (or to-be-encoded) picture: one or more frames of one
 // size, metadata, and the facts of the source format.
 //
 // *Image implements [image.Image] by delegating to its first frame, so a still
 // image can be passed straight to code that takes an image.Image.
+//
+// The fields are plain values: a caller may build an Image from them and edit
+// them. Operations ([Apply]) never change their input, but they share the
+// frames they leave alone with their result, so writing into a frame's pixels
+// changes every Image that shares it; copy first (see [Pixmap.Clone]) when
+// that matters.
 type Image struct {
 	// Format is the name of the format the image came from ("png", ...), or
 	// empty for an image built in memory.

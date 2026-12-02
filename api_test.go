@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"image"
+	"image/color"
 	"io"
 	"testing"
 )
@@ -271,5 +272,27 @@ func TestConvert(t *testing.T) {
 	cancel()
 	if err := ConvertContext(ctx, &out, "png", bytes.NewReader(src)); !errors.Is(err, context.Canceled) {
 		t.Errorf("cancelled: %v", err)
+	}
+}
+
+func TestFramePixmapAndStrideBytes(t *testing.T) {
+	pm := NewPixmap(image.Rect(0, 0, 5, 3), NRGBA16)
+	if got := pm.StrideBytes(); got != 5*4*2 {
+		t.Errorf("16-bit StrideBytes %d", got)
+	}
+	if got := NewPixmap(image.Rect(0, 0, 5, 3), RGB8).StrideBytes(); got != 15 {
+		t.Errorf("8-bit StrideBytes %d", got)
+	}
+	f := Frame{Image: pm}
+	if got, err := f.Pixmap(); err != nil || got != pm {
+		t.Errorf("a Pixmap frame is returned as is: %v %v", got, err)
+	}
+	pal := image.NewPaletted(image.Rect(0, 0, 2, 2), []color.Color{color.NRGBA{R: 1, G: 2, B: 3, A: 255}, color.NRGBA{A: 0}})
+	got, err := Frame{Image: pal}.Pixmap()
+	if err != nil || got == nil || got.Rect.Dx() != 2 {
+		t.Errorf("paletted frame: %v %v", got, err)
+	}
+	if _, err := (Frame{}).Pixmap(); !errors.Is(err, ErrOperation) {
+		t.Errorf("empty frame: %v", err)
 	}
 }
