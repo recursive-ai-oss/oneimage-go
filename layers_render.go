@@ -2,6 +2,7 @@ package oneimage
 
 import (
 	"container/list"
+	"context"
 	"fmt"
 	"image"
 	"math"
@@ -156,7 +157,13 @@ func freezeChildren(g *GroupLayer, share bool) []*rnode {
 
 // Render computes the whole document.
 func (sn *DocumentSnapshot) Render() (*Pixmap, error) {
-	return sn.RenderRegion(image.Rect(0, 0, sn.w, sn.h))
+	return sn.RenderRegionContext(context.Background(), image.Rect(0, 0, sn.w, sn.h))
+}
+
+// RenderContext is [DocumentSnapshot.Render] that stops with ctx.Err() once ctx
+// is cancelled; it is checked before each tile.
+func (sn *DocumentSnapshot) RenderContext(ctx context.Context) (*Pixmap, error) {
+	return sn.RenderRegionContext(ctx, image.Rect(0, 0, sn.w, sn.h))
 }
 
 // RenderRegion computes the part of the document inside r (clipped to the
@@ -166,6 +173,15 @@ func (sn *DocumentSnapshot) Render() (*Pixmap, error) {
 // cache. A region equals the same pixels of a whole render, at any degree of
 // parallelism.
 func (sn *DocumentSnapshot) RenderRegion(r image.Rectangle) (*Pixmap, error) {
+	return sn.RenderRegionContext(context.Background(), r)
+}
+
+// RenderRegionContext is [DocumentSnapshot.RenderRegion] that stops with
+// ctx.Err() once ctx is cancelled; it is checked before each tile.
+func (sn *DocumentSnapshot) RenderRegionContext(ctx context.Context, r image.Rectangle) (*Pixmap, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	r = r.Intersect(image.Rect(0, 0, sn.w, sn.h))
 	if r.Empty() {
 		return nil, fmt.Errorf("%w: the region lies outside the document", ErrOperation)
@@ -192,6 +208,10 @@ func (sn *DocumentSnapshot) RenderRegion(r image.Rectangle) (*Pixmap, error) {
 				if i >= len(tiles) || firstErr.Load() != nil {
 					return
 				}
+				if err := ctx.Err(); err != nil {
+					firstErr.CompareAndSwap(nil, err)
+					return
+				}
 				if err := c.tile(tiles[i][0], tiles[i][1], r, out); err != nil {
 					firstErr.CompareAndSwap(nil, err)
 					return
@@ -210,7 +230,13 @@ func (sn *DocumentSnapshot) RenderRegion(r image.Rectangle) (*Pixmap, error) {
 // Render computes the current state of the whole document as an image with
 // one frame in the document's format.
 func (d *Document) Render() (*Image, error) {
-	pm, err := d.snapshot(false).Render()
+	return d.RenderContext(context.Background())
+}
+
+// RenderContext is [Document.Render] that stops with ctx.Err() once ctx is
+// cancelled; it is checked before each tile.
+func (d *Document) RenderContext(ctx context.Context) (*Image, error) {
+	pm, err := d.snapshot(false).RenderContext(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -220,6 +246,12 @@ func (d *Document) Render() (*Image, error) {
 // RenderRegion is [DocumentSnapshot.RenderRegion] on the current state.
 func (d *Document) RenderRegion(r image.Rectangle) (*Pixmap, error) {
 	return d.snapshot(false).RenderRegion(r)
+}
+
+// RenderRegionContext is [Document.RenderRegion] with the cancellation of
+// [Document.RenderContext].
+func (d *Document) RenderRegionContext(ctx context.Context, r image.Rectangle) (*Pixmap, error) {
+	return d.snapshot(false).RenderRegionContext(ctx, r)
 }
 
 // ---------------------------------------------------------------- tile cache

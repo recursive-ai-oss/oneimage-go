@@ -91,7 +91,11 @@ func (d decoder) Identify(data []byte, lim oneimage.Limits) (oneimage.Info, erro
 }
 
 func (d decoder) Decode(data []byte, req *oneimage.DecodeRequest) (*oneimage.Image, error) {
-	doc, err := Parse(data, d.cfgFor(req.Limits)...)
+	ctx := context.Background()
+	if req.Context != nil {
+		ctx = req.Context
+	}
+	doc, err := ParseContext(ctx, data, d.cfgFor(req.Limits)...)
 	if err != nil {
 		return nil, err
 	}
@@ -103,7 +107,7 @@ func (d decoder) Decode(data []byte, req *oneimage.DecodeRequest) (*oneimage.Ima
 	if !req.Region.Empty() {
 		region = req.Region
 	}
-	pm, err := doc.RenderRegion(w, h, region)
+	pm, err := doc.RenderRegionContext(ctx, w, h, region)
 	if err != nil {
 		return nil, err
 	}

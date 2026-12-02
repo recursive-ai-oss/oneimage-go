@@ -98,11 +98,11 @@ func FuzzLoad(f *testing.F) {
 	fuzzSeeds(f)
 	lim := oneimage.Limits{MaxPixels: 1 << 20, MaxDimension: 4096, MaxTotalPixels: 1 << 22, MaxFrameBytes: 1 << 26}
 	f.Fuzz(func(t *testing.T, data []byte) {
-		a, err := Load(data, WithImageLimits(lim))
+		a, err := Parse(data, WithImageLimits(lim))
 		if err != nil {
 			return
 		}
-		b, err := Load(data, WithImageLimits(lim))
+		b, err := Parse(data, WithImageLimits(lim))
 		if err != nil {
 			t.Fatalf("second read failed: %v", err)
 		}

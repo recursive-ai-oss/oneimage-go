@@ -167,6 +167,13 @@ func opMapFrames(img *Image, fn func(*Pixmap) (*Pixmap, error)) (*Image, error) 
 		if err != nil {
 			return nil, err
 		}
+		// A kernel that saw the cancellation stops early and leaves a partial
+		// result; it is never returned.
+		if img.ctx != nil {
+			if err := img.ctx.Err(); err != nil {
+				return nil, err
+			}
+		}
 		if out == nil && dst == f.Image {
 			continue
 		}
@@ -424,72 +431,57 @@ type opConfig struct {
 // OpOption adjusts an operation built by a constructor such as [Resize] or
 // [Rotate]. An option an operation has no use for is ignored; each
 // constructor lists the ones it reads.
-type OpOption func(*opConfig)
+type OpOption interface{ applyOp(*opConfig) }
 
 func newOpConfig(opts []OpOption) *opConfig {
 	c := &opConfig{}
 	for _, o := range opts {
-		o(c)
-	}
-	if c.par == 0 {
-		c.par = c.limits.Parallelism
+		o.applyOp(c)
 	}
 	c.limits = c.limits.Resolved()
 	return c
 }
 
 // WithFilter selects the resampling kernel (default [FilterAuto]).
-func WithFilter(f Filter) OpOption { return func(c *opConfig) { c.filter = f } }
+func WithFilter(f Filter) OpOption { return opOptFunc(func(c *opConfig) { c.filter = f }) }
 
 // WithFit selects how [Resize] fits the box (default [FitContain]).
-func WithFit(f Fit) OpOption { return func(c *opConfig) { c.fit = f } }
+func WithFit(f Fit) OpOption { return opOptFunc(func(c *opConfig) { c.fit = f }) }
 
 // WithAnchor selects where a padded or cropped box sits (default
 // [AnchorCenter]).
-func WithAnchor(a Anchor) OpOption { return func(c *opConfig) { c.anchor = a } }
+func WithAnchor(a Anchor) OpOption { return opOptFunc(func(c *opConfig) { c.anchor = a }) }
 
 // WithUpscale turns enlarging on or off for [Resize] (default on; [Thumbnail]
 // turns it off). With it off, a fit that would enlarge keeps the image size.
-func WithUpscale(on bool) OpOption { return func(c *opConfig) { c.noUpscale = !on } }
+func WithUpscale(on bool) OpOption { return opOptFunc(func(c *opConfig) { c.noUpscale = !on }) }
 
 // WithKeepMetadata makes [Thumbnail] keep the Exif, XMP, IPTC and text blobs
 // it drops by default (they can carry location and other private data). The
 // ICC profile is always kept, and the Exif block is corrected for the new size
 // and orientation when the image is saved.
-func WithKeepMetadata(on bool) OpOption { return func(c *opConfig) { c.keepMeta = on } }
+func WithKeepMetadata(on bool) OpOption { return opOptFunc(func(c *opConfig) { c.keepMeta = on }) }
 
 // WithLinear chooses the space resampling and interpolation work in: true
 // (the default) converts sRGB-encoded colour to linear light and back, false
 // works on the stored values. Alpha is always premultiplied for the maths.
 func WithLinear(on bool) OpOption {
-	return func(c *opConfig) { c.stored, c.linearSet = !on, true }
+	return opOptFunc(func(c *opConfig) { c.stored, c.linearSet = !on, true })
 }
 
 // WithBackground sets the colour of areas the result has no source for
 // (canvas padding, the corners of a rotated image). The default is
 // transparent black. An image without an alpha channel keeps only the colour.
 // color.NRGBA values are used exactly; other colours are converted.
-func WithBackground(c color.Color) OpOption { return func(o *opConfig) { o.background = c } }
+func WithBackground(c color.Color) OpOption { return opOptFunc(func(o *opConfig) { o.background = c }) }
 
 // WithEdge selects what samples outside the source see (default
 // [EdgeConstant]).
-func WithEdge(e Edge) OpOption { return func(c *opConfig) { c.edge, c.edgeSet = e, true } }
+func WithEdge(e Edge) OpOption { return opOptFunc(func(c *opConfig) { c.edge, c.edgeSet = e, true }) }
 
 // WithExpand chooses whether a transform grows the canvas to hold the whole
 // transformed image (the default) or keeps the source size.
-func WithExpand(on bool) OpOption { return func(c *opConfig) { c.noExpand = !on } }
-
-// WithOpParallelism caps the goroutines the operation uses at n (0 keeps the
-// process-wide setting, see [SetParallelism]). It overrides
-// [Limits.Parallelism] and changes speed only: the pixels are identical for
-// every n. Operations built from the options (resize, colour conversion,
-// layer flattening, ...) read it; the others run on one goroutine anyway.
-func WithOpParallelism(n int) OpOption { return func(c *opConfig) { c.par = n } }
-
-// WithOpLimits bounds the size of the images an operation may create
-// (default [DefaultLimits]). An operation that would exceed them fails with
-// [ErrLimit] before allocating.
-func WithOpLimits(l Limits) OpOption { return func(c *opConfig) { c.limits = l } }
+func WithExpand(on bool) OpOption { return opOptFunc(func(c *opConfig) { c.noExpand = !on }) }
 
 func (c *opConfig) backgroundParam() []int {
 	r, g, b, a := opNRGBA(c.background)

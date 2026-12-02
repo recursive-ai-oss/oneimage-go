@@ -93,26 +93,26 @@ func TestContextCancellation(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if _, err := Decode(bytes.NewReader(data), WithContext(ctx)); !errors.Is(err, context.Canceled) {
+	if _, err := DecodeContext(ctx, bytes.NewReader(data)); !errors.Is(err, context.Canceled) {
 		t.Fatalf("Decode: %v", err)
 	}
-	if _, err := Open(data, WithContext(ctx)); !errors.Is(err, context.Canceled) {
+	if _, err := OpenContext(ctx, data); !errors.Is(err, context.Canceled) {
 		t.Fatalf("Open: %v", err)
 	}
-	if err := Encode(io.Discard, src, "png", nil, WithEncodeContext(ctx)); !errors.Is(err, context.Canceled) {
+	if err := EncodeContext(ctx, io.Discard, src, "png", nil); !errors.Is(err, context.Canceled) {
 		t.Fatalf("Encode: %v", err)
 	}
 	if _, err := ApplyContext(ctx, NewImage(src), Invert()); !errors.Is(err, context.Canceled) {
 		t.Fatalf("ApplyContext: %v", err)
 	}
-	if _, err := Thumbnail(bytes.NewReader(data), 16, 16, WithOpContext(ctx)); !errors.Is(err, context.Canceled) {
+	if _, err := ThumbnailContext(ctx, bytes.NewReader(data), 16, 16); !errors.Is(err, context.Canceled) {
 		t.Fatalf("Thumbnail: %v", err)
 	}
 	// Cancelled while streaming bands.
 	big := streamPNG(t, 200, 900)
 	ctx2, cancel2 := context.WithCancel(context.Background())
 	defer cancel2()
-	s, err := Open(big, WithContext(ctx2), WithAutoOrient(false))
+	s, err := OpenContext(ctx2, big, WithAutoOrient(false))
 	if err != nil {
 		t.Fatal(err)
 	}

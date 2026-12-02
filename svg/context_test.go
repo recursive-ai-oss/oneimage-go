@@ -9,6 +9,7 @@ import (
 	"testing"
 	"testing/fstest"
 
+	"recursiveai.org/go/oneimage"
 	"recursiveai.org/go/oneimage/text"
 )
 
@@ -83,5 +84,27 @@ func TestWithFontsCollection(t *testing.T) {
 	}
 	if _, _, _, _, n := inkBox(got, anyInk); n == 0 {
 		t.Error("the collection's font drew nothing")
+	}
+}
+
+// The registered decoder gets the caller's context, so a heavy document is
+// stopped through the happy path too.
+func TestDecodeContextStopsRegisteredDecoder(t *testing.T) {
+	var b strings.Builder
+	b.WriteString(`<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64">`)
+	for range 5000 {
+		b.WriteString(`<rect width="8" height="8" fill="red"/>`)
+	}
+	b.WriteString(`</svg>`)
+	ctx := &stopAfter{Context: context.Background(), n: 10}
+	_, err := oneimage.DecodeBytesContext(ctx, []byte(b.String()))
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("got %v, want context.Canceled", err)
+	}
+	if got := ctx.calls.Load(); got > 25 {
+		t.Errorf("%d context checks after cancellation at 10: the render ran on", got)
+	}
+	if _, err := oneimage.DecodeBytesContext(context.Background(), []byte(b.String())); err != nil {
+		t.Errorf("a live context must not change the result: %v", err)
 	}
 }

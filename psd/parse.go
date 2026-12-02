@@ -189,6 +189,7 @@ type header struct {
 
 // parsed is the container of a document, with every section located.
 type parsed struct {
+	par        int // goroutines for plane decoding; 0 means the process default
 	hdr        header
 	colorData  []byte
 	resources  []Resource

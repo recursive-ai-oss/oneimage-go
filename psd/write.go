@@ -23,11 +23,6 @@ type writeConfig struct {
 	ctx   context.Context
 }
 
-// WithWriteContext makes [File.Save] and [File.Bytes] stop with ctx.Err() once
-// ctx is cancelled: it is checked before each layer is written out and
-// before the output is written.
-func WithWriteContext(ctx context.Context) WriteOption { return func(w *writeConfig) { w.ctx = ctx } }
-
 // WithCompression sets how channels are stored (default [RLE]).
 func WithCompression(c Compression) WriteOption { return func(w *writeConfig) { w.comp = c } }
 
@@ -152,7 +147,14 @@ func (f *File) SetProfile(icc []byte) {
 // bytes. Documents are saved as RGB at the document's depth; a document wider
 // or taller than 30,000 pixels (or saved with [WithLarge]) becomes a PSB.
 func (f *File) Save(w io.Writer, opts ...WriteOption) error {
-	b, err := f.build(newWriteConfig(opts))
+	return f.SaveContext(context.Background(), w, opts...)
+}
+
+// SaveContext is [File.Save] that stops with ctx.Err() once ctx is cancelled:
+// it is checked before each layer is written out and before the output is
+// written.
+func (f *File) SaveContext(ctx context.Context, w io.Writer, opts ...WriteOption) error {
+	b, err := f.BytesContext(ctx, opts...)
 	if err != nil {
 		return err
 	}
@@ -161,7 +163,21 @@ func (f *File) Save(w io.Writer, opts ...WriteOption) error {
 }
 
 // Bytes is [File.Save] into memory.
-func (f *File) Bytes(opts ...WriteOption) ([]byte, error) { return f.build(newWriteConfig(opts)) }
+func (f *File) Bytes(opts ...WriteOption) ([]byte, error) {
+	return f.BytesContext(context.Background(), opts...)
+}
+
+// BytesContext is [File.Bytes] with the cancellation of [File.SaveContext].
+func (f *File) BytesContext(ctx context.Context, opts ...WriteOption) ([]byte, error) {
+	cfg := newWriteConfig(opts)
+	if ctx.Done() != nil {
+		cfg.ctx = ctx
+	}
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	return f.build(cfg)
+}
 
 // ---- encoding of channels
 

@@ -49,7 +49,7 @@ type Image struct {
 	ctx context.Context
 
 	// par is the goroutine cap of the encode this copy was prepared for (see
-	// [WithEncodeParallelism]); 0 means the process-wide setting.
+	// [WithParallelism]); 0 means the process-wide setting.
 	par int
 }
 

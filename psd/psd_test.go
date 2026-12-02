@@ -11,6 +11,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 
 	"recursiveai.org/go/oneimage"
@@ -94,7 +95,7 @@ func TestRoundTripSampleDocument(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f, err := psd.Load(first)
+	f, err := psd.Parse(first)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -108,7 +109,7 @@ func TestRoundTripSampleDocument(t *testing.T) {
 	if !bytes.Equal(first, second) {
 		t.Fatalf("second write differs: %d bytes against %d", len(second), len(first))
 	}
-	g, err := psd.Load(second)
+	g, err := psd.Parse(second)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -137,7 +138,7 @@ func TestRoundTripKitFiles(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		f, err := psd.Load(data)
+		f, err := psd.Parse(data)
 		if err != nil {
 			t.Logf("%s: refused: %v", p, err)
 			continue
@@ -147,7 +148,7 @@ func TestRoundTripKitFiles(t *testing.T) {
 			t.Logf("%s: not written: %v", p, err)
 			continue
 		}
-		g, err := psd.Load(w1)
+		g, err := psd.Parse(w1)
 		if err != nil {
 			t.Errorf("%s: written file does not read: %v", p, err)
 			continue
@@ -174,7 +175,7 @@ func TestSourceProfileOnlyForCMYKAndLab(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	g, err := psd.Load(data)
+	g, err := psd.Parse(data)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -279,7 +280,7 @@ func TestLevelsAndCurvesWriteAndReadBack(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f, err := psd.Load(first)
+	f, err := psd.Parse(first)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -307,7 +308,7 @@ func TestPatternIDIsWritten(t *testing.T) {
 	if !bytes.Contains(data, []byte(pat.ID)) {
 		t.Fatal("the pattern identifier is not in the file")
 	}
-	f, err := psd.Load(data)
+	f, err := psd.Parse(data)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -326,24 +327,58 @@ func TestContextCancelled(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if _, err := psd.Load(data, psd.WithContext(ctx)); !errors.Is(err, context.Canceled) {
+	if _, err := psd.ParseContext(ctx, data); !errors.Is(err, context.Canceled) {
 		t.Fatalf("Load: %v", err)
 	}
-	if _, err := psd.Read(bytes.NewReader(data), psd.WithContext(ctx)); !errors.Is(err, context.Canceled) {
+	if _, err := psd.ReadContext(ctx, bytes.NewReader(data)); !errors.Is(err, context.Canceled) {
 		t.Fatalf("Read: %v", err)
 	}
-	if _, err := f.Bytes(psd.WithWriteContext(ctx)); !errors.Is(err, context.Canceled) {
+	if _, err := f.BytesContext(ctx); !errors.Is(err, context.Canceled) {
 		t.Fatalf("Bytes: %v", err)
 	}
-	if err := f.Save(io.Discard, psd.WithWriteContext(ctx)); !errors.Is(err, context.Canceled) {
+	if err := f.SaveContext(ctx, io.Discard); !errors.Is(err, context.Canceled) {
 		t.Fatalf("Save: %v", err)
 	}
 	// A live context changes nothing.
-	live, err := f.Bytes(psd.WithWriteContext(context.Background()))
+	live, err := f.BytesContext(context.Background())
 	if err != nil || !bytes.Equal(live, data) {
 		t.Fatalf("live context changed the output: %v", err)
 	}
-	if _, err := psd.Load(data, psd.WithContext(context.Background())); err != nil {
+	if _, err := psd.ParseContext(context.Background(), data); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// The registered decoder gets the caller's context (the work bound is the
+// number of checks it made).
+func TestDecodeContextStopsRegisteredDecoder(t *testing.T) {
+	data, err := psd.FromDocument(sampleDoc(t)).Bytes()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := &tripCtx{Context: context.Background()}
+	ctx.n.Store(0)
+	_, err = oneimage.DecodeBytesContext(ctx, data)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("got %v, want context.Canceled", err)
+	}
+	if got := ctx.calls.Load(); got > 6 {
+		t.Errorf("%d checks after cancellation: the decode ran on", got)
+	}
+	if _, err := oneimage.DecodeBytesContext(context.Background(), data); err != nil {
+		t.Errorf("a live context must not change the result: %v", err)
+	}
+}
+
+type tripCtx struct {
+	context.Context
+	n     atomic.Int64
+	calls atomic.Int64
+}
+
+func (c *tripCtx) Err() error {
+	if c.calls.Add(1) > c.n.Load() {
+		return context.Canceled
+	}
+	return nil
 }

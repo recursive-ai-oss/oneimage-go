@@ -26,7 +26,7 @@ func ExampleFile_Save() {
 		fmt.Println(err)
 		return
 	}
-	f, err := psd.Load(data)
+	f, err := psd.Parse(data)
 	if err != nil {
 		fmt.Println(err)
 		return
@@ -41,13 +41,13 @@ func ExampleFile_Save() {
 }
 
 // Load reads the layers of a Photoshop file; Document renders them.
-func ExampleLoad() {
+func ExampleParse() {
 	doc, _ := oneimage.NewDocument(3, 2, oneimage.DocumentOptions{})
 	l, _ := doc.NewPixelLayerFromImage("l", solid(3, 2, color.NRGBA{R: 10, G: 20, B: 30, A: 255}), 0, 0)
 	doc.Root().Add(l)
 	data, _ := psd.FromDocument(doc).Bytes()
 
-	f, err := psd.Load(data)
+	f, err := psd.Parse(data)
 	if err != nil {
 		fmt.Println(err)
 		return
@@ -70,7 +70,7 @@ func ExampleFile_Document() {
 	doc.Root().Add(l)
 
 	data, _ := psd.FromDocument(doc).Bytes()
-	f, _ := psd.Load(data)
+	f, _ := psd.Parse(data)
 	got, _ := f.Document().FindLayer("badge")
 	fmt.Printf("%.2f %d %s\n", got.Mask().Density(), len(got.Style().Effects), got.Style().Effects[0].EffectKind())
 	// Output: 0.50 1 drop-shadow
@@ -94,10 +94,10 @@ func Example_decode() {
 }
 
 // A cancelled context stops a load before any layer is built.
-func ExampleWithContext() {
+func ExampleParseContext() {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	_, err := psd.Load([]byte("8BPS"), psd.WithContext(ctx))
+	_, err := psd.ParseContext(ctx, []byte("8BPS"))
 	fmt.Println(err)
 	// Output: context canceled
 }

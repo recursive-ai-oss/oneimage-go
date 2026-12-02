@@ -11,7 +11,7 @@ import (
 	"recursiveai.org/go/oneimage"
 )
 
-// ReadOption configures [Load].
+// ReadOption configures [Parse] and [Read].
 type ReadOption func(*readConfig)
 
 type readConfig struct {
@@ -20,12 +20,14 @@ type readConfig struct {
 	drawFills bool
 	spill     *oneimage.SpillOptions
 	ctx       context.Context
+	par       int
 }
 
-// WithContext makes [Load] and [Read] stop with ctx.Err() once ctx is
-// cancelled: it is checked while a reader is drained, before parsing, and
-// before each layer is built.
-func WithContext(ctx context.Context) ReadOption { return func(c *readConfig) { c.ctx = ctx } }
+// WithParallelism caps the goroutines the plane decoding of one [Parse] uses
+// at n (0, the default, is the process-wide setting, see
+// [oneimage.SetParallelism]). It changes speed only. For the registered
+// decoder the cap comes from [oneimage.WithParallelism] instead.
+func WithParallelism(n int) ReadOption { return func(c *readConfig) { c.par = n } }
 
 // WithLimits sets the PSD structure limits (default [DefaultLimits]).
 func WithLimits(l Limits) ReadOption { return func(c *readConfig) { c.lim = l } }
@@ -111,13 +113,19 @@ func (f *File) Info(l oneimage.Layer) LayerInfo {
 
 // Read loads a document from r, reading it whole first.
 func Read(r io.Reader, opts ...ReadOption) (*File, error) {
+	return ReadContext(context.Background(), r, opts...)
+}
+
+// ReadContext is [Read] that stops with ctx.Err() once ctx is cancelled: it is
+// checked while r is drained, before parsing and before each layer is built.
+func ReadContext(ctx context.Context, r io.Reader, opts ...ReadOption) (*File, error) {
 	c := readConfig{}
 	for _, o := range opts {
 		o(&c)
 	}
 	max := c.ilim.Resolved().MaxInputBytes
-	if c.ctx != nil {
-		r = &ctxReader{ctx: c.ctx, r: r}
+	if ctx.Done() != nil {
+		r = &ctxReader{ctx: ctx, r: r}
 	}
 	b, err := io.ReadAll(io.LimitReader(r, max+1))
 	if err != nil {
@@ -126,15 +134,24 @@ func Read(r io.Reader, opts ...ReadOption) (*File, error) {
 	if int64(len(b)) > max {
 		return nil, limitErr("input bytes", int64(len(b)), max)
 	}
-	return Load(b, opts...)
+	return ParseContext(ctx, b, opts...)
 }
 
-// Load reads a document's layers. The data is kept: the returned File refers
+// Parse reads a document's layers. The data is kept: the returned File refers
 // to it for blocks and resources, so it must not be changed afterwards.
-func Load(data []byte, opts ...ReadOption) (*File, error) {
+func Parse(data []byte, opts ...ReadOption) (*File, error) {
+	return ParseContext(context.Background(), data, opts...)
+}
+
+// ParseContext is [Parse] that stops with ctx.Err() once ctx is cancelled: it
+// is checked before parsing and before each layer is built.
+func ParseContext(ctx context.Context, data []byte, opts ...ReadOption) (*File, error) {
 	c := readConfig{drawFills: true}
 	for _, o := range opts {
 		o(&c)
+	}
+	if ctx.Done() != nil {
+		c.ctx = ctx
 	}
 	c.lim = c.lim.Resolved()
 	c.ilim = c.ilim.Resolved()
@@ -147,6 +164,7 @@ func Load(data []byte, opts ...ReadOption) (*File, error) {
 	if err != nil {
 		return nil, err
 	}
+	p.par = c.par
 	return buildFile(p, &c)
 }
 
@@ -440,7 +458,7 @@ func (f *File) layerSamples(rec *rawLayer, p *parsed, c *readConfig, prof *oneim
 		ids = append(ids, i)
 	}
 	ids = append(ids, -1)
-	planes, err := decodePlanes(c.ilim.Parallelism, len(ids), big, func(i int) ([]byte, error) { return dec(ids[i]) })
+	planes, err := decodePlanes(p.par, len(ids), big, func(i int) ([]byte, error) { return dec(ids[i]) })
 	if err != nil {
 		return nil, err
 	}

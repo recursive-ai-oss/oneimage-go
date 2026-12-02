@@ -493,7 +493,7 @@ func (w *pngWork) decodeImage(h pngHeader, segs [][]byte, segSize int, expand, k
 			}
 			return nil
 		}
-		if !h.interlaced && lim.Parallelism > 1 && int64(ph)*int64(rowBytes+1) >= pngPipelineMin {
+		if !h.interlaced && lim.workers() > 1 && int64(ph)*int64(rowBytes+1) >= pngPipelineMin {
 			if err := pngPipeline(zr, ph, rowBytes, bpp, w.mapReadErr, process); err != nil {
 				return nil, err
 			}

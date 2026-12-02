@@ -57,7 +57,7 @@ func BenchmarkLoadAndRenderLayers(b *testing.B) {
 	if err != nil {
 		b.Fatal(err)
 	}
-	f, err := psd.Load(data)
+	f, err := psd.Parse(data)
 	if err != nil {
 		b.Fatal(err)
 	}
@@ -67,7 +67,7 @@ func BenchmarkLoadAndRenderLayers(b *testing.B) {
 	}
 	b.ReportAllocs()
 	for b.Loop() {
-		f, err := psd.Load(data)
+		f, err := psd.Parse(data)
 		if err != nil {
 			b.Fatal(err)
 		}

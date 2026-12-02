@@ -6,28 +6,32 @@ import (
 	"io"
 )
 
-// WithContext makes a decode, an [Identify] or a [Source] stop when ctx is
-// cancelled or its deadline passes: the error is then ctx.Err(). The context is
-// checked while the input is read, before each decode step that a [Source]
-// starts, and between the bands [Source.Bands] delivers. A decoder that is
-// already running on a frame is not interrupted inside the frame, so
-// cancellation is prompt for streams and bands and frame-grained otherwise.
-func WithContext(ctx context.Context) DecodeOption {
-	return func(c *decodeConfig) { c.ctx = ctx }
+// ctxOrNil returns ctx unless it can never be cancelled, so the common
+// context.Background() costs no checks.
+func ctxOrNil(ctx context.Context) context.Context {
+	if ctx == nil || ctx.Done() == nil {
+		return nil
+	}
+	return ctx
 }
 
-// WithEncodeContext makes [Encode] stop when ctx is cancelled: it is checked
-// before encoding starts and at every write to the destination, so an encoder
-// that writes as it goes is interrupted within one buffer. The error is
-// ctx.Err().
-func WithEncodeContext(ctx context.Context) EncodeOption {
-	return func(c *encodeConfig) { c.ctx = ctx }
+// withContext sets the call's context: ctx.Err() is checked while input is
+// read and between steps, and the decoder gets it as [DecodeRequest.Context].
+func (c *decodeConfig) withContext(ctx context.Context) *decodeConfig {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if ctx.Done() != nil {
+		c.ctx = ctx
+	}
+	c.req.Context = ctx
+	return c
 }
 
 // ApplyContext is [Apply] that stops when ctx is cancelled: it checks before
-// every operation and between the frames of an animation, and returns
-// ctx.Err() (not wrapped with an operation name). A single frame's work is not
-// interrupted midway.
+// every operation, between the frames of an animation and between blocks of
+// rows in the long kernels (resampling, filters, compositing, colour
+// conversion), and returns ctx.Err() (not wrapped with an operation name).
 func ApplyContext(ctx context.Context, img *Image, ops ...Op) (*Image, error) {
 	ops = opFuse(ops)
 	for _, op := range ops {
@@ -58,13 +62,6 @@ func ApplyContext(ctx context.Context, img *Image, ops ...Op) (*Image, error) {
 // ApplyContext runs ops on m; see [ApplyContext].
 func (m *Image) ApplyContext(ctx context.Context, ops ...Op) (*Image, error) {
 	return ApplyContext(ctx, m, ops...)
-}
-
-// WithOpContext makes [Thumbnail] (which reads, decodes and scales in one
-// call) stop when ctx is cancelled; it is checked while reading the input and
-// between its steps. Other operations ignore it: run them with [ApplyContext].
-func WithOpContext(ctx context.Context) OpOption {
-	return func(c *opConfig) { c.ctx = ctx }
 }
 
 func (c *decodeConfig) cancelled() error {

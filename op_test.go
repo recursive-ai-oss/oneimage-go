@@ -172,7 +172,7 @@ func TestResizeAgainstReference(t *testing.T) {
 			for _, sz := range sizes {
 				for _, lin := range []bool{true, false} {
 					src := opTestPixmap(40, 30, f, 1)
-					got, err := resizePixmap(0, src, sz[0], sz[1], fl.f, lin)
+					got, err := resizePixmap(nil, 0, src, sz[0], sz[1], fl.f, lin)
 					if err != nil {
 						t.Fatal(err)
 					}
@@ -195,7 +195,7 @@ func TestResizeAgainstReference(t *testing.T) {
 func TestResizeBoxPreReduce(t *testing.T) {
 	for _, sz := range [][2]int{{15, 11}, {16, 12}, {17, 9}} {
 		src := opNoisyPixmap(131, 97, NRGBA8, 2, 0, 0.04)
-		got, err := resizePixmap(0, src, sz[0], sz[1], FilterLanczos3, true)
+		got, err := resizePixmap(nil, 0, src, sz[0], sz[1], FilterLanczos3, true)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -232,7 +232,7 @@ func TestResizeIdentityAndAnimation(t *testing.T) {
 		t.Error("ICC profile not carried through")
 	}
 	// The two frames differ, so they must not have been mixed up.
-	d0, _ := resizePixmap(0, a, 7, 4, FilterAuto, true)
+	d0, _ := resizePixmap(nil, 0, a, 7, 4, FilterAuto, true)
 	if !bytes.Equal(geomPermute(d0, 2).Pix8, out.Frames[0].Image.(*Pixmap).Pix8) {
 		t.Error("frame 0 is not the resized and flipped first frame")
 	}
@@ -274,7 +274,7 @@ func TestResizePlans(t *testing.T) {
 
 func TestOpLimits(t *testing.T) {
 	img := NewImage(opTestPixmap(8, 8, NRGBA8, 5))
-	for _, op := range []Op{Resize(1<<20, 1<<20, WithFit(FitStretch)), Pad(1<<30, 0, 1<<30, 0), Rotate(33, WithOpLimits(Limits{MaxPixels: 10})),
+	for _, op := range []Op{Resize(1<<20, 1<<20, WithFit(FitStretch)), Pad(1<<30, 0, 1<<30, 0), Rotate(33, WithLimits(Limits{MaxPixels: 10})),
 		ResizeInto(1<<17, 1<<17, 0, 0, 4, 4)} {
 		if _, err := op.Apply(img); !errors.Is(err, ErrLimit) {
 			t.Errorf("%s: want a limit error, got %v", op.Name(), err)

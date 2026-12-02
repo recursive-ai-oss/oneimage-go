@@ -3,6 +3,7 @@ package psd
 import (
 	"encoding/binary"
 	"math"
+	"runtime"
 	"sync"
 
 	"recursiveai.org/go/oneimage"
@@ -370,6 +371,7 @@ func unmatteWhite(pm *oneimage.Pixmap, colors int) {
 func decodePlanes(par, n int, big bool, fn func(i int) ([]byte, error)) ([][]byte, error) {
 	out := make([][]byte, n)
 	errs := make([]error, n)
+	par = parWorkers(par)
 	if !big || n < 2 || par == 1 {
 		for i := range out {
 			if out[i], errs[i] = fn(i); errs[i] != nil {
@@ -423,4 +425,17 @@ func convertDepth(p []byte, from, to, n int) []byte {
 		}
 	}
 	return out
+}
+
+// parWorkers turns a per-call cap into a goroutine count: positive values are
+// used as given, 0 is the process-wide setting and a negative value is
+// runtime.GOMAXPROCS.
+func parWorkers(n int) int {
+	switch {
+	case n > 0:
+		return n
+	case n < 0:
+		return runtime.GOMAXPROCS(0)
+	}
+	return oneimage.Parallelism()
 }

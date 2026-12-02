@@ -34,7 +34,7 @@ type resizeOp struct {
 //
 // Options read: [WithFit], [WithAnchor], [WithFilter], [WithUpscale],
 // [WithLinear], [WithBackground] (the canvas of [FitPad] and [FitBoxPad]) and
-// [WithOpLimits]. Parameters: width, height, fit, anchor, upscale, filter,
+// [WithLimits]. Parameters: width, height, fit, anchor, upscale, filter,
 // linear, background. A resize to the image's own size is the identity.
 func Resize(width, height int, opts ...OpOption) Op {
 	return &resizeOp{name: "resize", w: width, h: height, cfg: newOpConfig(opts)}
@@ -52,7 +52,7 @@ func ThumbnailOp(width, height int, opts ...OpOption) Op {
 // (a stretch) and places it with its top-left corner at (x, y) on a canvas
 // of canvasWidth by canvasHeight filled with the background; what falls
 // outside the canvas is cut off. Options read: [WithFilter], [WithLinear],
-// [WithBackground], [WithOpLimits].
+// [WithBackground], [WithLimits].
 func ResizeInto(canvasWidth, canvasHeight, x, y, width, height int, opts ...OpOption) Op {
 	return &resizeOp{name: "resize_into", w: width, h: height, canvasW: canvasWidth, canvasH: canvasHeight,
 		x: x, y: y, cfg: newOpConfig(opts), resizeIntoSet: true}
@@ -80,7 +80,7 @@ func (o *resizeOp) Apply(img *Image) (*Image, error) {
 			return nil, err
 		}
 		return opMapFrames(img, func(p *Pixmap) (*Pixmap, error) {
-			s, err := resizePixmap(c.par, p, o.w, o.h, c.filter, !c.stored)
+			s, err := resizePixmap(img.ctx, c.par, p, o.w, o.h, c.filter, !c.stored)
 			if err != nil {
 				return nil, err
 			}
@@ -99,7 +99,7 @@ func (o *resizeOp) Apply(img *Image) (*Image, error) {
 		return nil, err
 	}
 	return opMapFrames(img, func(p *Pixmap) (*Pixmap, error) {
-		s, err := resizePixmap(c.par, p, pl.w, pl.h, c.filter, !c.stored)
+		s, err := resizePixmap(img.ctx, c.par, p, pl.w, pl.h, c.filter, !c.stored)
 		if err != nil {
 			return nil, err
 		}

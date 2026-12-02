@@ -98,18 +98,18 @@ func ExampleBMPWriter() {
 }
 
 // One call can be held to a number of goroutines; the result does not change.
-func ExampleWithDecodeParallelism() {
+func ExampleWithParallelism() {
 	var src bytes.Buffer
 	if err := oneimage.EncodePNG(&src, oneimage.NewPixmap(image.Rect(0, 0, 32, 32), oneimage.RGB8), nil); err != nil {
 		fmt.Println(err)
 		return
 	}
-	one, err := oneimage.DecodeBytes(src.Bytes(), oneimage.WithDecodeParallelism(1))
+	one, err := oneimage.DecodeBytes(src.Bytes(), oneimage.WithParallelism(1))
 	if err != nil {
 		fmt.Println(err)
 		return
 	}
-	many, err := oneimage.DecodeBytes(src.Bytes(), oneimage.WithDecodeParallelism(8))
+	many, err := oneimage.DecodeBytes(src.Bytes(), oneimage.WithParallelism(8))
 	if err != nil {
 		fmt.Println(err)
 		return
@@ -119,9 +119,9 @@ func ExampleWithDecodeParallelism() {
 }
 
 // Resizing on at most two goroutines.
-func ExampleWithOpParallelism() {
+func ExampleWithParallelism_resize() {
 	img := oneimage.NewImage(oneimage.NewPixmap(image.Rect(0, 0, 400, 300), oneimage.RGB8))
-	out, err := img.Apply(oneimage.Resize(100, 75, oneimage.WithOpParallelism(2)))
+	out, err := img.Apply(oneimage.Resize(100, 75, oneimage.WithParallelism(2)))
 	if err != nil {
 		fmt.Println(err)
 		return

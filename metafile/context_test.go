@@ -6,6 +6,8 @@ import (
 	"errors"
 	"sync/atomic"
 	"testing"
+
+	"recursiveai.org/go/oneimage"
 )
 
 // stopAfter is a context that reports cancellation after n checks; the count
@@ -96,5 +98,22 @@ func TestPlayStopsWhenCancelled(t *testing.T) {
 	}
 	if err := doc.PlayContext(context.Background(), Visitor{}); err != nil {
 		t.Errorf("a live context failed: %v", err)
+	}
+}
+
+// The registered decoders get the caller's context, so a large metafile is
+// stopped through oneimage.DecodeContext.
+func TestDecodeContextStopsRegisteredDecoder(t *testing.T) {
+	emf := testEMF(40, 30, manyRectangles(5000)...)
+	ctx := &stopAfter{Context: context.Background(), n: 20}
+	_, err := oneimage.DecodeBytesContext(ctx, emf)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("got %v, want context.Canceled", err)
+	}
+	if got := ctx.calls.Load(); got > 40 {
+		t.Errorf("%d checks: the decode ran on after cancellation", got)
+	}
+	if _, err := oneimage.DecodeBytesContext(context.Background(), emf); err != nil {
+		t.Errorf("a live context must not change the result: %v", err)
 	}
 }

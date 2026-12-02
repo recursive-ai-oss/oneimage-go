@@ -2,7 +2,6 @@ package oneimage
 
 import (
 	"math"
-	"runtime"
 )
 
 // Limits bounds what a decoder may allocate and read. Every limit is checked
@@ -36,15 +35,14 @@ type Limits struct {
 	// pixel limit alone would let a 2^28-pixel RGBA frame take a gigabyte.
 	// Default 512 MiB.
 	MaxFrameBytes int64
-	// Parallelism caps how many goroutines one call (a decode, an encode or an
-	// operation) may use for its own work. 0 means the process-wide setting
-	// ([SetParallelism], by default runtime.GOMAXPROCS); a negative value means
-	// runtime.GOMAXPROCS whatever [SetParallelism] says. It changes speed only:
-	// the pixels and bytes a call produces are identical for every value. The
-	// calls' own options ([WithDecodeParallelism], [WithEncodeParallelism],
-	// [WithOpParallelism]) set it for one call.
-	Parallelism int
+
+	// par is the goroutine cap of the call these limits belong to, set by the
+	// core from the call's [WithParallelism]; 0 means the process default.
+	par int
 }
+
+// workers is the goroutine count a decoder may use.
+func (l Limits) workers() int { return workersFor(l.par) }
 
 // Hard caps that apply even to [UnrestrictedLimits], so sizes always fit the
 // int arithmetic the library uses.
@@ -147,12 +145,6 @@ func (l Limits) Resolved() Limits {
 	}
 	if l.MaxFrameBytes < 0 {
 		l.MaxFrameBytes = math.MaxInt64
-	}
-	switch {
-	case l.Parallelism == 0:
-		l.Parallelism = Parallelism()
-	case l.Parallelism < 0:
-		l.Parallelism = runtime.GOMAXPROCS(0)
 	}
 	return l
 }

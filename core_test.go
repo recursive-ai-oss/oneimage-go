@@ -614,15 +614,15 @@ func TestEncodeCorrectsExifAndDropsBadExif(t *testing.T) {
 
 func TestEncodeLimits(t *testing.T) {
 	img := NewPixmap(image.Rect(0, 0, 50, 2), NRGBA8)
-	if err := Encode(&bytes.Buffer{}, img, "png", nil, WithEncodeLimits(Limits{MaxDimension: 40})); !errors.Is(err, ErrLimit) {
+	if err := Encode(&bytes.Buffer{}, img, "png", nil, WithLimits(Limits{MaxDimension: 40})); !errors.Is(err, ErrLimit) {
 		t.Errorf("wide: %v", err)
 	}
-	if err := Encode(&bytes.Buffer{}, img, "png", nil, WithEncodeLimits(Limits{MaxMetadataBytes: 3})); err != nil {
+	if err := Encode(&bytes.Buffer{}, img, "png", nil, WithLimits(Limits{MaxMetadataBytes: 3})); err != nil {
 		t.Errorf("no metadata: %v", err)
 	}
 	im := NewImage(img)
 	im.Metadata.XMP = []byte("12345")
-	if err := Encode(&bytes.Buffer{}, im, "png", nil, WithEncodeLimits(Limits{MaxMetadataBytes: 3})); !errors.Is(err, ErrLimit) {
+	if err := Encode(&bytes.Buffer{}, im, "png", nil, WithLimits(Limits{MaxMetadataBytes: 3})); !errors.Is(err, ErrLimit) {
 		t.Errorf("metadata: %v", err)
 	}
 }
@@ -640,7 +640,8 @@ func (e *plugEncoder) Encode(w io.Writer, img *Image, opts any) error {
 	e.got = img
 	return nil
 }
-func (e *plugEncoder) EncodeLimited(w io.Writer, img *Image, opts any, lim Limits) error {
+func (e *plugEncoder) EncodeLimited(w io.Writer, img *Image, opts any, req *EncodeRequest) error {
+	lim := req.Limits
 	e.got, e.lim = img, lim
 	return nil
 }
@@ -651,7 +652,7 @@ func TestPluginEncoderNegotiation(t *testing.T) {
 	a := NewPixmap(image.Rect(0, 0, 2, 2), NRGBA8)
 	b := NewPixmap(image.Rect(0, 0, 2, 2), NRGBA8)
 	img := &Image{Frames: []Frame{{Image: a}, {Image: b}}, LoopCount: 3}
-	if err := Encode(&bytes.Buffer{}, img, "plug", nil, WithEncodeRegistry(reg), WithEncodeLimits(Limits{MaxDimension: 77})); err != nil {
+	if err := Encode(&bytes.Buffer{}, img, "plug", nil, WithEncodeRegistry(reg), WithLimits(Limits{MaxDimension: 77})); err != nil {
 		t.Fatal(err)
 	}
 	if len(enc.got.Frames) != 1 || enc.got.LoopCount != 0 || FromImage(enc.got.Frames[0].Image).Format != NRGBA8 || enc.lim.MaxDimension != 77 {

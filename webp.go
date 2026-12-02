@@ -519,7 +519,7 @@ func decodeWebPFrame(fr *webpFrame, lim Limits) (*Pixmap, error) {
 		if c := lim.MaxFrameBytes / 4; c < budget {
 			budget, capped = c, true
 		}
-		_, pix, err := vp8l.Decode(fr.data, budget, lim.Parallelism)
+		_, pix, err := vp8l.Decode(fr.data, budget, lim.workers())
 		if err != nil {
 			return nil, webpFrameErr(err, capped, fr, lim)
 		}
@@ -545,7 +545,7 @@ func decodeWebPFrame(fr *webpFrame, lim Limits) (*Pixmap, error) {
 	}
 	// The planes take 1.5 bytes a pixel and the RGB output three, so planes of
 	// half the frame-byte limit hold the output within it; alpha adds a fourth.
-	frame, err := vp8.Decode(fr.data, lim.Parallelism, lim.MaxFrameBytes/2)
+	frame, err := vp8.Decode(fr.data, lim.workers(), lim.MaxFrameBytes/2)
 	if err != nil {
 		return nil, webpFrameErr(err, true, fr, lim)
 	}
@@ -589,7 +589,7 @@ func decodeAlphaPlane(p []byte, w, h int, lim Limits) ([]byte, error) {
 		plane = append([]byte(nil), p[1:1+w*h]...)
 	case 1:
 		var err error
-		plane, err = vp8l.DecodeAlpha(p[1:], w, h, min(webpBudget(len(p), lim), lim.MaxFrameBytes/4), lim.Parallelism)
+		plane, err = vp8l.DecodeAlpha(p[1:], w, h, min(webpBudget(len(p), lim), lim.MaxFrameBytes/4), lim.workers())
 		if err != nil {
 			return nil, wrapWebP(err)
 		}
