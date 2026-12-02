@@ -22,6 +22,7 @@ categories.
 - PNG: every colour type and depth, Adam7, tRNS, colour chunks, text, Exif, XMP,
   ICC (carried, not applied), APNG; encoder with levels, filters, palette
   quantizer and APNG output.
+- GIF: GIF87a and GIF89a, animation with disposal, transparency and loop count, interlace; encoder with global and local palettes, frame differencing, Wu and octree quantizers, fixed palettes, and sixteen dithers. BMP: 1 to 32 bits, RLE, bit fields, version 4 and 5 headers, top-down; encoder at 24 and 32 bits. ICO and CUR: bitmap and PNG entries, AND mask; encoder.
 - Safety: input is untrusted. Dimensions, pixel counts, frame counts, metadata
   and expansion are bounded by `Limits` and checked before allocating; decoders
   have fuzz targets.
