@@ -184,11 +184,13 @@ func FormatNames() []string {
 	return names
 }
 
-// LookupFormat finds a registered format by name, ignoring ASCII case.
+// LookupFormat finds a registered format by name, ignoring ASCII case. A name
+// that matches no format is tried as a file extension, so "jpg" and "tif"
+// find "jpeg" and "tiff" (see [FormatForExtension]); a format's own name wins.
 func LookupFormat(name string) (Format, bool) {
 	regMu.RLock()
 	defer regMu.RUnlock()
-	return lookupIn(formats, name)
+	return lookupFormatIn(formats, name)
 }
 
 // FormatForExtension finds a registered format by file extension, compared
@@ -533,7 +535,8 @@ func identifyBytes(data []byte, c *decodeConfig) (Info, error) {
 	return normalizeInfo(info, c.req.Limits)
 }
 
-// Encode writes img in the named format. img may be any image.Image; an *Image
+// Encode writes img in the named format, given as a name or a registered
+// extension ("png", "jpg", ".tif"; see [LookupFormat]). img may be any image.Image; an *Image
 // brings its frames, metadata and format details along. opts is nil for the
 // defaults or the format's options type (*[PNGOptions] for "png").
 //

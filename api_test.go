@@ -2,6 +2,7 @@ package oneimage
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"image"
 	"io"
@@ -172,5 +173,103 @@ func TestDitherSurface(t *testing.T) {
 	}
 	if !bytes.Equal(FromImage(a.Frames[0].Image).Pix8, FromImage(b.Frames[0].Image).Pix8) {
 		t.Error("WithDither changed a BinaryDither")
+	}
+}
+
+func TestThumbnailOpCarriesThePrivacyRule(t *testing.T) {
+	data := pngWithOrientation(t, 40, 20, 6)
+	img, err := DecodeBytes(data, WithAutoOrient(false))
+	if err != nil {
+		t.Fatal(err)
+	}
+	img.Metadata.XMP = []byte("<x/>")
+	img.Metadata.ICC = []byte("icc")
+	out, err := Apply(img, ThumbnailOp(10, 10))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out.Width() != 5 || out.Height() != 10 {
+		t.Errorf("size %dx%d: want upright 5x10", out.Width(), out.Height())
+	}
+	if len(out.Metadata.Exif) != 0 || len(out.Metadata.XMP) != 0 || string(out.Metadata.ICC) != "icc" || out.Metadata.Orientation != 1 {
+		t.Errorf("metadata not stripped as a thumbnail: %+v", out.Metadata)
+	}
+	if len(img.Metadata.Exif) == 0 || len(img.Metadata.XMP) == 0 {
+		t.Error("the input was changed")
+	}
+	kept, err := Apply(img, ThumbnailOp(10, 10, WithKeepMetadata(true)))
+	if err != nil || len(kept.Metadata.Exif) == 0 || len(kept.Metadata.XMP) == 0 {
+		t.Errorf("WithKeepMetadata: %v %+v", err, kept.Metadata)
+	}
+	// The three entry points agree.
+	a, err := ThumbnailImage(img, 10, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := ThumbnailBytes(data, 10, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a.Width() != out.Width() || b.Width() != out.Width() || len(a.Metadata.Exif) != 0 || len(b.Metadata.Exif) != 0 {
+		t.Error("Thumbnail, ThumbnailImage and ThumbnailOp differ")
+	}
+	// An image that is already the right size still loses its blobs.
+	small := NewImage(NewPixmap(image.Rect(0, 0, 4, 4), NRGBA8))
+	small.Metadata.XMP = []byte("<x/>")
+	same, err := Apply(small, ThumbnailOp(10, 10))
+	if err != nil || len(same.Metadata.XMP) != 0 || len(small.Metadata.XMP) == 0 {
+		t.Errorf("identity thumbnail: %v %+v", err, same.Metadata)
+	}
+}
+
+func TestFormatLookupAcceptsExtensions(t *testing.T) {
+	for in, want := range map[string]string{"jpg": "jpeg", "JPG": "jpeg", "tif": "tiff", ".png": "png", "jpeg": "jpeg", "photo.webp": "webp"} {
+		if f, ok := LookupFormat(in); !ok || f.Name != want {
+			t.Errorf("LookupFormat(%q) = %q, %v", in, f.Name, ok)
+		}
+	}
+	if _, ok := LookupFormat("nosuch"); ok {
+		t.Error("an unknown name was found")
+	}
+	pm := NewPixmap(image.Rect(0, 0, 3, 3), NRGBA8)
+	a, err := EncodeBytes(pm, "jpg", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := EncodeBytes(pm, "jpeg", nil)
+	if !bytes.Equal(a, b) {
+		t.Error("jpg and jpeg encode differently")
+	}
+}
+
+func TestConvert(t *testing.T) {
+	src := pngWithOrientation(t, 40, 20, 6)
+	var out bytes.Buffer
+	if err := Convert(&out, "jpg", bytes.NewReader(src), ThumbnailOp(10, 10)); err != nil {
+		t.Fatal(err)
+	}
+	got, err := DecodeBytes(out.Bytes())
+	if err != nil || got.Format != "jpeg" || got.Width() != 5 || got.Height() != 10 {
+		t.Fatalf("%v %v", got, err)
+	}
+	if len(got.Metadata.Exif) != 0 {
+		t.Error("a thumbnail op strips the Exif block")
+	}
+	// Without a thumbnail op the blocks are carried over.
+	out.Reset()
+	if err := Convert(&out, "png", bytes.NewReader(src), Resize(10, 0)); err != nil {
+		t.Fatal(err)
+	}
+	got, err = DecodeBytes(out.Bytes())
+	if err != nil || len(got.Metadata.Exif) == 0 || got.Width() != 10 || got.Height() != 20 {
+		t.Fatalf("resize: %v %+v", err, got.Metadata)
+	}
+	if err := Convert(&out, "nosuch", bytes.NewReader(src)); !errors.Is(err, ErrUnsupported) {
+		t.Errorf("unknown format: %v", err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := ConvertContext(ctx, &out, "png", bytes.NewReader(src)); !errors.Is(err, context.Canceled) {
+		t.Errorf("cancelled: %v", err)
 	}
 }

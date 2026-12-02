@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"image"
 	"image/color"
+	"io"
 	"runtime"
 	"sync/atomic"
 )
@@ -21,10 +22,12 @@ func ThumbnailBytesContext(ctx context.Context, data []byte, width, height int, 
 	return ThumbnailContext(ctx, bytes.NewReader(data), width, height, opts...)
 }
 
-// ThumbnailSource is [Thumbnail] for an opened [Source]: it decodes at a
-// reduced size where the format can, without keeping the decoded frames in
-// the Source.
-func ThumbnailSource(s *Source, width, height int, opts ...OpOption) (*Image, error) {
+// Thumbnail is the package function [Thumbnail] for an opened Source: it
+// decodes at a reduced size where the format can, without keeping the decoded
+// frames in the Source. The Source's context ([OpenContext]) stops it. The
+// options are those of [Thumbnail]; [WithLimits] bounds the work, as the
+// Source's own limits do not carry over.
+func (s *Source) Thumbnail(width, height int, opts ...OpOption) (*Image, error) {
 	c := newOpConfig(opts)
 	c.ctx = s.cfg.ctx
 	if err := s.checkSource(); err != nil {
@@ -53,22 +56,37 @@ func ThumbnailImageContext(ctx context.Context, img image.Image, width, height i
 	if img == nil {
 		return nil, fmt.Errorf("%w: no image", ErrOperation)
 	}
-	c := newOpConfig(opts)
-	in := NewImage(img)
-	var err error
-	if in, err = ApplyContext(ctx, in, AutoOrient()); err != nil {
-		return nil, err
+	return ApplyContext(ctx, NewImage(img), ThumbnailOp(width, height, opts...))
+}
+
+// Convert reads an image from r, applies ops to it in order and writes the
+// result to w in the named format (a name or registered extension, see
+// [Encode]), with that format's default options. It is [Decode], [Apply] and
+// [Encode] in one call: the image comes upright, all frames go through every
+// op, and the metadata is kept except where an op drops it. A [ThumbnailOp]
+// among the ops strips the private blocks (Exif, XMP, IPTC, text) as
+// [Thumbnail] does; without one they are carried to the output.
+func Convert(w io.Writer, format string, r io.Reader, ops ...Op) error {
+	return ConvertContext(context.Background(), w, format, r, ops...)
+}
+
+// ConvertContext is [Convert] that stops when ctx is cancelled or its
+// deadline passes, returning ctx.Err(): the context reaches the reading, the
+// decoder, every op and the encoder.
+func ConvertContext(ctx context.Context, w io.Writer, format string, r io.Reader, ops ...Op) error {
+	if _, ok := LookupFormat(format); !ok {
+		return &UnsupportedError{Feature: "encoding " + format}
 	}
-	all := append([]OpOption{WithUpscale(false)}, opts...)
-	out, err := ApplyContext(ctx, in, ThumbnailOp(width, height, all...))
+	img, err := DecodeContext(ctx, r)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	cp := *out
-	if !c.keepMeta {
-		cp.Metadata.Exif, cp.Metadata.XMP, cp.Metadata.IPTC, cp.Metadata.Text = nil, nil, nil, nil
+	if len(ops) > 0 {
+		if img, err = ApplyContext(ctx, img, ops...); err != nil {
+			return err
+		}
 	}
-	return &cp, nil
+	return EncodeContext(ctx, w, img, format, nil)
 }
 
 // WebSafePalette returns the 139 distinct named colours of CSS Color 4 that

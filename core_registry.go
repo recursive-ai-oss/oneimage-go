@@ -98,11 +98,12 @@ func (r *Registry) Names() []string {
 	return names
 }
 
-// Lookup finds a format by name, ignoring ASCII case.
+// Lookup finds a format by name, ignoring ASCII case, or else by extension,
+// as [LookupFormat] does.
 func (r *Registry) Lookup(name string) (Format, bool) {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
-	return lookupIn(r.formats, name)
+	return lookupFormatIn(r.formats, name)
 }
 
 // ForExtension finds a format by file extension or path, as
@@ -138,6 +139,14 @@ func lookupIn(list []Format, name string) (Format, bool) {
 		}
 	}
 	return Format{}, false
+}
+
+// lookupFormatIn finds a format by name and, failing that, by extension.
+func lookupFormatIn(list []Format, name string) (Format, bool) {
+	if f, ok := lookupIn(list, name); ok {
+		return f, true
+	}
+	return forExtensionIn(list, name)
 }
 
 func detectIn(list []Format, head []byte) (Format, bool) {
