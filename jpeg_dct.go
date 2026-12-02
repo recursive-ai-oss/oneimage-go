@@ -73,8 +73,14 @@ func jpegIDCT[T jpegSample](coef *[64]int16, quant *[64]int32, dst []T, stride i
 	maxv := int32(1)<<bits - 1
 	for r := 0; r < 8; r++ {
 		w := ws[r*8 : r*8+8 : r*8+8]
-		t10, t11, t12, t13, o0, o1, o2, o3 := idct1D(w[0], w[1], w[2], w[3], w[4], w[5], w[6], w[7])
 		row := dst[r*stride : r*stride+8 : r*stride+8]
+		if w[1]|w[2]|w[3]|w[4]|w[5]|w[6]|w[7] == 0 {
+			// Only the row's first term is left: all eight outputs are equal.
+			v := T(clampI32(((w[0]+int32(1)<<(pass1+2))>>(pass1+3))+center, maxv))
+			row[0], row[1], row[2], row[3], row[4], row[5], row[6], row[7] = v, v, v, v, v, v, v, v
+			continue
+		}
+		t10, t11, t12, t13, o0, o1, o2, o3 := idct1D(w[0], w[1], w[2], w[3], w[4], w[5], w[6], w[7])
 		row[0] = T(clampI32(((t10+o3+r2)>>s2)+center, maxv))
 		row[7] = T(clampI32(((t10-o3+r2)>>s2)+center, maxv))
 		row[1] = T(clampI32(((t11+o2+r2)>>s2)+center, maxv))

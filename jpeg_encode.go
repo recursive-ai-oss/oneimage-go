@@ -235,16 +235,33 @@ func (e *jpegEnc) samples(pm *Pixmap) ([][]uint8, error) {
 		planes[i] = make([]uint8, w*h)
 	}
 	for y := 0; y < h; y++ {
-		o := (y)*pm.Stride + 0
+		o := y * pm.Stride
+		if pm.Pix8 != nil {
+			row := pm.Pix8[o : o+w*ch]
+			switch nc {
+			case 1:
+				for x := 0; x < w; x++ {
+					planes[0][y*w+x] = row[x*ch]
+				}
+			case 3:
+				p0, p1, p2 := planes[0][y*w:y*w+w], planes[1][y*w:y*w+w], planes[2][y*w:y*w+w]
+				for x := 0; x < w; x++ {
+					px := row[x*ch : x*ch+3 : x*ch+3]
+					p0[x], p1[x], p2[x] = px[0], px[1], px[2]
+				}
+			default:
+				for x := 0; x < w; x++ {
+					for c := 0; c < nc; c++ {
+						planes[c][y*w+x] = row[x*ch+c]
+					}
+				}
+			}
+			continue
+		}
+		row := pm.Pix16[o : o+w*ch]
 		for x := 0; x < w; x++ {
 			for c := 0; c < nc; c++ {
-				var v uint8
-				if pm.Pix8 != nil {
-					v = pm.Pix8[o+x*ch+c]
-				} else {
-					v = uint8((uint32(pm.Pix16[o+x*ch+c]) + 128) / 257)
-				}
-				planes[c][y*w+x] = v
+				planes[c][y*w+x] = uint8((uint32(row[x*ch+c]) + 128) / 257)
 			}
 		}
 	}
@@ -331,40 +348,24 @@ func (e *jpegEnc) transform(planes [][]uint8) {
 		c := &e.comps[ci]
 		pw, ph := c.pbw*8, c.pbh*8
 		plane := make([]uint8, pw*ph)
-		src := planes[ci]
-		// Downsample with libjpeg's alternating rounding bias (T.81 leaves the
-		// filter open), replicating the last column and row at the edges.
-		for y := 0; y < ph; y++ {
-			cy := min(y, c.ch-1)
-			for x := 0; x < pw; x++ {
-				cx := min(x, c.cw-1)
-				var v int32
-				switch {
-				case c.subH == 1 && c.subV == 1:
-					v = int32(src[cy*w+cx])
-				case c.subH == 2 && c.subV == 1:
-					bias := int32(cx & 1)
-					v = (int32(src[cy*w+min(2*cx, w-1)]) + int32(src[cy*w+min(2*cx+1, w-1)]) + bias) >> 1
-				case c.subH == 1 && c.subV == 2:
-					bias := int32(cy & 1)
-					v = (int32(src[min(2*cy, h-1)*w+cx]) + int32(src[min(2*cy+1, h-1)*w+cx]) + bias) >> 1
-				default:
-					bias := int32(1 + cx&1)
-					y0, y1 := min(2*cy, h-1), min(2*cy+1, h-1)
-					x0, x1 := min(2*cx, w-1), min(2*cx+1, w-1)
-					v = (int32(src[y0*w+x0]) + int32(src[y0*w+x1]) + int32(src[y1*w+x0]) + int32(src[y1*w+x1]) + bias) >> 2
-				}
-				plane[y*pw+x] = uint8(v)
-			}
-		}
+		downsample(plane, pw, ph, planes[ci], w, h, c)
 		q := &e.qt[c.tq]
 		if e.n == 4 {
 			q = &e.qt[0]
 		}
+		// Dividing by q*8 uses a reciprocal that is exact for every numerator
+		// a transformed block can produce (below 2^29).
+		var recip [64]int64
+		var half [64]int32
+		for i := range recip {
+			d := int64(q[i]) * 8
+			recip[i] = (1<<40 + d - 1) / d
+			half[i] = int32(d / 2)
+		}
 		for by := 0; by < c.pbh; by++ {
 			for bx := 0; bx < c.pbw; bx++ {
 				for r := 0; r < 8; r++ {
-					row := plane[(by*8+r)*pw+bx*8:]
+					row := plane[(by*8+r)*pw+bx*8:][:8]
 					for k := 0; k < 8; k++ {
 						blk[r*8+k] = int32(row[k]) - 128
 					}
@@ -372,16 +373,61 @@ func (e *jpegEnc) transform(planes [][]uint8) {
 				jpegFDCT(&blk)
 				out := c.coef[(by*c.pbw+bx)*64:][:64]
 				for i := 0; i < 64; i++ {
-					d := int32(q[i]) * 8
 					v := blk[i]
 					if v < 0 {
-						out[i] = int16(-((-v + d/2) / d))
+						out[i] = int16(-(int64(-v+half[i]) * recip[i] >> 40))
 					} else {
-						out[i] = int16((v + d/2) / d)
+						out[i] = int16(int64(v+half[i]) * recip[i] >> 40)
 					}
 				}
 			}
 		}
+	}
+}
+
+// downsample reduces the w by h plane src to the component's size (libjpeg's
+// box filter with an alternating rounding bias, since T.81 leaves the filter
+// open) and writes it, padded to pw by ph by replicating the last column and
+// row, into dst.
+func downsample(dst []uint8, pw, ph int, src []uint8, w, h int, c *jpegEncComp) {
+	for y := 0; y < c.ch; y++ {
+		d := dst[y*pw : y*pw+pw]
+		switch {
+		case c.subH == 1 && c.subV == 1:
+			copy(d[:c.cw], src[y*w:y*w+w])
+		case c.subV == 1:
+			s := src[y*w : y*w+w]
+			for x := 0; x < c.cw; x++ {
+				x1 := min(2*x+1, w-1)
+				d[x] = uint8((int32(s[2*x]) + int32(s[x1]) + int32(x&1)) >> 1)
+			}
+		case c.subH == 1:
+			s0 := src[2*y*w : 2*y*w+w]
+			s1 := s0
+			if 2*y+1 < h {
+				s1 = src[(2*y+1)*w : (2*y+2)*w]
+			}
+			bias := int32(y & 1)
+			for x := 0; x < c.cw; x++ {
+				d[x] = uint8((int32(s0[x]) + int32(s1[x]) + bias) >> 1)
+			}
+		default:
+			s0 := src[2*y*w : 2*y*w+w]
+			s1 := s0
+			if 2*y+1 < h {
+				s1 = src[(2*y+1)*w : (2*y+2)*w]
+			}
+			for x := 0; x < c.cw; x++ {
+				x1 := min(2*x+1, w-1)
+				d[x] = uint8((int32(s0[2*x]) + int32(s0[x1]) + int32(s1[2*x]) + int32(s1[x1]) + 1 + int32(x&1)) >> 2)
+			}
+		}
+		for x := c.cw; x < pw; x++ {
+			d[x] = d[c.cw-1]
+		}
+	}
+	for y := c.ch; y < ph; y++ {
+		copy(dst[y*pw:y*pw+pw], dst[(c.ch-1)*pw:c.ch*pw])
 	}
 }
 

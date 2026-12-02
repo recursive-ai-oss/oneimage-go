@@ -81,7 +81,7 @@ func jpegOutput[T jpegSample](d *jpegDec, cs jpegColor, planes [4][]T, dst []T, 
 	rw := x1 - x0
 	var rows [4][]T
 	for i := 0; i < n; i++ {
-		rows[i] = make([]T, rw)
+		rows[i] = make([]T, rw, rw+1) // one spare: upsampling writes whole pairs
 	}
 	tmp := make([]int32, rw/2+4+d.comps[0].cw)
 	fancy := d.scale < 8
@@ -104,11 +104,19 @@ func jpegOutput[T jpegSample](d *jpegDec, cs jpegColor, planes [4][]T, dst []T, 
 				}
 			}
 		case jcRGB:
+			if bits == 8 {
+				interleave3(any(out).([]uint8), any(rows[0]).([]uint8), any(rows[1]).([]uint8), any(rows[2]).([]uint8))
+				continue
+			}
 			for x := 0; x < rw; x++ {
 				r, g, b := int32(rows[0][x]), int32(rows[1][x]), int32(rows[2][x])
 				out[3*x], out[3*x+1], out[3*x+2] = T(widen(r, bits)), T(widen(g, bits)), T(widen(b, bits))
 			}
 		case jcYCbCr:
+			if bits == 8 {
+				ycc8Row(any(out).([]uint8), any(rows[0]).([]uint8), any(rows[1]).([]uint8), any(rows[2]).([]uint8))
+				continue
+			}
 			for x := 0; x < rw; x++ {
 				r, g, b := yccToRGB(int32(rows[0][x]), int32(rows[1][x])-center, int32(rows[2][x])-center, maxv)
 				out[3*x], out[3*x+1], out[3*x+2] = T(widen(r, bits)), T(widen(g, bits)), T(widen(b, bits))
@@ -177,6 +185,10 @@ func jpegUpRow[T jpegSample](c *jpegComp, plane []T, y, x0, x1 int, dst []T, tmp
 	case fancy && c.hf == 2 && c.vf == 1 && c.cw > 2:
 		src := rowAt(y)
 		last := c.cw - 1
+		if x0 == 0 && x1 >= 2*c.cw-1 {
+			up2h(dst, src)
+			break
+		}
 		for x := x0; x < x1; x++ {
 			i := x >> 1
 			if x&1 == 0 {
@@ -199,6 +211,10 @@ func jpegUpRow[T jpegSample](c *jpegComp, plane []T, y, x0, x1 int, dst []T, tmp
 		cs := tmp[:jhi-jlo+1]
 		for j := jlo; j <= jhi; j++ {
 			cs[j-jlo] = 3*int32(r0[j]) + int32(r1[j])
+		}
+		if x0 == 0 && x1 >= 2*c.cw-1 {
+			up2hv(dst, cs)
+			break
 		}
 		last := c.cw - 1
 		for x := x0; x < x1; x++ {
@@ -230,4 +246,85 @@ func jpegUpRow[T jpegSample](c *jpegComp, plane []T, y, x0, x1 int, dst []T, tmp
 			dst[x-x0] = r[min(x/c.hf, last)]
 		}
 	}
+}
+
+// Tables of the 8-bit YCbCr to RGB conversion, the 16-bit fixed-point products
+// of yccToRGB for every possible chroma value.
+var yccCrR, yccCbB, yccCrG, yccCbG [256]int32
+
+func init() {
+	for i := range yccCrR {
+		x := int32(i) - 128
+		yccCrR[i] = (91881*x + 32768) >> 16
+		yccCbB[i] = (116130*x + 32768) >> 16
+		yccCrG[i] = -46802 * x
+		yccCbG[i] = -22554*x + 32768
+	}
+}
+
+func clamp8(v int32) uint8 {
+	if uint32(v) > 255 {
+		if v < 0 {
+			return 0
+		}
+		return 255
+	}
+	return uint8(v)
+}
+
+// ycc8Row converts one row of 8-bit YCbCr to interleaved RGB.
+func ycc8Row(out, yy, cb, cr []uint8) {
+	n := len(yy)
+	cb, cr = cb[:n], cr[:n]
+	out = out[:3*n]
+	for x := 0; x < n; x++ {
+		y, u, v := int32(yy[x]), cb[x], cr[x]
+		o := out[3*x : 3*x+3 : 3*x+3]
+		o[0] = clamp8(y + yccCrR[v])
+		o[1] = clamp8(y + (yccCbG[u]+yccCrG[v])>>16)
+		o[2] = clamp8(y + yccCbB[u])
+	}
+}
+
+func interleave3(out, r, g, b []uint8) {
+	n := len(r)
+	g, b = g[:n], b[:n]
+	out = out[:3*n]
+	for x := 0; x < n; x++ {
+		o := out[3*x : 3*x+3 : 3*x+3]
+		o[0], o[1], o[2] = r[x], g[x], b[x]
+	}
+}
+
+// up2h doubles a row with the triangle filter (libjpeg's h2v1 fancy
+// upsampling); dst holds exactly 2*len(src) samples. The first and last
+// outputs replicate the edge sample.
+func up2h[T jpegSample](dst, src []T) {
+	n := len(src)
+	dst = dst[:2*n]
+	dst[0] = src[0]
+	dst[1] = T((3*int32(src[0]) + int32(src[1]) + 2) >> 2)
+	for j := 1; j < n-1; j++ {
+		v := 3 * int32(src[j])
+		dst[2*j] = T((v + int32(src[j-1]) + 1) >> 2)
+		dst[2*j+1] = T((v + int32(src[j+1]) + 2) >> 2)
+	}
+	dst[2*n-2] = T((3*int32(src[n-1]) + int32(src[n-2]) + 1) >> 2)
+	dst[2*n-1] = src[n-1]
+}
+
+// up2hv is the h2v2 case: cs holds 3*near+far for each source column, and
+// every output is (3*this + neighbour + 8 or 7) / 16, the ends replicating.
+func up2hv[T jpegSample](dst []T, cs []int32) {
+	n := len(cs)
+	dst = dst[:2*n]
+	dst[0] = T((4*cs[0] + 8) >> 4)
+	dst[1] = T((3*cs[0] + cs[1] + 7) >> 4)
+	for j := 1; j < n-1; j++ {
+		v := 3 * cs[j]
+		dst[2*j] = T((v + cs[j-1] + 8) >> 4)
+		dst[2*j+1] = T((v + cs[j+1] + 7) >> 4)
+	}
+	dst[2*n-2] = T((3*cs[n-1] + cs[n-2] + 8) >> 4)
+	dst[2*n-1] = T((4*cs[n-1] + 7) >> 4)
 }
