@@ -9,6 +9,7 @@
 !/*.go
 !/internal
 !/web
+!/psd
 !/testdata
 !/bench
 !/tools
