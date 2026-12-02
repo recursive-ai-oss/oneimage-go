@@ -32,6 +32,7 @@ type renderer struct {
 	inUse       int
 	cycCache    map[*node]bool
 	patDepth    int
+	layerPool   [][]float32     // zeroed buffers of finished layers
 	filterOwner *node           // the element whose filter is running
 	canvas      image.Rectangle // the whole render, for work that must not depend on the band
 }
@@ -482,7 +483,8 @@ func (r *renderer) drawEffects(n *node, c *rctx, draw func(*rctx) error) error {
 	}
 	r.layerDepth++
 	defer func() { r.layerDepth-- }()
-	l := newLayer(lrect)
+	l := r.getLayer(lrect)
+	defer r.putLayer(l)
 	cc := *fc
 	cc.dst = l
 	if err := draw(&cc); err != nil {
@@ -594,7 +596,8 @@ func (r *renderer) withClipPath(c *rctx, p geom.Path, m mat, draw func(*rctx) er
 	}
 	r.layerDepth++
 	defer func() { r.layerDepth-- }()
-	l := newLayer(c.dst.r)
+	l := r.getLayer(c.dst.r)
+	defer r.putLayer(l)
 	cc := *c
 	cc.dst = l
 	if err := draw(&cc); err != nil {
