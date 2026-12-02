@@ -1,5 +1,7 @@
 package vp8l
 
+import "errors"
+
 // Transform types (RFC 9649 section 4).
 const (
 	predictorTransform     = 0
@@ -51,26 +53,35 @@ type transform struct {
 
 type decoder struct {
 	br *bitReader
+	// budget bounds the pixels of the main image. A stream whose prefix codes
+	// cost no bits can declare any size, so an image larger than the budget
+	// fails with ErrBudget once it has decoded that many pixels, which keeps a
+	// truncated stream a plain format error.
+	budget int64
 }
+
+// ErrBudget reports a stream that would decode to more pixels than the
+// caller budget allows.
+var ErrBudget = errors.New("VP8L pixel budget exceeded")
 
 // Decode decodes a complete lossless stream (header included) into ARGB
 // pixels, one uint32 per pixel (alpha in the top byte). The pixel buffer
 // grows with the data actually decoded, so a small file that declares a huge
 // image fails before it allocates much.
-func Decode(data []byte) (Header, []uint32, error) {
+func Decode(data []byte, budget int64) (Header, []uint32, error) {
 	h, err := ReadHeader(data)
 	if err != nil {
 		return h, nil, err
 	}
-	d := &decoder{br: newBitReader(data[5:])}
+	d := &decoder{br: newBitReader(data[5:]), budget: budget}
 	pix, err := d.decodeStream(h.Width, h.Height)
 	return h, pix, err
 }
 
 // DecodeAlpha decodes the lossless stream of an ALPH chunk (no header; the
 // size comes from the image) and returns the green channel of each pixel.
-func DecodeAlpha(data []byte, w, h int) ([]byte, error) {
-	d := &decoder{br: newBitReader(data)}
+func DecodeAlpha(data []byte, w, h int, budget int64) ([]byte, error) {
+	d := &decoder{br: newBitReader(data), budget: budget}
 	pix, err := d.decodeStream(w, h)
 	if err != nil {
 		return nil, err
@@ -137,7 +148,7 @@ func (d *decoder) decodeStream(w, h int) ([]uint32, error) {
 		}
 		tfs = append(tfs, t)
 	}
-	pix, err := d.decodeImage(xsize, h, true)
+	pix, err := d.decodeImage(xsize, h, true, true)
 	if err != nil {
 		return nil, err
 	}
@@ -164,7 +175,7 @@ func (d *decoder) decodeStream(w, h int) ([]uint32, error) {
 func subSize(n int, bits uint) int { return (n + 1<<bits - 1) >> bits }
 
 func (d *decoder) decodeSub(w, h int) ([]uint32, error) {
-	pix, err := d.decodeImage(w, h, false)
+	pix, err := d.decodeImage(w, h, false, false)
 	if err != nil {
 		return nil, err
 	}
@@ -183,7 +194,7 @@ type huffGroup struct {
 // decodeImage reads one entropy-coded image of w x h pixels: the colour
 // cache, (for the main image) the meta prefix image, the prefix codes and the
 // pixel data.
-func (d *decoder) decodeImage(w, h int, main bool) ([]uint32, error) {
+func (d *decoder) decodeImage(w, h int, main, budgeted bool) ([]uint32, error) {
 	br := d.br
 	cacheBits := uint(0)
 	if br.bit() {
@@ -200,7 +211,7 @@ func (d *decoder) decodeImage(w, h int, main bool) ([]uint32, error) {
 		metaBits = uint(br.bits(3)) + 2
 		mw, mh := subSize(w, metaBits), subSize(h, metaBits)
 		var err error
-		meta, err = d.decodeImage(mw, mh, false)
+		meta, err = d.decodeImage(mw, mh, false, false)
 		if err != nil {
 			return nil, err
 		}
@@ -245,7 +256,11 @@ func (d *decoder) decodeImage(w, h int, main bool) ([]uint32, error) {
 		}
 		groups[g] = huffGroup{codes[0], codes[1], codes[2], codes[3], codes[4]}
 	}
-	return d.readPixels(w, h, groups, meta, metaBits, cacheBits)
+	limit := w * h
+	if budgeted && int64(limit) > d.budget {
+		limit = int(d.budget)
+	}
+	return d.readPixels(w, h, limit, groups, meta, metaBits, cacheBits)
 }
 
 var codeLengthOrder = [19]int{17, 18, 0, 1, 2, 3, 4, 5, 16, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15}
@@ -347,7 +362,7 @@ func grow(pix []uint32, n, total int) []uint32 {
 	if c <= cap(pix) {
 		return pix[:c]
 	}
-	np := make([]uint32, c, c)
+	np := make([]uint32, c)
 	copy(np, pix)
 	return np
 }
@@ -361,7 +376,7 @@ func prefixValue(br *bitReader, prefix int) int {
 	return off + int(br.bits(extra)) + 1
 }
 
-func (d *decoder) readPixels(w, h int, groups []huffGroup, meta []uint32, metaBits, cacheBits uint) ([]uint32, error) {
+func (d *decoder) readPixels(w, h, limit int, groups []huffGroup, meta []uint32, metaBits, cacheBits uint) ([]uint32, error) {
 	br := d.br
 	total := w * h
 	var pix []uint32
@@ -386,6 +401,9 @@ func (d *decoder) readPixels(w, h int, groups []huffGroup, meta []uint32, metaBi
 		}
 	}
 	for pos < total {
+		if pos >= limit {
+			return nil, ErrBudget
+		}
 		if pos >= len(pix) {
 			pix = grow(pix, pos+1, total)
 		}

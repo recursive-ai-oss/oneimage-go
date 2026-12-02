@@ -28,6 +28,13 @@ type EncodeOptions struct {
 	FilterStrength int
 	// Sharpness is the loop filter sharpness 0..7.
 	Sharpness int
+	// Segments is the number of quantizer segments, 1 to 4. Macroblocks are
+	// grouped by how busy they are, and busier groups are quantized more
+	// coarsely (flat areas show quantization error more).
+	Segments int
+	// SNS is the strength 0..100 of that spread: the quantizer index of the
+	// busiest segment is raised, and the flattest lowered, by up to SNS*16/100.
+	SNS int
 }
 
 // NewSource converts RGBA pixels (straight alpha, rows stride bytes apart) to
@@ -84,9 +91,9 @@ func NewSource(rgba []byte, stride, w, h int, weightAlpha bool) *Source {
 
 // quantizer steps of one frame
 type quantSet struct {
-	index            int
-	y1, y2, uv       [2]int32
-	lambda, lambdaUV float32
+	index      int
+	y1, y2, uv [2]int32
+	lambda     float32
 }
 
 // qualityToIndex maps the 0..100 quality scale to a quantizer index.
@@ -132,7 +139,7 @@ func newQuantSet(index int) quantSet {
 const uvDCDelta = -4
 
 const (
-	lamScale = 0.06 // Lagrangian multiplier relative to the squared AC step
+	lamScale = 0.02 // Lagrangian multiplier relative to the squared AC step
 	biasDC   = 0.5
 	biasAC   = 0.42
 )
@@ -152,6 +159,10 @@ type encoder struct {
 	w, h       int
 	mbw, mbh   int
 	q          quantSet
+	qs         [4]quantSet // per segment
+	nseg       int
+	seg        []uint8 // segment of every macroblock
+	q0         int     // frame quantizer index; segment deltas are relative to it
 	mbs        []encMB
 	aboveModes [][4]uint8
 	leftModes  [4]uint8
@@ -160,6 +171,11 @@ type encoder struct {
 
 // Encode compresses src as one key frame and returns the VP8 chunk payload.
 func Encode(src *Source, opt EncodeOptions) ([]byte, error) {
+	_, data, err := encodeFrame(src, opt)
+	return data, err
+}
+
+func encodeFrame(src *Source, opt EncodeOptions) (*encoder, []byte, error) {
 	if opt.Effort < 0 {
 		opt.Effort = 0
 	}
@@ -168,13 +184,16 @@ func Encode(src *Source, opt EncodeOptions) ([]byte, error) {
 	}
 	e := &encoder{opt: opt, src: src, w: src.Width, h: src.Height}
 	e.mbw, e.mbh = (e.w+15)>>4, (e.h+15)>>4
-	e.q = newQuantSet(qualityToIndex(opt.Quality))
+	base := qualityToIndex(opt.Quality)
+	e.q = newQuantSet(base)
 	e.work.mbw = e.mbw
 	e.f = &Frame{Width: e.w, Height: e.h, YStride: e.mbw * 16, UVStride: e.mbw * 8}
 	e.f.Y = make([]byte, e.f.YStride*e.mbh*16)
 	e.f.U = make([]byte, e.f.UVStride*e.mbh*8)
 	e.f.V = make([]byte, e.f.UVStride*e.mbh*8)
 	e.mbs = make([]encMB, e.mbw*e.mbh)
+	e.q0 = base
+	e.assignSegments(base)
 	e.aboveModes = make([][4]uint8, e.mbw)
 	for i := range e.aboveModes {
 		e.aboveModes[i] = [4]uint8{bDC, bDC, bDC, bDC}
@@ -182,9 +201,11 @@ func Encode(src *Source, opt EncodeOptions) ([]byte, error) {
 	for my := 0; my < e.mbh; my++ {
 		e.leftModes = [4]uint8{bDC, bDC, bDC, bDC}
 		for mx := 0; mx < e.mbw; mx++ {
+			e.q = e.qs[e.seg[my*e.mbw+mx]]
 			e.encodeMB(mx, my)
 		}
 	}
 	level, simple := e.chooseFilter()
-	return e.write(level, simple)
+	data, err := e.write(level, simple)
+	return e, data, err
 }

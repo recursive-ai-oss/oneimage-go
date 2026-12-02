@@ -27,9 +27,6 @@ func (w *bitWriter) flush() []byte {
 	return w.buf
 }
 
-// bitLen returns the number of bits written so far.
-func (w *bitWriter) bitLen() int { return len(w.buf)*8 + int(w.n) }
-
 // prefixCode is a canonical prefix code ready for writing.
 type prefixCode struct {
 	lens  []uint8

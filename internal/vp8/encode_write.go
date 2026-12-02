@@ -264,13 +264,36 @@ func (e *encoder) write(level int, simple bool) ([]byte, error) {
 	// First partition: header and modes.
 	bw := newBoolWriter()
 	bw.literal(0, 2)
-	bw.flag(false) // no segments
+	if e.nseg > 1 {
+		bw.flag(true)  // segmentation on
+		bw.flag(true)  // update the map
+		bw.flag(true)  // update the quantizer and filter data
+		bw.flag(false) // deltas from the frame values
+		for s := 0; s < 4; s++ {
+			d := 0
+			if s < e.nseg {
+				d = e.qs[s].index - e.q0
+			}
+			bw.optSigned(d, 7)
+		}
+		for s := 0; s < 4; s++ {
+			bw.optSigned(0, 6)
+		}
+		for _, p := range e.segProbs() {
+			bw.flag(p != 255)
+			if p != 255 {
+				bw.literal(int(p), 8)
+			}
+		}
+	} else {
+		bw.flag(false) // no segments
+	}
 	bw.flag(simple)
 	bw.literal(level, 6)
 	bw.literal(e.opt.Sharpness, 3)
 	bw.flag(false) // no filter deltas
 	bw.literal(0, 2)
-	bw.literal(e.q.index, 7)
+	bw.literal(e.q0, 7)
 	for i, d := range [5]int{0, 0, 0, uvDCDelta, 0} {
 		_ = i
 		bw.optSigned(d, 4)
@@ -307,6 +330,7 @@ func (e *encoder) write(level int, simple bool) ([]byte, error) {
 
 // writeModes writes the per-macroblock headers (section 19.3).
 func (e *encoder) writeModes(bw *boolWriter, useSkip bool, skipProb uint8) {
+	sp := e.segProbs()
 	above := make([][4]uint8, e.mbw)
 	for i := range above {
 		above[i] = [4]uint8{bDC, bDC, bDC, bDC}
@@ -315,6 +339,9 @@ func (e *encoder) writeModes(bw *boolWriter, useSkip bool, skipProb uint8) {
 		left := [4]uint8{bDC, bDC, bDC, bDC}
 		for mx := 0; mx < e.mbw; mx++ {
 			mb := &e.mbs[my*e.mbw+mx]
+			if e.nseg > 1 {
+				bw.tree(segmentTree[:], sp[:], int(e.seg[my*e.mbw+mx]))
+			}
 			if useSkip {
 				v := 0
 				if mb.empty {
@@ -348,4 +375,19 @@ func (e *encoder) writeModes(bw *boolWriter, useSkip bool, skipProb uint8) {
 			bw.tree(uvModeTree[:], kfUVProbs[:], int(mb.uvmode))
 		}
 	}
+}
+
+// segProbs returns the probabilities of the segment tree's three branches.
+func (e *encoder) segProbs() [3]uint8 {
+	var c [4]int
+	for _, s := range e.seg {
+		c[s]++
+	}
+	p := func(a, b int) uint8 {
+		if a+b == 0 {
+			return 255
+		}
+		return clampProb(a * 256 / (a + b))
+	}
+	return [3]uint8{p(c[0]+c[1], c[2]+c[3]), p(c[0], c[1]), p(c[2], c[3])}
 }

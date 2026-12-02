@@ -49,6 +49,12 @@ type WebPOptions struct {
 	FilterStrength int
 	// FilterSharpness is the lossy loop filter sharpness 0 to 7.
 	FilterSharpness int
+	// Segments is the number of lossy quantizer segments, 1 to 4 (0 means 4).
+	Segments int
+	// SNS is the strength 1 to 100 with which segments differ in quantizer
+	// (0 means 50; WebPOff means 0, which makes every macroblock use the same
+	// quantizer).
+	SNS int
 	// StripMetadata leaves out the ICC profile, Exif and XMP of the image.
 	StripMetadata bool
 }
@@ -115,7 +121,7 @@ func (webpEncoder) Encode(w io.Writer, img *Image, opts any) error {
 		}
 	}
 	if quality < 0 || quality > 100 || effort < 0 || effort > 6 || o.FilterStrength < -1 || o.FilterStrength > 100 ||
-		o.FilterSharpness < 0 || o.FilterSharpness > 7 || o.Exact > WebPExactOff {
+		o.FilterSharpness < 0 || o.FilterSharpness > 7 || o.Segments < 0 || o.Segments > 4 || o.SNS < -1 || o.SNS > 100 || o.Exact > WebPExactOff {
 		return fmt.Errorf("%w: WebP option out of range", ErrOperation)
 	}
 	exact := o.Exact == WebPExactOn || (o.Exact == WebPExactDefault && o.Lossless)
@@ -461,9 +467,20 @@ func filterAlpha(a []byte, w, h int, filter byte) []byte {
 // reconstruction is within about half a level of the source.
 func (e *webpEnc) encodeLossy(src *vp8.Source, rgba []byte, w, h int) ([]byte, error) {
 	q := e.quality
+	segs, sns := 4, 50
+	if e.o.Segments > 0 {
+		segs = e.o.Segments
+	}
+	switch {
+	case e.o.SNS == WebPOff:
+		sns = 0
+	case e.o.SNS > 0:
+		sns = e.o.SNS
+	}
 	for {
 		data, err := vp8.Encode(src, vp8.EncodeOptions{
 			Quality: q, Effort: e.effort, FilterStrength: e.fstrength, Sharpness: e.o.FilterSharpness,
+			Segments: segs, SNS: sns,
 		})
 		if err != nil || w*h > 16 || q >= 100 || e.effort == 0 {
 			return data, err

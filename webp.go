@@ -47,6 +47,9 @@ func wrapWebP(err error) error {
 	if err == nil {
 		return nil
 	}
+	if errors.Is(err, vp8l.ErrBudget) {
+		return &LimitError{Format: webpName, Limit: "expansion ratio", Max: 64 * int64(DefaultLimits().MaxExpansionRatio)}
+	}
 	if errors.Is(err, vp8.ErrInvalid) || errors.Is(err, vp8l.ErrInvalid) {
 		return &FormatError{Format: webpName, Msg: err.Error()}
 	}
@@ -491,10 +494,7 @@ func decodeWebPFrame(fr *webpFrame, lim Limits) (*Pixmap, error) {
 	}
 	rect := image.Rect(0, 0, fr.w, fr.h)
 	if fr.lossless {
-		if err := checkWebPExpansion(fr.w, fr.h, len(fr.data), lim); err != nil {
-			return nil, err
-		}
-		_, pix, err := vp8l.Decode(fr.data)
+		_, pix, err := vp8l.Decode(fr.data, webpBudget(len(fr.data), lim))
 		if err != nil {
 			return nil, wrapWebP(err)
 		}
@@ -527,12 +527,7 @@ func decodeWebPFrame(fr *webpFrame, lim Limits) (*Pixmap, error) {
 		frame.ToRGB(pm.Pix8, pm.Stride, 3)
 		return pm, nil
 	}
-	if fr.alph != nil && len(fr.alph) > 0 && fr.alph[0]&3 == 1 {
-		if err := checkWebPExpansion(fr.w, fr.h, len(fr.alph), lim); err != nil {
-			return nil, err
-		}
-	}
-	alpha, err := decodeAlphaPlane(fr.alph, fr.w, fr.h)
+	alpha, err := decodeAlphaPlane(fr.alph, fr.w, fr.h, lim)
 	if err != nil {
 		return nil, err
 	}
@@ -546,7 +541,7 @@ func decodeWebPFrame(fr *webpFrame, lim Limits) (*Pixmap, error) {
 
 // decodeAlphaPlane decodes an ALPH chunk (RFC 9649 section 2.7.1.2) into a
 // w*h plane of alpha values.
-func decodeAlphaPlane(p []byte, w, h int) ([]byte, error) {
+func decodeAlphaPlane(p []byte, w, h int, lim Limits) ([]byte, error) {
 	if len(p) < 1 {
 		return nil, webpErr("empty ALPH chunk")
 	}
@@ -560,7 +555,7 @@ func decodeAlphaPlane(p []byte, w, h int) ([]byte, error) {
 		plane = append([]byte(nil), p[1:1+w*h]...)
 	case 1:
 		var err error
-		plane, err = vp8l.DecodeAlpha(p[1:], w, h)
+		plane, err = vp8l.DecodeAlpha(p[1:], w, h, webpBudget(len(p), lim))
 		if err != nil {
 			return nil, wrapWebP(err)
 		}
@@ -625,18 +620,18 @@ func unfilterAlpha(a []byte, w, h int, filter byte) {
 // without limit: a flat picture legitimately takes a few bytes however large.
 const webpFreeBytes = 64 << 20
 
-// checkWebPExpansion refuses a lossless stream that would decode to more than
-// webpFreeBytes of pixels from fewer than output/(64 x MaxExpansionRatio)
-// bytes. A prefix code with one symbol costs no bits, so a few bytes can
-// declare a picture of any size; without this a 30-byte file could ask for
-// gigabytes. The ratio limit is raised through [Limits.MaxExpansionRatio].
-func checkWebPExpansion(w, h, n int, lim Limits) error {
-	out := 4 * int64(w) * int64(h)
-	if out <= webpFreeBytes {
-		return nil
+// webpBudget is the number of pixels a lossless stream of n bytes may decode
+// to: webpFreeBytes of 32-bit pixels, or 64 x MaxExpansionRatio bytes of
+// output per input byte when that is more. A prefix code with one symbol costs
+// no bits, so a few bytes can declare a picture of any size; without a bound a
+// 30-byte file could ask for gigabytes. Limits.MaxExpansionRatio raises it.
+func webpBudget(n int, lim Limits) int64 {
+	b := float64(64) * lim.MaxExpansionRatio * float64(n) / 4
+	if b < webpFreeBytes/4 {
+		return webpFreeBytes / 4
 	}
-	if float64(out) > 64*lim.MaxExpansionRatio*float64(n) {
-		return &LimitError{Format: webpName, Limit: "expansion ratio", Value: out / int64(max(n, 1)), Max: int64(64 * lim.MaxExpansionRatio)}
+	if b > 1<<40 {
+		return 1 << 40
 	}
-	return nil
+	return int64(b)
 }
