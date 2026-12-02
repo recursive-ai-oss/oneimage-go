@@ -9,6 +9,7 @@
 !/*.go
 !/internal
 !/text
+!/web
 !/testdata
 !/bench
 !/tools
