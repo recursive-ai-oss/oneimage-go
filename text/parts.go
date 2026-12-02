@@ -195,8 +195,10 @@ func (l *layout) buildParts(hinted, colour bool) ([]part, error) {
 				if colour && l.addColour(p, g, c, gm) {
 					continue
 				}
-				if hinted && l.o.Hinting == HintingStandard {
-					if segs, ok := g.face.hintedOutline(g.gid, c.st.px); ok && c.st.attr == AttrNone && !l.vertical && l.o.Path == nil {
+				// Hinting moves outlines only for upright horizontal text off a
+				// path, and not for super- or subscript runs.
+				if hinted && l.o.Hinting == HintingStandard && c.st.attr == AttrNone && !l.vertical && l.o.Path == nil {
+					if segs, ok := g.face.hintedOutline(g.gid, c.st.px); ok {
 						p.plain.addGlyph(segs, gm)
 						continue
 					}
@@ -243,6 +245,7 @@ func (l *layout) addDecorations(parts *[]part, ln *lineInfo, rt *router) {
 		type span struct {
 			x0, x1 float64
 			st     *style
+			c      *cell // the first cell, whose place on the path a path decoration follows
 		}
 		var cur *span
 		flush := func() {
@@ -268,13 +271,21 @@ func (l *layout) addDecorations(parts *[]part, ln *lineInfo, rt *router) {
 					pn = l.o.Runs[run].OverlinePen
 				}
 			}
+			var g gpath
 			if pn != nil {
-				var g gpath
 				g.segs = append(g.segs, seg{k: segMove, p: [3]pt{{s.x0, yc}}}, seg{k: segLine, p: [3]pt{{s.x1, yc}}})
-				pr.strokes = append(pr.strokes, strokedLine{pen: pn, path: g})
-				return
+			} else {
+				g.addRect(s.x0, yc-h/2, s.x1, yc+h/2)
 			}
-			pr.plain.addRect(s.x0, yc-h/2, s.x1, yc+h/2)
+			if rt != nil {
+				// On a path each cell carries its own piece of the line.
+				g = *g.transformed(l.cellMatrix(rt, s.c))
+			}
+			if pn != nil {
+				pr.strokes = append(pr.strokes, strokedLine{pen: pn, path: g})
+			} else {
+				pr.plain.append(&g)
+			}
 		}
 		// Visible cells only; the decoration stops at the last visible glyph.
 		for k, ci := range ln.visual {
@@ -292,18 +303,17 @@ func (l *layout) addDecorations(parts *[]part, ln *lineInfo, rt *router) {
 				flush()
 				continue
 			}
-			if cur != nil && (cur.st.run != c.st.run || cur.st.face != c.st.face || cur.st.px != c.st.px || cur.st.attr != c.st.attr || math.Abs(cur.x1-c.x) > 1e-9) {
+			if cur != nil && (rt != nil || cur.st.run != c.st.run || cur.st.face != c.st.face || cur.st.px != c.st.px || cur.st.attr != c.st.attr || math.Abs(cur.x1-c.x) > 1e-9) {
 				flush()
 			}
 			if cur == nil {
-				cur = &span{x0: c.x, x1: c.x + c.advX, st: c.st}
+				cur = &span{x0: c.x, x1: c.x + c.advX, st: c.st, c: c}
 			} else {
 				cur.x1 = c.x + c.advX
 			}
 		}
 		flush()
 	}
-	_ = rt
 }
 
 var _ = onefont.PathMove
