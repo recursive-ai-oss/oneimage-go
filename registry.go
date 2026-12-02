@@ -333,6 +333,13 @@ func decodeBytes(data []byte, c *decodeConfig) (*Image, error) {
 	req := c.req
 	req.Region = req.Region.Canon()
 	cropAfter := image.Rectangle{}
+	if rd, ok := f.Decoder.(RowDecoder); ok && !req.Region.Empty() && req.ScaleDenominator <= 1 && caps&(CapRegion|CapRandomAccess|CapRenderSize) == 0 {
+		// Only the region's rows are held, however large the frame is.
+		req.Limits = req.Limits.Resolved()
+		if img, handled, err := decodeRegionRows(f, rd, data, &req); handled {
+			return img, err
+		}
+	}
 	if !req.Region.Empty() && caps&(CapRegion|CapRandomAccess) == 0 {
 		cropAfter = req.Region
 		req.Region = image.Rectangle{}

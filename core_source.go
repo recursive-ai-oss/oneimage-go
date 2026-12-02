@@ -246,6 +246,27 @@ func (s *Source) Region(i int, r image.Rectangle) (*Pixmap, error) {
 	if r.Empty() || !r.In(image.Rect(0, 0, fb.Width, fb.Height)) {
 		return nil, fmt.Errorf("%w: region %v lies outside the %dx%d frame", ErrOperation, r, fb.Width, fb.Height)
 	}
+	{
+		// Only the region's rows are held while it is read.
+		var out *Pixmap
+		handled, err := s.rowsDirect(i, r, 256, func(b *Pixmap) error {
+			if out == nil {
+				if err := s.cfg.req.Limits.Resolved().CheckFrameBytes(s.format.Name, r.Dx(), r.Dy(), b.Format.BytesPerPixel()); err != nil {
+					return err
+				}
+				out = NewPixmap(image.Rect(0, 0, r.Dx(), r.Dy()), b.Format)
+			}
+			return out.CopyFromImage(b, 0, b.Rect.Min.Y)
+		})
+		if handled {
+			if err != nil {
+				return nil, err
+			}
+			if out != nil {
+				return out, nil
+			}
+		}
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	caps := s.format.Decoder.Capabilities()
