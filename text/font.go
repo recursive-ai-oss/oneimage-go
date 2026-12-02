@@ -106,6 +106,7 @@ type face struct {
 	outlines map[onefont.GlyphID]*outline
 	colrOnce sync.Once
 	colr     *colrTable
+	graphs   map[onefont.GlyphID]*colrGraph
 	vertOnce sync.Once
 	vert     *vertTables
 	rtlmOnce sync.Once

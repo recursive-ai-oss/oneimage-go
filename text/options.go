@@ -200,6 +200,9 @@ type Run struct {
 	UnderlinePen, StrikeoutPen, OverlinePen *oneimage.Pen
 }
 
+// NoTab is the [Options.TabWidth] that gives tabs no width.
+const NoTab = -1
+
 // Options say how a text is laid out. The zero value of every field except
 // Font is a usable default; Font is required.
 type Options struct {
@@ -214,7 +217,9 @@ type Options struct {
 	// LineSpacing multiplies the line pitch, which is the size in pixels (one
 	// em) at 1. Zero means 1.
 	LineSpacing float64
-	// TabWidth is how many space widths a tab advances. Zero means 4.
+	// TabWidth is how many space widths a tab advances. Zero means 4 (the
+	// zero value is the default); a negative value, conventionally [NoTab],
+	// makes tabs advance by nothing.
 	TabWidth            float64
 	HorizontalAlignment HorizontalAlignment
 	VerticalAlignment   VerticalAlignment

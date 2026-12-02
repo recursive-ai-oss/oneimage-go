@@ -57,7 +57,7 @@ func (fc *face) vertAdvance(g onefont.GlyphID) float64 {
 // else the ascender.
 func (fc *face) vertOrigin(g onefont.GlyphID) float64 {
 	vt := fc.vertical()
-	if vt.vorgRecs > 0 {
+	if vt.vorg != nil {
 		lo, hi := 0, vt.vorgRecs
 		for lo < hi {
 			m := (lo + hi) / 2

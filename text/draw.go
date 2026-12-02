@@ -72,8 +72,13 @@ func (l *layout) paint(dst *oneimage.Pixmap, parts []part, brush oneimage.Brush,
 		p := &parts[i]
 		b, pn := brush, pen
 		if p.run >= 0 {
-			if r := &l.o.Runs[p.run]; r.Brush != nil || r.Pen != nil {
-				b, pn = r.Brush, r.Pen
+			// A run's brush and pen each replace the call's own only when set.
+			r := &l.o.Runs[p.run]
+			if r.Brush != nil {
+				b = r.Brush
+			}
+			if r.Pen != nil {
+				pn = r.Pen
 			}
 		}
 		if err := fill(b, &p.plain); err != nil {

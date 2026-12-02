@@ -87,6 +87,24 @@ func (l *layout) shapeSegment(sh *onefont.Shaper, run *onefont.Run, script *stri
 			groups[i], groups[j] = groups[j], groups[i]
 		}
 	}
+	// A cluster is never smaller than a grapheme cluster (UAX #29): a shaper
+	// that clusters an Indic conjunct per consonant and virama leaves the
+	// syllable in pieces, which GB9c joins.
+	if len(groups) > 1 {
+		var sg onefont.Segmenter
+		gb := sg.AppendGraphemeBreaks(nil, seg)
+		merged := groups[:1]
+		for _, g := range groups[1:] {
+			i := sort.SearchInts(gb, g.cluster)
+			if i < len(gb) && gb[i] == g.cluster {
+				merged = append(merged, g)
+				continue
+			}
+			p := &merged[len(merged)-1]
+			p.g0, p.g1 = min(p.g0, g.g0), max(p.g1, g.g1)
+		}
+		groups = merged
+	}
 	ng := st.face.f.NumGlyphs()
 	for gi, g := range groups {
 		start := sa + g.cluster

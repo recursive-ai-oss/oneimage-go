@@ -113,6 +113,9 @@ func (o *Options) spacing() float64 {
 }
 
 func (o *Options) tabs() float64 {
+	if o.TabWidth < 0 {
+		return 0
+	}
 	if o.TabWidth != 0 {
 		return o.TabWidth
 	}
