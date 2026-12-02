@@ -65,7 +65,7 @@ func EncodeGIF(w io.Writer, img image.Image, opts *GIFOptions) error {
 	if img == nil {
 		return fmt.Errorf("%w: no image to encode", ErrOperation)
 	}
-	return gifEncoder{}.Encode(w, NewImage(img), opts)
+	return Encode(w, img, gifName, opts)
 }
 
 func (gifEncoder) Encode(w io.Writer, img *Image, opts any) error {

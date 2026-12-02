@@ -34,7 +34,7 @@ func EncodeBMP(w io.Writer, img image.Image, opts *BMPOptions) error {
 	if img == nil {
 		return fmt.Errorf("%w: no image to encode", ErrOperation)
 	}
-	return bmpEncoder{}.Encode(w, NewImage(img), opts)
+	return Encode(w, img, bmpName, opts)
 }
 
 func (bmpEncoder) Encode(w io.Writer, img *Image, opts any) error {

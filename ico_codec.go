@@ -121,7 +121,11 @@ func (icoDecoder) Identify(data []byte, lim Limits) (Info, error) {
 		return Info{}, err
 	}
 	e := info.Entries[0]
-	return Info{Format: icoName, Width: e.Width, Height: e.Height, Frames: len(info.Entries), BitDepth: 8, HasAlpha: true, Details: info}, nil
+	out := Info{Format: icoName, Width: e.Width, Height: e.Height, Frames: len(info.Entries), BitDepth: 8, HasAlpha: true, Details: info}
+	for _, en := range info.Entries {
+		out.FrameInfo = append(out.FrameInfo, FrameInfo{Width: en.Width, Height: en.Height})
+	}
+	return out, nil
 }
 
 func (icoDecoder) Decode(data []byte, req *DecodeRequest) (*Image, error) {
@@ -187,7 +191,7 @@ func EncodeICO(w io.Writer, img image.Image, opts *ICOOptions) error {
 	if img == nil {
 		return fmt.Errorf("%w: no image to encode", ErrOperation)
 	}
-	return icoEncoder{}.Encode(w, NewImage(img), opts)
+	return Encode(w, img, icoName, opts)
 }
 
 func (icoEncoder) Encode(w io.Writer, img *Image, opts any) error {

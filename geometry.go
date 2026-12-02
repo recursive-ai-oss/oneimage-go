@@ -335,7 +335,7 @@ func AutoOrient() Op { return autoOrientOp{} }
 func (autoOrientOp) Name() string    { return "auto_orient" }
 func (autoOrientOp) Params() []Param { return nil }
 func (autoOrientOp) Apply(img *Image) (*Image, error) {
-	o := ExifOrientation(img.Metadata.Exif)
+	o := img.Metadata.EffectiveOrientation()
 	if o == 1 {
 		return img, nil
 	}
@@ -345,6 +345,7 @@ func (autoOrientOp) Apply(img *Image) (*Image, error) {
 	}
 	if out != img {
 		out.Metadata.Exif = geomSetExifOrientation(img.Metadata.Exif, 1)
+		out.Metadata.Orientation = 1
 	}
 	return out, nil
 }
