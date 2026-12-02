@@ -77,7 +77,7 @@ func EncodeWebP(w io.Writer, img image.Image, opts *WebPOptions) error {
 	if img == nil {
 		return fmt.Errorf("%w: no image to encode", ErrOperation)
 	}
-	return webpEncoder{}.Encode(w, NewImage(img), opts)
+	return Encode(w, img, webpName, opts)
 }
 
 type webpFrameData struct {

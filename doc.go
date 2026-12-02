@@ -22,6 +22,14 @@
 // through [Capabilities]; the core crops regions for the rest and refuses
 // scaled decoding they cannot do.
 //
+// # Opening files
+//
+// [Open] reads only the header facts of an image and decodes pixels when they
+// are first asked for, frame by frame ([Source.Frame]), or a rectangle at a time
+// ([Source.Region]). It applies the Exif orientation by default (see
+// [WithAutoOrient]; [Decode] returns pixels as stored), [WithValidate] decodes
+// everything up front, and a [Registry] restricts a call to chosen formats.
+//
 // # Pixels
 //
 // [Pixmap] is the concrete raster: a rectangle of interleaved samples in one
@@ -32,6 +40,20 @@
 // format. An [Image] holds frames (each a full-canvas picture with a delay),
 // a loop count, [Metadata] (ICC profile, Exif, XMP and text blobs, carried
 // through decode and encode) and the source format's own facts in Details.
+//
+// # Operations
+//
+// An [Op] is an immutable value with a language-neutral name and parameters
+// that applies to every frame of an [Image]: [Resize], [Crop], [Pad],
+// [Rotate], [Flip], [AutoOrient], [Affine], [Perspective] and the others.
+// [Apply] runs a chain, [Describe] lists its graph, and an operation whose
+// parameters change nothing returns its input itself. [Thumbnail] is the happy
+// path: decode (at reduced size where the format allows), turn upright, scale,
+// keep only the colour profile.
+//
+// Resampling is separable float32 on premultiplied alpha, in linear light unless
+// [WithLinear](false), with pixel-centre mapping and replicated edges; results
+// do not depend on how many goroutines did the work.
 //
 // # Colour management
 //

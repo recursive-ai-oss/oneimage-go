@@ -37,7 +37,7 @@ func (pngDecoder) Capabilities() Capabilities { return 0 }
 
 func (pngDecoder) Identify(data []byte, lim Limits) (Info, error) {
 	lim = lim.Resolved()
-	f, err := parsePNG(data, lim, pngParseOpts{light: true})
+	f, err := parsePNG(data, lim, pngParseOpts{})
 	if err != nil {
 		return Info{}, err
 	}
@@ -51,6 +51,7 @@ func (pngDecoder) Identify(data []byte, lim Limits) (Info, error) {
 		HasICC:   f.hasICC,
 		HasExif:  f.hasEXIF,
 		HasXMP:   f.hasXMP,
+		Metadata: f.meta,
 	}
 	if f.hdr.depth == 16 {
 		info.BitDepth = 16
@@ -58,6 +59,9 @@ func (pngDecoder) Identify(data []byte, lim Limits) (Info, error) {
 	if f.hasACTL {
 		info.Frames = len(f.frames)
 		info.LoopCount = clampPlays(f.numPlay)
+		for _, fr := range f.frames {
+			info.FrameInfo = append(info.FrameInfo, FrameInfo{Width: f.hdr.w, Height: f.hdr.h, Delay: apngDelay(fr.ctl.delayNum, fr.ctl.delayDen)})
+		}
 	}
 	pi := f.info
 	info.Details = &pi
@@ -77,7 +81,7 @@ func (pngDecoder) Decode(data []byte, req *DecodeRequest) (*Image, error) {
 	if err != nil {
 		return nil, err
 	}
-	w := &pngWork{f: f, lim: lim}
+	w := &pngWork{f: f, lim: lim, frameLimit: req.FrameLimit}
 	img := &Image{Format: pngName, Metadata: f.meta}
 	pi := f.info
 	img.Details = &pi
@@ -100,6 +104,8 @@ type pngWork struct {
 	f   *pngFile
 	lim Limits
 	zr  *flate.Reader
+	// frameLimit, when positive, stops an animation after that many frames.
+	frameLimit int
 }
 
 // segReader reads consecutive byte slices as one stream.
@@ -599,6 +605,9 @@ func (w *pngWork) decodeAnimation(img *Image) error {
 		}
 		img.Frames = append(img.Frames, Frame{Image: canvas.Clone(), Delay: apngDelay(c.delayNum, c.delayDen)})
 		prevCtl, prevDispose, havePrev = c, dispose, true
+		if w.frameLimit > 0 && len(img.Frames) >= w.frameLimit {
+			break
+		}
 	}
 	return nil
 }
