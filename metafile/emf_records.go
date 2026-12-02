@@ -69,6 +69,8 @@ func (e *emfInterp) record(typ int) {
 		}
 	case emrSetTextJustification:
 		d.breakExtra, d.breakCount = float64(e.i32(8)), int(e.i32(12))
+	case emrCharExtra:
+		d.charExtra = float64(e.i32(8))
 	case emrSetLayout:
 		d.layout = e.u32(8)
 		if d.layout&1 != 0 {

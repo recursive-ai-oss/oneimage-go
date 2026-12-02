@@ -271,27 +271,25 @@ func IsEMF(head []byte) bool {
 }
 
 // IsWMF reports whether head starts a WMF: a placeable header (key
-// 0x9AC6CDD7) or a standard header with type 1 or 2, header size 9 words and
-// version 0x0100 or 0x0300.
+// 0x9AC6CDD7, [MS-WMF] 2.2.2.6) or the standard header's type (1 for memory,
+// 2 for disk) and header size of 9 words ([MS-WMF] 2.2.2.1). The version
+// field is not tested, so files that state an unusual version still open.
 func IsWMF(head []byte) bool {
 	if len(head) >= 4 && le32(head, 0) == 0x9AC6CDD7 {
 		return true
 	}
-	if len(head) < 6 {
+	if len(head) < 4 {
 		return false
 	}
-	typ, hs, ver := le16(head, 0), le16(head, 2), uint16(0)
-	if len(head) >= 6 {
-		ver = le16(head, 4)
-	}
-	return (typ == 1 || typ == 2) && hs == 9 && (ver == 0x0100 || ver == 0x0300)
+	typ, hs := le16(head, 0), le16(head, 2)
+	return (typ == 1 || typ == 2) && hs == 9
 }
 
 // EMFHeaderLength and WMFHeaderLength are how many leading bytes the format
 // signature tests need.
 const (
 	EMFHeaderLength = 44
-	WMFHeaderLength = 22 + 6
+	WMFHeaderLength = 6
 )
 
 func le16(b []byte, o int) uint16 { return uint16(b[o]) | uint16(b[o+1])<<8 }
@@ -338,7 +336,7 @@ func Parse(data []byte, opts ...Option) (doc *Document, err error) {
 	case IsEMF(data):
 		return parseEMF(data, &c, 0)
 	case IsWMF(data):
-		return parseWMF(data, &c)
+		return parseWMF(data, &c, 0)
 	}
 	return nil, formatErr("not an EMF or WMF file")
 }
@@ -359,3 +357,5 @@ func Identify(data []byte, opts ...Option) (Info, error) {
 }
 
 var errStop = errors.New("stop")
+
+func errorsIsLimit(err error) bool { return errors.Is(err, oneimage.ErrLimit) }

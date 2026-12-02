@@ -23,7 +23,7 @@ func (e *emfInterp) devPixel() (half, whole Point, ok bool) {
 func (e *emfInterp) inclusiveBox(r Rect) Rect {
 	r = r.Normalized()
 	_, w, ok := e.devPixel()
-	if !ok {
+	if !ok || e.exclusive {
 		return r
 	}
 	if w.X > 0 {
@@ -197,6 +197,13 @@ func (e *emfInterp) boxShape(typ int) {
 	fb := e.inclusiveBox(r)
 	rn := r.Normalized()
 	shift := true
+	if h, _, ok := e.devPixel(); e.exclusive && ok {
+		// A WMF box already excludes its far edges: the stroke runs half a
+		// device pixel inside it on every side.
+		h = Point{math.Abs(h.X), math.Abs(h.Y)}
+		rn = Rect{rn.Left + h.X, rn.Top + h.Y, rn.Right - h.X, rn.Bottom - h.Y}
+		shift = false
+	}
 	if e.dc.pen.pen.style&0xF == 6 && !e.dc.pen.pen.ext && e.dc.pen.pen.width > 1 {
 		// PS_INSIDEFRAME: the stroke lies inside the filled box.
 		h := e.dc.pen.pen.width / 2

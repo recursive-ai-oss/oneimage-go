@@ -128,6 +128,7 @@ const (
 	emrSetTextJustification   = 120
 	emrColorMatchToTargetW    = 121
 	emrCreateColorSpaceW      = 122
+	emrCharExtra              = 0xFF01 // internal: SetTextCharacterExtra, which EMF has no record for
 )
 
 // emrNames maps the record types the interpreter reports by name in
@@ -239,6 +240,7 @@ type emfInterp struct {
 	recCount    int
 	suppressGDI bool // set once an EMF+ header says GDI records are not drawn
 	getDC       bool
+	exclusive   bool // WMF: boxes already exclude their right and bottom edges
 	lastT       Matrix
 	lastOnce    bool
 	tstack      []tstate
