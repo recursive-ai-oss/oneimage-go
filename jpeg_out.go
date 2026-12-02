@@ -17,6 +17,18 @@ const (
 )
 
 func (d *jpegDec) colorSpace() jpegColor {
+	if d.tiffMode {
+		switch len(d.comps) {
+		case 1:
+			return jcGray
+		case 3:
+			if d.tiffRGB {
+				return jcRGB
+			}
+			return jcYCbCr
+		}
+		return jcCMYK
+	}
 	switch len(d.comps) {
 	case 1:
 		return jcGray
