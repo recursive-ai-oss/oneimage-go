@@ -486,6 +486,8 @@ func (p *Pixmap) StrokePath(pen Pen, path Path, opts ...DrawOption) error {
 	if err != nil {
 		return mapGeomErr(err)
 	}
+	// Dashes that stay away from the pixmap are not worth generating.
+	st.Cull = m.PreimageBox([4]float64{-1, -1, float64(w) + 1, float64(h) + 1})
 	outline, err := geom.Stroke(&fl, st)
 	if err != nil {
 		return mapGeomErr(err)

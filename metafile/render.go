@@ -1,6 +1,7 @@
 package metafile
 
 import (
+	"context"
 	"image"
 	"image/color"
 	"math"
@@ -61,6 +62,12 @@ const maxRenderSide = 1 << 14
 // carried out (a non-finite coordinate, a singular transform, a shape too large
 // for the drawing engine) draws nothing and the walk goes on.
 func (d *Document) Render(opts ...RenderOption) (*oneimage.Pixmap, error) {
+	return d.RenderContext(context.Background(), opts...)
+}
+
+// RenderContext is [Document.Render] that stops when ctx is done: it is
+// checked before each command is drawn, and the error wraps ctx.Err().
+func (d *Document) RenderContext(ctx context.Context, opts ...RenderOption) (*oneimage.Pixmap, error) {
 	var c renderConfig
 	for _, o := range opts {
 		o(&c)
@@ -80,6 +87,9 @@ func (d *Document) Render(opts ...RenderOption) (*oneimage.Pixmap, error) {
 	r.base = Matrix{sx, 0, 0, sy, -pr.Left * sx, -pr.Top * sy}
 	r.cur = r.base
 	for _, cmd := range d.cmds {
+		if err := ctxErr(ctx); err != nil {
+			return nil, err
+		}
 		r.command(cmd)
 	}
 	return r.pm, nil

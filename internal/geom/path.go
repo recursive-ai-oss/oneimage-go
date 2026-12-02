@@ -259,6 +259,16 @@ func lastPoint(p Path, dx, dy float64) (float64, float64) {
 
 // Path returns what has been built. A trailing lone move is left out.
 func (b *Builder) Path() (Path, error) {
+	p, err := b.take()
+	if err != nil {
+		return Path{}, err
+	}
+	return Path{Verbs: append([]Verb(nil), p.Verbs...), Pts: append([]float64(nil), p.Pts...)}, nil
+}
+
+// take is Path for a builder that is thrown away afterwards: the result
+// shares the builder's storage instead of copying it.
+func (b *Builder) take() (Path, error) {
 	if b.err != nil {
 		return Path{}, b.err
 	}
@@ -267,7 +277,7 @@ func (b *Builder) Path() (Path, error) {
 		p.Verbs = p.Verbs[: n-1 : n-1]
 		p.Pts = p.Pts[: len(p.Pts)-2 : len(p.Pts)-2]
 	}
-	return Path{Verbs: append([]Verb(nil), p.Verbs...), Pts: append([]float64(nil), p.Pts...)}, nil
+	return p, nil
 }
 
 // Matrix is a row-vector affine map: x' = x*M[0] + y*M[2] + M[4],
@@ -522,4 +532,26 @@ func (p Path) CurrentPoint() (x, y float64, ok bool) {
 	}
 	x, y = lastPoint(p, 0, 0)
 	return x, y, true
+}
+
+// PreimageBox returns the box, in the space m maps from, that contains
+// everything m maps into the box (x0, y0, x1, y1): the bounds of the box's
+// corners under the inverse. It is nil when m cannot be inverted.
+func (m Matrix) PreimageBox(box [4]float64) *[4]float64 {
+	inv, ok := m.Invert()
+	if !ok {
+		return nil
+	}
+	out := [4]float64{math.Inf(1), math.Inf(1), math.Inf(-1), math.Inf(-1)}
+	for _, c := range [4][2]float64{{box[0], box[1]}, {box[2], box[1]}, {box[2], box[3]}, {box[0], box[3]}} {
+		x, y := inv.Apply(c[0], c[1])
+		out[0], out[1] = math.Min(out[0], x), math.Min(out[1], y)
+		out[2], out[3] = math.Max(out[2], x), math.Max(out[3], y)
+	}
+	for _, v := range out {
+		if math.IsNaN(v) || math.IsInf(v, 0) {
+			return nil
+		}
+	}
+	return &out
 }

@@ -243,6 +243,10 @@ func (e *emfInterp) fail(err error) {
 }
 
 func (e *emfInterp) addWork(n int64) bool {
+	if err := e.cfg.cancelled(); err != nil {
+		e.fail(err)
+		return false
+	}
 	e.work += n
 	if e.work > e.lim.MaxWork {
 		e.fail(limitErr("work", e.work, e.lim.MaxWork))

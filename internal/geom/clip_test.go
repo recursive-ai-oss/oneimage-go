@@ -37,3 +37,25 @@ func TestClipToKeepsInsideAndDropsOutside(t *testing.T) {
 		t.Fatalf("got %d figures, %d coordinates", len(out.Figs), len(out.Pts))
 	}
 }
+
+// The outline of a long zigzag grows with the number of input points, a few
+// points each, whatever the platform: this is the work bound behind the
+// render of a polygon with hundreds of thousands of segments.
+func TestStrokeOutlineIsLinear(t *testing.T) {
+	const n = 400000
+	fl := Flat{Pts: make([]float64, 0, 2*n)}
+	for i := 0; i < n; i++ {
+		fl.Pts = append(fl.Pts, float64(1+i%2), float64(1+i%2)+float64(i%3))
+	}
+	fl.Figs = []Fig{{0, n, true}}
+	out, err := Stroke(&fl, Style{Width: 1, MiterLimit: 4})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pts := len(out.Pts) / 2; pts > 8*n {
+		t.Errorf("%d outline points from %d input points", pts, n)
+	}
+	if len(out.Verbs) > 8*n {
+		t.Errorf("%d verbs from %d input points", len(out.Verbs), n)
+	}
+}

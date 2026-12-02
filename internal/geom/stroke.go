@@ -36,6 +36,11 @@ type Style struct {
 	MiterLimit float64
 	Dash       []float64
 	DashOffset float64
+	// Cull, when set (x0, y0, x1, y1 in the stroked path's own space), says
+	// that only the part of the stroke inside the box is wanted: dashes along
+	// stretches of the path that stay farther from the box than the stroke
+	// can reach are not generated. What lies inside the box is unchanged.
+	Cull *[4]float64
 }
 
 // Limits of the stroker.
@@ -151,6 +156,15 @@ func Stroke(fl *Flat, st Style) (Path, error) {
 		lines = append(lines, polyline{pts: ps, closed: closed})
 	}
 	var b Builder
+	// A vertex gives about two outline points a side (one for a miter, two for
+	// a bevel); sizing for that up front avoids the doubling copies that
+	// appending a million-point outline would make.
+	n := 0
+	for _, ln := range lines {
+		n += len(ln.pts)
+	}
+	b.p.Pts = make([]float64, 0, min(8*n+16, 2*MaxOutlineVerbs))
+	b.p.Verbs = make([]Verb, 0, min(4*n+8, MaxOutlineVerbs))
 	s := stroker{b: &b, st: st, h: st.Width / 2}
 	for _, ln := range lines {
 		if len(b.p.Verbs) > MaxOutlineVerbs {
@@ -158,7 +172,7 @@ func Stroke(fl *Flat, st Style) (Path, error) {
 		}
 		s.strokeLine(ln)
 	}
-	return b.Path()
+	return b.take()
 }
 
 type stroker struct {
@@ -370,7 +384,27 @@ func dashPolyline(lines []polyline, ln polyline, st Style) ([]polyline, error) {
 		cum[i] = cum[i-1] + math.Hypot(pts[i].x-pts[i-1].x, pts[i].y-pts[i-1].y)
 	}
 	total := cum[len(cum)-1]
-	if est := total / period * float64(len(pat)/2); est > MaxDashes {
+	// lo[i]..hi[i] is the stretch of segment i (as arc length along the
+	// figure) that can show ink inside the cull box; the rest is skipped.
+	var lo, hi []float64
+	visible := total
+	if st.Cull != nil {
+		reach := st.Width/2*math.Max(st.MiterLimit, 1.5) + 1
+		box := [4]float64{st.Cull[0] - reach, st.Cull[1] - reach, st.Cull[2] + reach, st.Cull[3] + reach}
+		lo, hi = make([]float64, len(pts)-1), make([]float64, len(pts)-1)
+		visible = 0
+		for i := range lo {
+			t0, t1, ok := segmentBoxRange(pts[i], pts[i+1], box)
+			l := cum[i+1] - cum[i]
+			if !ok {
+				lo[i], hi[i] = cum[i+1], cum[i+1]
+				continue
+			}
+			lo[i], hi[i] = cum[i]+t0*l, cum[i]+t1*l
+			visible += hi[i] - lo[i]
+		}
+	}
+	if est := visible / period * float64(len(pat)/2); est > MaxDashes {
 		return nil, ErrTooLarge
 	}
 	off := math.Mod(st.DashOffset, period)
@@ -385,7 +419,27 @@ func dashPolyline(lines []polyline, ln polyline, st Style) ([]polyline, error) {
 	remain := pat[idx] - off
 	type span struct{ a, b float64 }
 	var spans []span
+	seg := 0
 	for s := 0.0; s <= total; {
+		if lo != nil {
+			for seg < len(lo)-1 && cum[seg+1] <= s {
+				seg++
+			}
+			// Jump over a hidden stretch, moving the pattern as far as
+			// walking it dash by dash would.
+			to := s
+			switch {
+			case s < lo[seg]:
+				to = lo[seg]
+			case s > hi[seg] && s < cum[seg+1]:
+				to = cum[seg+1]
+			}
+			if to > s {
+				idx, remain = dashAdvance(pat, period, idx, remain, to-s)
+				s = to
+				continue
+			}
+		}
 		// a dash that would start at the very end has no length (unless the
 		// pattern itself says zero), so it draws nothing
 		if idx%2 == 0 && (s < total || remain == 0) {
@@ -485,4 +539,48 @@ func dedupe(pl []v2) []v2 {
 		out = append(out, p)
 	}
 	return out
+}
+
+// dashAdvance moves a position in the dash pattern (entry idx with remain
+// left in it) forward by dist and returns the new position.
+func dashAdvance(pat []float64, period float64, idx int, remain, dist float64) (int, float64) {
+	if dist < remain {
+		return idx, remain - dist
+	}
+	dist -= remain
+	idx = (idx + 1) % len(pat)
+	dist = math.Mod(dist, period)
+	for dist >= pat[idx] {
+		dist -= pat[idx]
+		idx = (idx + 1) % len(pat)
+	}
+	return idx, pat[idx] - dist
+}
+
+// segmentBoxRange returns the part [t0, t1] of the segment a-b, as fractions
+// of its length, that lies inside the box (x0, y0, x1, y1); ok is false when
+// the segment misses it (Liang-Barsky clipping).
+func segmentBoxRange(a, b v2, box [4]float64) (t0, t1 float64, ok bool) {
+	t0, t1 = 0, 1
+	d := b.sub(a)
+	clip := func(p, q float64) bool {
+		if p == 0 {
+			return q >= 0
+		}
+		r := q / p
+		if p < 0 {
+			if r > t1 {
+				return false
+			}
+			t0 = math.Max(t0, r)
+		} else {
+			if r < t0 {
+				return false
+			}
+			t1 = math.Min(t1, r)
+		}
+		return true
+	}
+	ok = clip(-d.x, a.x-box[0]) && clip(d.x, box[2]-a.x) && clip(-d.y, a.y-box[1]) && clip(d.y, box[3]-a.y)
+	return t0, t1, ok
 }

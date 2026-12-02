@@ -554,6 +554,7 @@ func (r *renderer) drawSVGGlyph(c *rctx, g *colourGlyph) error {
 	m := c.ctm.mul(g.frame).mul(scaleM(s, s))
 	rr := newRenderer(nested, nil)
 	rr.canvas = r.canvas
+	rr.ctx = r.ctx
 	return nested.drawOnto(rr, c.dst, m)
 }
 
