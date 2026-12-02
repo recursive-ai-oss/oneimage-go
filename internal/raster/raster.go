@@ -167,48 +167,44 @@ func (r *Rasterizer) addToBands(x0, y0, x1, y1 float64, total *int) error {
 	if y0 == y1 {
 		return nil
 	}
-	bh := float64(r.BH)
-	lo, hi := y0, y1
-	if lo > hi {
-		lo, hi = hi, lo
+	// Cut the edge walking downwards; an upward edge keeps its direction by
+	// storing every piece reversed (the winding comes from the direction).
+	up := y0 > y1
+	if up {
+		x0, y0, x1, y1 = x1, y1, x0, y0
 	}
-	b0 := int(lo/bh) - r.firstBand
-	b1 := int(hi/bh) - r.firstBand
-	if hi == math.Floor(hi/bh)*bh && b1 > b0 {
+	bh := float64(r.BH)
+	b0 := int(y0/bh) - r.firstBand
+	b1 := int(y1/bh) - r.firstBand
+	if y1 == math.Floor(y1/bh)*bh && b1 > b0 {
 		b1-- // ends exactly on a band boundary
 	}
-	if b0 < 0 {
-		b0 = 0
-	}
-	if b1 >= len(r.bands) {
-		b1 = len(r.bands) - 1
-	}
-	if b0 == b1 {
+	b0 = max(b0, 0)
+	b1 = min(b1, len(r.bands)-1)
+	put := func(b int, ax, ay, bx, by float64) error {
 		if *total++; *total > MaxEdges {
 			return ErrTooLarge
 		}
-		r.bands[b0] = append(r.bands[b0], edge{x0, y0, x1, y1})
+		if up {
+			ax, ay, bx, by = bx, by, ax, ay
+		}
+		r.bands[b] = append(r.bands[b], edge{ax, ay, bx, by})
 		return nil
+	}
+	if b0 == b1 {
+		return put(b0, x0, y0, x1, y1)
 	}
 	dx, dy := x1-x0, y1-y0
 	cx, cy := x0, y0
 	for b := b0; b <= b1; b++ {
-		var ey float64
-		if b == b1 {
-			ey = y1
-		} else if y1 > y0 {
+		ey, ex := y1, x1
+		if b != b1 {
 			ey = float64(b+1+r.firstBand) * bh
-		} else {
-			ey = float64(b+r.firstBand) * bh
+			ex = x0 + dx*(ey-y0)/dy
 		}
-		ex := x0 + dx*(ey-y0)/dy
-		if b == b1 {
-			ex = x1
+		if err := put(b, cx, cy, ex, ey); err != nil {
+			return err
 		}
-		if *total++; *total > MaxEdges {
-			return ErrTooLarge
-		}
-		r.bands[b] = append(r.bands[b], edge{cx, cy, ex, ey})
 		cx, cy = ex, ey
 	}
 	return nil
