@@ -161,6 +161,7 @@ type config struct {
 	fallback   []string
 	imageDepth int
 	budget     *sharedBudget
+	fh         *fontHolder
 }
 
 // sharedBudget is what nested image documents share with their parent.
@@ -232,6 +233,7 @@ func newConfig(opts []Option) *config {
 	}
 	c.limits = c.limits.resolved()
 	c.imgLimits = c.imgLimits.Resolved()
+	c.fh = &fontHolder{}
 	if c.budget == nil {
 		c.budget = &sharedBudget{}
 	}
