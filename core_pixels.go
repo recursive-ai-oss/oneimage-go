@@ -62,3 +62,60 @@ type SingleFrameEncoder interface {
 	// SingleFrame reports whether the encoder takes only one frame.
 	SingleFrame() bool
 }
+
+// NewPixmapFromBytes builds a pixmap of the given size and format from packed
+// samples, the inverse of [Pixmap.CopyRegion]: rows start stride bytes apart
+// (stride 0 means tightly packed), samples are interleaved, 16-bit and float
+// samples are big-endian. The data is copied. A zero or oversized size, an
+// invalid format, a stride shorter than a row or data shorter than the last
+// row is an [ErrOperation]. Width and height are checked against
+// [DefaultLimits] before anything is allocated.
+func NewPixmapFromBytes(width, height int, f PixelFormat, data []byte, stride int) (*Pixmap, error) {
+	if !f.Valid() || width < 1 || height < 1 {
+		return nil, fmt.Errorf("%w: pixmap of %dx%d %v", ErrOperation, width, height, f)
+	}
+	if err := DefaultLimits().Resolved().CheckFrameBytes("pixmap", width, height, f.BytesPerPixel()); err != nil {
+		return nil, err
+	}
+	p := NewPixmap(image.Rect(0, 0, width, height), f)
+	return p, p.SetRegion(data, stride, p.Rect)
+}
+
+// SetRegion overwrites the rectangle r (in the coordinates of p.Rect) with
+// packed samples, the inverse of [Pixmap.CopyRegion]: rows start stride bytes
+// apart in src (stride 0 means tightly packed). A rectangle that is empty or
+// not inside the pixmap, a stride shorter than a row or a src too short for
+// the last row is an [ErrOperation]; nothing changes then.
+func (p *Pixmap) SetRegion(src []byte, stride int, r image.Rectangle) error {
+	if r.Empty() || !r.In(p.Rect) {
+		return fmt.Errorf("%w: region %v lies outside the %v pixmap", ErrOperation, r, p.Rect)
+	}
+	row := p.PackedRowBytes(r.Dx())
+	if stride == 0 {
+		stride = row
+	}
+	if stride < row {
+		return fmt.Errorf("%w: stride %d is shorter than a row of %d bytes", ErrOperation, stride, row)
+	}
+	if need := int64(r.Dy()-1)*int64(stride) + int64(row); need > int64(len(src)) {
+		return fmt.Errorf("%w: %d bytes of data are fewer than the %d the region needs", ErrOperation, len(src), need)
+	}
+	n := r.Dx() * p.Format.Channels()
+	for y := r.Min.Y; y < r.Max.Y; y++ {
+		o := (y-p.Rect.Min.Y)*p.Stride + (r.Min.X-p.Rect.Min.X)*p.Format.Channels()
+		in := src[(y-r.Min.Y)*stride:]
+		switch {
+		case p.Pix8 != nil:
+			copy(p.Pix8[o:o+n], in[:n])
+		case p.Pix16 != nil:
+			for i := range p.Pix16[o : o+n] {
+				p.Pix16[o+i] = binary.BigEndian.Uint16(in[2*i:])
+			}
+		default:
+			for i := range p.PixF[o : o+n] {
+				p.PixF[o+i] = math.Float32frombits(binary.BigEndian.Uint32(in[4*i:]))
+			}
+		}
+	}
+	return nil
+}

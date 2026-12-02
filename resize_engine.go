@@ -4,7 +4,6 @@ import (
 	"encoding/binary"
 	"image"
 	"math"
-	"runtime"
 	"sync"
 
 	"recursiveai.org/go/oneimage/internal/resample"
@@ -409,7 +408,7 @@ func resizeWorkers(units int, cost int64) int {
 	if cost < 1<<16 {
 		return 1
 	}
-	n := runtime.GOMAXPROCS(0)
+	n := Parallelism()
 	if n > units {
 		n = units
 	}

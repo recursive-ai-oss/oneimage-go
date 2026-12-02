@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"image/color"
 	"log/slog"
 	"net/http"
 	"runtime"
@@ -65,6 +66,8 @@ type Processor struct {
 	presets      map[string]string
 	presetsOnly  bool
 	keepMetadata bool
+	flatten      color.NRGBA
+	registry     *oneimage.Registry
 	autoOrient   bool
 	defaultFit   oneimage.Fit
 	upscale      bool
@@ -99,7 +102,7 @@ func New(opts ...Option) (*Processor, error) {
 		signer:   &Signer{},
 		maxWidth: DefaultMaxWidth, maxHeight: DefaultMaxHeight, maxPixels: DefaultMaxOutputPixels,
 		maxSource: DefaultMaxSourceBytes, maxQuery: DefaultMaxQueryLength,
-		autoOrient: true, defaultFit: oneimage.FitContain,
+		autoOrient: true, defaultFit: oneimage.FitContain, flatten: color.NRGBA{255, 255, 255, 255},
 		browserAge: DefaultBrowserMaxAge, cacheAge: DefaultCacheMaxAge,
 		ignored: map[string]bool{},
 		allowed: map[string]bool{"jpeg": true, "png": true, "webp": true, "gif": true, "bmp": true},
@@ -260,6 +263,22 @@ func WithPresets(presets map[string]string) Option {
 // presets times the files. It is the right setting for a public site that does
 // not sign its URLs.
 func WithPresetsOnly() Option { return func(p *Processor) error { p.presetsOnly = true; return nil } }
+
+// WithRegistry makes the processor read and write through r instead of the
+// default formats, so a deployment can add a codec (see [oneimage.Registry])
+// or remove one. Which formats a request may ask for is still limited by
+// [WithAllowedFormats].
+func WithRegistry(r *oneimage.Registry) Option {
+	return func(p *Processor) error { p.registry = r; return nil }
+}
+
+// WithFlattenColor sets the colour transparency is flattened onto when the
+// result is a format without alpha (JPEG, BMP), unless the request names a
+// background itself. The default is opaque white. Cached results keep the
+// colour they were made with, so change [WithCacheSalt] with it.
+func WithFlattenColor(c color.NRGBA) Option {
+	return func(p *Processor) error { p.flatten = c; return nil }
+}
 
 // WithKeepMetadata keeps Exif, XMP and IPTC in results (default: removed,
 // because they can hold GPS positions). The ICC profile always stays.

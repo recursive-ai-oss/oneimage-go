@@ -1,0 +1,113 @@
+package oneimage
+
+import (
+	"bytes"
+	"fmt"
+	"image"
+	"image/color"
+	"runtime"
+	"sync/atomic"
+)
+
+// ThumbnailBytes is [Thumbnail] for an image held in memory.
+func ThumbnailBytes(data []byte, width, height int, opts ...OpOption) (*Image, error) {
+	return Thumbnail(bytes.NewReader(data), width, height, opts...)
+}
+
+// ThumbnailSource is [Thumbnail] for an opened [Source]: it decodes at a
+// reduced size where the format can, without keeping the decoded frames in
+// the Source.
+func ThumbnailSource(s *Source, width, height int, opts ...OpOption) (*Image, error) {
+	c := newOpConfig(opts)
+	if err := s.checkSource(); err != nil {
+		return nil, err
+	}
+	s.mu.Lock()
+	data, err := s.bytes()
+	s.mu.Unlock()
+	if err != nil {
+		return nil, err
+	}
+	return thumbnailData(data, width, height, c)
+}
+
+// ThumbnailImage scales a decoded image to fit inside a width-by-height box
+// with the same rules as [Thumbnail] (never enlarging unless
+// [WithUpscale](true), upright, Exif/XMP/IPTC and text dropped unless
+// [WithKeepMetadata], ICC profile kept). The input is not changed.
+func ThumbnailImage(img image.Image, width, height int, opts ...OpOption) (*Image, error) {
+	if img == nil {
+		return nil, fmt.Errorf("%w: no image", ErrOperation)
+	}
+	c := newOpConfig(opts)
+	in := NewImage(img)
+	var err error
+	if in, err = AutoOrient().Apply(in); err != nil {
+		return nil, err
+	}
+	all := append([]OpOption{WithUpscale(false)}, opts...)
+	out, err := ThumbnailOp(width, height, all...).Apply(in)
+	if err != nil {
+		return nil, err
+	}
+	cp := *out
+	if !c.keepMeta {
+		cp.Metadata.Exif, cp.Metadata.XMP, cp.Metadata.IPTC, cp.Metadata.Text = nil, nil, nil, nil
+	}
+	return &cp, nil
+}
+
+// WebSafePalette returns the 139 distinct named colours of CSS Color 4 that
+// [QuantizerWebSafe] uses, opaque, in the order the quantizer indexes them.
+// Pass it to [DitherToPalette] to map an image onto it.
+func WebSafePalette() []color.NRGBA { return quantPalette(QuantizerWebSafe) }
+
+// WernerPalette returns the 110 colours of [QuantizerWerner] (Werner's
+// Nomenclature of Colours), opaque, in the order the quantizer indexes them.
+func WernerPalette() []color.NRGBA { return quantPalette(QuantizerWerner) }
+
+func quantPalette(q Quantizer) []color.NRGBA {
+	src := q.fixedPalette()
+	out := make([]color.NRGBA, len(src))
+	for i, c := range src {
+		out[i] = color.NRGBA{R: c[0], G: c[1], B: c[2], A: 255}
+	}
+	return out
+}
+
+var maxParallelism atomic.Int64
+
+// SetParallelism limits how many goroutines one resize, filter, composite or
+// colour conversion uses. n <= 0 (the default) means runtime.GOMAXPROCS. The
+// setting changes speed only: results are identical for every value.
+func SetParallelism(n int) { maxParallelism.Store(int64(max(n, 0))) }
+
+// Parallelism returns the effective limit set by [SetParallelism]: the number
+// of goroutines one operation may use.
+func Parallelism() int {
+	if n := int(maxParallelism.Load()); n > 0 {
+		return n
+	}
+	return runtime.GOMAXPROCS(0)
+}
+
+// ResizePixmap scales src into dst, which fixes the output size and format:
+// the source is stretched to dst's bounds (use [ResizeSize] to find the size
+// that keeps an aspect ratio) and converted to dst's pixel format. Options
+// read: [WithFilter], [WithLinear], [WithOpLimits]. It lets a caller that
+// resizes many images of one size reuse their output buffers.
+func ResizePixmap(dst *Pixmap, src image.Image, opts ...OpOption) error {
+	if dst == nil || src == nil {
+		return fmt.Errorf("%w: ResizePixmap needs a source and a destination", ErrOperation)
+	}
+	w, h := dst.Rect.Dx(), dst.Rect.Dy()
+	if w == 0 || h == 0 {
+		return fmt.Errorf("%w: empty destination", ErrOperation)
+	}
+	all := append(append([]OpOption(nil), opts...), WithFit(FitStretch))
+	out, err := Resize(w, h, all...).Apply(NewImage(src))
+	if err != nil {
+		return err
+	}
+	return dst.CopyFromImage(out.Frames[0].Image, 0, 0)
+}

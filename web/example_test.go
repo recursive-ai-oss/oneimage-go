@@ -3,6 +3,7 @@ package web_test
 import (
 	"fmt"
 	"image"
+	"image/color"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -108,4 +109,30 @@ func ExampleDiskCache() {
 	}
 	fmt.Println("images made:", made)
 	// Output: images made: 1
+}
+
+// A transparent picture served as JPEG is flattened onto white unless the
+// processor, or the request, names another colour.
+func ExampleWithFlattenColor() {
+	_, h := exampleServer(web.WithFlattenColor(color.NRGBA{R: 255, A: 255}))
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest("GET", "/photos/cat.png?width=16&format=jpeg", nil))
+	img, _ := oneimage.DecodeBytes(rec.Body.Bytes())
+	r, g, b, _ := img.At(8, 6).RGBA()
+	fmt.Println(r>>8 > 200, g>>8 < 50, b>>8 < 50)
+	// Output: true true true
+}
+
+// A registry limits the codecs a processor uses; here only PNG is known, so a
+// WebP result cannot be written.
+func ExampleWithRegistry() {
+	png, _ := oneimage.LookupFormat("png")
+	_, h := exampleServer(web.WithRegistry(oneimage.NewRegistry(png)))
+	get := func(target string) int {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest("GET", target, nil))
+		return rec.Code
+	}
+	fmt.Println(get("/photos/cat.png?width=16&format=png"), get("/photos/cat.png?width=16&format=webp"))
+	// Output: 200 422
 }
