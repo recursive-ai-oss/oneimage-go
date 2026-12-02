@@ -298,6 +298,7 @@ type lctx struct {
 	maxv float32 // 255 or 65535; 0 for float documents (no rounding)
 	inv  float32
 	pool [][]float32
+	cbuf []float32 // reused by content: valid until the next call
 	err  error
 }
 
@@ -344,6 +345,17 @@ func (c *lctx) tile(tx, ty int, r image.Rectangle, out *Pixmap) error {
 	changed := d.tileRev[key]
 	d.mu.RUnlock()
 	e := d.cache.get(key, sn.rev, changed)
+	if e == nil && d.cache.budget < 0 {
+		// Nothing is kept, so the tile goes straight to the output.
+		s, err := c.computeSurf(tr)
+		if err != nil {
+			return err
+		}
+		atomic.AddInt64(&d.stats.TilesComputed, 1)
+		c.storeSurf(s, tr, r, out)
+		c.putSurf(s)
+		return nil
+	}
 	if e != nil {
 		atomic.AddInt64(&d.stats.TilesReused, 1)
 	} else {
@@ -373,8 +385,9 @@ func (c *lctx) tile(tx, ty int, r image.Rectangle, out *Pixmap) error {
 	return nil
 }
 
-// compute folds every layer over the background for one tile.
-func (c *lctx) compute(tr image.Rectangle, key int) (*layerCached, error) {
+// computeSurf folds every layer over the background for one tile. The caller
+// returns the surface with putSurf.
+func (c *lctx) computeSurf(tr image.Rectangle) (*surf, error) {
 	sn := c.sn
 	c.rect, c.w, c.h, c.err = tr, tr.Dx(), tr.Dy(), nil
 	switch sn.format.Sample {
@@ -393,12 +406,52 @@ func (c *lctx) compute(tr image.Rectangle, key int) (*layerCached, error) {
 	if bg[3] == 0 {
 		bg = [4]float32{}
 	}
-	for i := 0; i < len(s.px); i += 4 {
-		copy(s.px[i:i+4], bg[:])
+	if bg != [4]float32{} {
+		for i := 0; i < len(s.px); i += 4 {
+			copy(s.px[i:i+4], bg[:])
+		}
 	}
 	c.fold(sn.nodes, s, 1)
 	if c.err != nil {
+		c.putSurf(s)
 		return nil, c.err
+	}
+	return s, nil
+}
+
+// storeSurf converts the part of tile tr inside r to the document's sample
+// type and writes it to out (whose origin is r's corner).
+func (c *lctx) storeSurf(s *surf, tr, r image.Rectangle, out *Pixmap) {
+	ov := tr.Intersect(r)
+	for y := ov.Min.Y; y < ov.Max.Y; y++ {
+		so := ((y-tr.Min.Y)*tr.Dx() + (ov.Min.X - tr.Min.X)) * 4
+		do := (y-r.Min.Y)*out.Stride + (ov.Min.X-r.Min.X)*4
+		n := ov.Dx() * 4
+		src := s.px[so : so+n]
+		switch {
+		case out.Pix8 != nil:
+			dst := out.Pix8[do : do+n]
+			for i, v := range src {
+				dst[i] = uint8(v*255 + 0.5)
+			}
+		case out.Pix16 != nil:
+			dst := out.Pix16[do : do+n]
+			for i, v := range src {
+				dst[i] = uint16(v*65535 + 0.5)
+			}
+		default:
+			copy(out.PixF[do:do+n], src)
+		}
+	}
+}
+
+// compute folds every layer over the background for one tile and keeps the
+// result in the sample type of the document.
+func (c *lctx) compute(tr image.Rectangle, key int) (*layerCached, error) {
+	sn := c.sn
+	s, err := c.computeSurf(tr)
+	if err != nil {
+		return nil, err
 	}
 	e := &layerCached{key: key, rev: sn.rev}
 	switch sn.format.Sample {
@@ -459,11 +512,14 @@ func (c *lctx) drawOne(n *rnode, s *surf, depth int) {
 			c.drawStyled(n, s)
 			return
 		}
+		cov := c.maskCov(n.mask, c.rect)
+		if n.kind == KindPixel && n.blend == BlendNormal && !c.sn.linear && c.blendPixelsU8(s, n, cov) {
+			return
+		}
 		content := c.content(n, c.rect)
 		if content == nil {
 			return
 		}
-		cov := c.maskCov(n.mask, c.rect)
 		c.blendOnto(s.px, content, cov, n.blend, CompSrcOver, n.eff())
 	case KindAdjustment:
 		c.adjustInto(s, n)
@@ -559,16 +615,26 @@ func (c *lctx) drawClipped(l *rnode, t *surf, depth int) {
 }
 
 // content returns the layer's straight RGBA pixels over r (nil when the
-// layer is empty there). The slice is new.
+// layer is empty there). The slice belongs to the context and is valid until
+// the next call.
 func (c *lctx) content(n *rnode, r image.Rectangle) []float32 {
 	w, h := r.Dx(), r.Dy()
-	out := make([]float32, w*h*4)
-	switch n.kind {
-	case KindPixel:
-		ov := r.Intersect(image.Rect(n.x, n.y, n.x+n.w, n.y+n.h))
+	var ov image.Rectangle
+	if n.kind == KindPixel {
+		ov = r.Intersect(image.Rect(n.x, n.y, n.x+n.w, n.y+n.h))
 		if ov.Empty() {
 			return nil
 		}
+	}
+	if cap(c.cbuf) < w*h*4 {
+		c.cbuf = make([]float32, w*h*4)
+	}
+	out := c.cbuf[:w*h*4]
+	if ov != r { // a layer that covers the tile overwrites every sample
+		clear(out)
+	}
+	switch n.kind {
+	case KindPixel:
 		pm := c.sn.doc.spill.pageIn(n.pix)
 		for y := ov.Min.Y; y < ov.Max.Y; y++ {
 			so := (y-n.y)*pm.Stride + (ov.Min.X-n.x)*4
@@ -791,4 +857,142 @@ func (c *lctx) maskCov(m *rmask, r image.Rectangle) []float32 {
 		}
 	}
 	return cov
+}
+
+// blendPixelsU8 draws an 8-bit pixel layer with normal source-over straight
+// from its bytes, without first widening the tile to floats. It does the
+// arithmetic of blendOnto's normal path on the same values, so the result is
+// the same bit for bit. It reports false when the layer is not 8-bit.
+func (c *lctx) blendPixelsU8(s *surf, n *rnode, cov []float32) bool {
+	pm := c.sn.doc.spill.pageIn(n.pix)
+	if pm.Pix8 == nil || pm.Format.Channels() != 4 {
+		return false
+	}
+	r := c.rect
+	ov := r.Intersect(image.Rect(n.x, n.y, n.x+n.w, n.y+n.h))
+	if ov.Empty() {
+		return true
+	}
+	op := n.eff()
+	maxv, inv := c.maxv, c.inv
+	q := func(v float32) float32 {
+		if maxv == 0 {
+			return v
+		}
+		if !(v > 0) {
+			return 0
+		}
+		if v >= 1 {
+			return 1
+		}
+		return float32(int32(v*maxv+0.5)) * inv
+	}
+	cnt := ov.Dx()
+	if maxv == 255 {
+		for y := ov.Min.Y; y < ov.Max.Y; y++ {
+			src := pm.Pix8[(y-n.y)*pm.Stride+(ov.Min.X-n.x)*4:]
+			dst := s.px[((y-r.Min.Y)*c.w+(ov.Min.X-r.Min.X))*4:]
+			var crow []float32
+			if cov != nil {
+				crow = cov[(y-r.Min.Y)*c.w+(ov.Min.X-r.Min.X):][:cnt]
+			}
+			blendRowU8Doc8(dst[:cnt*4:cnt*4], src[:cnt*4:cnt*4], crow, op)
+		}
+		return true
+	}
+	for y := ov.Min.Y; y < ov.Max.Y; y++ {
+		src := pm.Pix8[(y-n.y)*pm.Stride+(ov.Min.X-n.x)*4:]
+		src = src[: cnt*4 : cnt*4]
+		dst := s.px[((y-r.Min.Y)*c.w+(ov.Min.X-r.Min.X))*4:]
+		dst = dst[: cnt*4 : cnt*4]
+		crow := (y-r.Min.Y)*c.w + (ov.Min.X - r.Min.X)
+		for i := 0; i < cnt; i++ {
+			sb := src[4*i : 4*i+4 : 4*i+4]
+			sa := float32(sb[3]) * (1.0 / 255)
+			if cov != nil {
+				sa = q(sa * cov[crow+i])
+			}
+			if sa <= 0 {
+				continue
+			}
+			sa *= op
+			if sa <= 0 {
+				continue
+			}
+			dp := dst[4*i : 4*i+4 : 4*i+4]
+			ia := dp[3] * (1 - sa)
+			ao := sa + ia
+			if ao <= 0 {
+				dp[0], dp[1], dp[2], dp[3] = 0, 0, 0, 0
+				continue
+			}
+			k := 1 / ao
+			dp[0] = q((float32(sb[0])*(1.0/255)*sa + dp[0]*ia) * k)
+			dp[1] = q((float32(sb[1])*(1.0/255)*sa + dp[1]*ia) * k)
+			dp[2] = q((float32(sb[2])*(1.0/255)*sa + dp[2]*ia) * k)
+			dp[3] = q(ao)
+		}
+	}
+	return true
+}
+
+// layerQ8 rounds a 0..1 value to 8 bits, half up (lctx.q for an 8-bit document).
+func layerQ8(v float32) float32 {
+	if !(v > 0) {
+		return 0
+	}
+	if v >= 1 {
+		return 1
+	}
+	return float32(int32(v*255+0.5)) * (1.0 / 255)
+}
+
+// blendRowU8Doc8 is blendPixelsU8 for one row of an 8-bit document. When the
+// source and backdrop alphas add up to exactly 1 (an opaque backdrop always
+// does) the division by the result alpha is by 1 and is left out; the values
+// are the same.
+func blendRowU8Doc8(dst []float32, src []uint8, cov []float32, op float32) {
+	// Flat areas repeat the same source and backdrop alpha, so the factors
+	// that come from the two alphas are kept from the pixel before.
+	var lsa, lab, ia, ao, k, qao float32 = -1, -1, 0, 0, 0, 0
+	for i := 0; i < len(src)/4; i++ {
+		sb := src[4*i : 4*i+4 : 4*i+4]
+		sa := float32(sb[3]) * (1.0 / 255)
+		if cov != nil {
+			sa = layerQ8(sa * cov[i])
+		}
+		if sa <= 0 {
+			continue
+		}
+		sa *= op
+		if sa <= 0 {
+			continue
+		}
+		dp := dst[4*i : 4*i+4 : 4*i+4]
+		if sa != lsa || dp[3] != lab {
+			lsa, lab = sa, dp[3]
+			ia = lab * (1 - sa)
+			ao = sa + ia
+			k, qao = 0, 0
+			if ao > 0 {
+				k = 1 / ao
+				qao = layerQ8(ao)
+			}
+		}
+		if ao <= 0 {
+			dp[0], dp[1], dp[2], dp[3] = 0, 0, 0, 0
+			continue
+		}
+		if ao == 1 {
+			dp[0] = layerQ8(float32(sb[0])*(1.0/255)*sa + dp[0]*ia)
+			dp[1] = layerQ8(float32(sb[1])*(1.0/255)*sa + dp[1]*ia)
+			dp[2] = layerQ8(float32(sb[2])*(1.0/255)*sa + dp[2]*ia)
+			dp[3] = 1
+			continue
+		}
+		dp[0] = layerQ8((float32(sb[0])*(1.0/255)*sa + dp[0]*ia) * k)
+		dp[1] = layerQ8((float32(sb[1])*(1.0/255)*sa + dp[1]*ia) * k)
+		dp[2] = layerQ8((float32(sb[2])*(1.0/255)*sa + dp[2]*ia) * k)
+		dp[3] = qao
+	}
 }
