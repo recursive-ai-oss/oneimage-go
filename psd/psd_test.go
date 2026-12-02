@@ -46,7 +46,7 @@ func sampleDoc(t testing.TB) *layers.Document {
 
 	box, err := doc.NewPixelLayerFromImage("box", solid(20, 16, color.NRGBA{R: 200, G: 40, B: 30, A: 255}), 10, 8)
 	must(err)
-	must(box.SetOpacity(204.0 / 255))
+	box.SetOpacity(204.0 / 255)
 	must(box.SetBlendMode(oneimage.BlendMultiply))
 	mask, err := layers.NewLayerMask(image.Rect(10, 8, 30, 24), true)
 	must(err)
@@ -67,7 +67,7 @@ func sampleDoc(t testing.TB) *layers.Document {
 	grp := doc.NewGroup("group", true)
 	tint, err := doc.NewSolidFillLayer("tint", color.NRGBA{G: 120, B: 200, A: 255})
 	must(err)
-	must(tint.SetOpacity(64.0 / 255))
+	tint.SetOpacity(64.0 / 255)
 	grp.Add(tint)
 	adj, err := doc.NewAdjustmentLayer("levels", oneimage.Levels(26.0/255, 230.0/255, 1.2, 0, 1))
 	must(err)

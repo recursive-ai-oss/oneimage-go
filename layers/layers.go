@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"image"
 	"image/color"
+	"iter"
 	"math"
 	"sync"
 	"sync/atomic"
@@ -123,8 +124,8 @@ func (d *Document) Height() int { return d.h }
 // Bounds is the document's rectangle, with its corner at the origin.
 func (d *Document) Bounds() image.Rectangle { return image.Rect(0, 0, d.w, d.h) }
 
-// Format is the pixel format of the document's layers and renders.
-func (d *Document) Format() oneimage.PixelFormat { return d.opts.Format }
+// PixelFormat is the pixel format of the document's layers and renders.
+func (d *Document) PixelFormat() oneimage.PixelFormat { return d.opts.Format }
 
 // Root is the top-level group; its layers are the document's layers, bottom
 // first. The root is always pass-through, fully opaque and unmasked.
@@ -210,9 +211,14 @@ type Layer interface {
 	// Opacity is 0..1 (default 1); the effective opacity of a layer is
 	// Opacity times FillOpacity.
 	Opacity() float64
-	SetOpacity(v float64) error
+	// SetOpacity sets the opacity. A value outside 0..1 is clamped to it and
+	// a NaN is ignored.
+	SetOpacity(v float64)
+	// FillOpacity is 0..1 (default 1): the share of the layer's own pixels
+	// that shows, while effects of its style keep their opacity.
 	FillOpacity() float64
-	SetFillOpacity(v float64) error
+	// SetFillOpacity sets the fill opacity, clamped like [Layer.SetOpacity].
+	SetFillOpacity(v float64)
 	// BlendMode is how the layer's colour combines with the backdrop
 	// (default [BlendNormal]). A group's blend mode applies when the group
 	// is isolated; a pass-through group ignores it.
@@ -301,21 +307,17 @@ func (b *layerBase) dirty() {
 }
 
 func (b *layerBase) SetVisible(v bool) { b.visible = v; b.dirty() }
-func (b *layerBase) SetOpacity(v float64) error {
-	if !(v >= 0 && v <= 1) {
-		return fmt.Errorf("%w: opacity %v is outside 0..1", oneimage.ErrOperation, v)
+func (b *layerBase) SetOpacity(v float64) {
+	if v = clampUnit(v, b.opacity); v != b.opacity {
+		b.opacity = v
+		b.dirty()
 	}
-	b.opacity = v
-	b.dirty()
-	return nil
 }
-func (b *layerBase) SetFillOpacity(v float64) error {
-	if !(v >= 0 && v <= 1) {
-		return fmt.Errorf("%w: fill opacity %v is outside 0..1", oneimage.ErrOperation, v)
+func (b *layerBase) SetFillOpacity(v float64) {
+	if v = clampUnit(v, b.fill); v != b.fill {
+		b.fill = v
+		b.dirty()
 	}
-	b.fill = v
-	b.dirty()
-	return nil
 }
 func (b *layerBase) SetBlendMode(m oneimage.BlendMode) error {
 	if m > lastBlendMode {
@@ -784,38 +786,39 @@ func markTree(l Layer, in bool) {
 // FindLayer returns the first layer named name in tree order (depth first,
 // bottom first) and false if there is none.
 func (d *Document) FindLayer(name string) (Layer, bool) {
-	var found Layer
-	d.Walk(func(l Layer, depth int) bool {
+	for l := range d.All() {
 		if l.Name() == name {
-			found = l
-			return false
+			return l, true
 		}
-		return true
-	})
-	return found, found != nil
+	}
+	return nil, false
 }
 
-// Walk visits every layer below the root in tree order, bottom first, parents
-// before their children, with the nesting depth (1 for top-level layers).
-// Returning false from fn stops the walk. The walk uses an explicit stack.
-func (d *Document) Walk(fn func(l Layer, depth int) bool) {
-	type item struct {
-		l Layer
-		d int
-	}
-	stack := make([]item, 0, 16)
-	for i := len(d.root.children) - 1; i >= 0; i-- {
-		stack = append(stack, item{d.root.children[i], 1})
-	}
-	for len(stack) > 0 {
-		it := stack[len(stack)-1]
-		stack = stack[:len(stack)-1]
-		if !fn(it.l, it.d) {
-			return
+// All iterates over every layer below the root in tree order, bottom first,
+// parents before their children, with the nesting depth (1 for top-level
+// layers). It stops when the loop body does. It uses an explicit stack, so
+// nesting depth never deepens the call stack, and it does not allocate per
+// layer. Changing the tree during the loop is not supported.
+func (d *Document) All() iter.Seq2[Layer, int] {
+	return func(yield func(Layer, int) bool) {
+		type item struct {
+			l Layer
+			d int
 		}
-		if g, ok := it.l.(*GroupLayer); ok {
-			for i := len(g.children) - 1; i >= 0; i-- {
-				stack = append(stack, item{g.children[i], it.d + 1})
+		stack := make([]item, 0, 16)
+		for i := len(d.root.children) - 1; i >= 0; i-- {
+			stack = append(stack, item{d.root.children[i], 1})
+		}
+		for len(stack) > 0 {
+			it := stack[len(stack)-1]
+			stack = stack[:len(stack)-1]
+			if !yield(it.l, it.d) {
+				return
+			}
+			if g, ok := it.l.(*GroupLayer); ok {
+				for i := len(g.children) - 1; i >= 0; i-- {
+					stack = append(stack, item{g.children[i], it.d + 1})
+				}
 			}
 		}
 	}
@@ -902,24 +905,28 @@ func (m *LayerMask) dirty() {
 	}
 }
 
-// SetDensity changes the density, 0..1.
-func (m *LayerMask) SetDensity(v float64) error {
-	if !(v >= 0 && v <= 1) {
-		return fmt.Errorf("%w: mask density %v is outside 0..1", oneimage.ErrOperation, v)
-	}
-	m.density = v
+// SetDensity changes the density. A value outside 0..1 is clamped to it, and a
+// NaN is ignored.
+func (m *LayerMask) SetDensity(v float64) {
+	m.density = clampUnit(v, m.density)
 	m.dirty()
-	return nil
 }
 
-// SetFeather changes the blur, 0..1000 pixels.
-func (m *LayerMask) SetFeather(v float64) error {
-	if !(v >= 0 && v <= 1000) {
-		return fmt.Errorf("%w: mask feather %v is outside 0..1000", oneimage.ErrOperation, v)
+// SetFeather changes the blur, the standard deviation of a Gaussian in pixels.
+// A value outside 0..1000 is clamped to it, and a NaN is ignored.
+func (m *LayerMask) SetFeather(v float64) {
+	if v == v { // NaN keeps the current value
+		m.feather = min(max(v, 0), 1000)
 	}
-	m.feather = v
 	m.dirty()
-	return nil
+}
+
+// clampUnit limits v to 0..1; a NaN, which has no nearest value, returns keep.
+func clampUnit(v, keep float64) float64 {
+	if v != v {
+		return keep
+	}
+	return min(max(v, 0), 1)
 }
 
 // SetOutsideValue changes the value beyond the mask's pixels.

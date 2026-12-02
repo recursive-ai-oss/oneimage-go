@@ -4,6 +4,7 @@ import (
 	"errors"
 	"image"
 	"image/color"
+	"math"
 	"math/rand"
 	"recursiveai.org/go/oneimage"
 	"testing"
@@ -339,9 +340,16 @@ func TestLayerModelLimitsAndErrors(t *testing.T) {
 	if !errors.As(err, &le) || !errors.Is(err, oneimage.ErrLimit) {
 		t.Errorf("nesting past the cap gave %v", err)
 	}
-	if err := g.SetOpacity(1.5); !errors.Is(err, oneimage.ErrOperation) {
-		t.Errorf("opacity 1.5: %v", err)
+	g.SetOpacity(1.5)
+	if g.Opacity() != 1 {
+		t.Errorf("opacity 1.5 is clamped to 1, got %v", g.Opacity())
 	}
+	g.SetOpacity(-3)
+	g.SetOpacity(math.NaN())
+	if g.Opacity() != 0 {
+		t.Errorf("opacity -3 is clamped to 0 and NaN ignored, got %v", g.Opacity())
+	}
+	g.SetOpacity(1)
 	if _, err := NewDocument(0, 5, DocumentOptions{}); !errors.Is(err, oneimage.ErrLimit) {
 		t.Errorf("empty document: %v", err)
 	}

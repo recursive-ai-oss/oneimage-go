@@ -88,8 +88,8 @@ func (f *File) readMask(l layers.Layer, rec *rawLayer, p *parsed, c *readConfig,
 		}
 		m.SetOutsideValue(def)
 		m.SetEnabled(flags&2 == 0)
-		_ = m.SetDensity(float64(mh.density) / 255)
-		_ = m.SetFeather(min(max(mh.feather, 0), 1000))
+		m.SetDensity(float64(mh.density) / 255)
+		m.SetFeather(min(max(mh.feather, 0), 1000))
 		raster = m
 	}
 	if vm != nil && flags&8 == 0 || vm != nil && raster == nil {
@@ -140,7 +140,7 @@ func multiplyMasks(m *layers.LayerMask, vec *image.Gray, area image.Rectangle) *
 		return nil
 	})
 	out.SetEnabled(m.Enabled())
-	_ = out.SetDensity(m.Density())
-	_ = out.SetFeather(m.Feather())
+	out.SetDensity(m.Density())
+	out.SetFeather(m.Feather())
 	return out
 }
