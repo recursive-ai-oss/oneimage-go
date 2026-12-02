@@ -104,15 +104,7 @@ func pathVertices(p geom.Path) []mvertex {
 			}
 			nv := mvertex{x: sx, y: sy, endsSP: true}
 			nv.in, nv.hasIn = unit(sx-cx, sy-cy)
-			if spStart >= 0 {
-				// A closed subpath: the start vertex also sees the closing segment.
-				if nv.hasIn && !vs[spStart].hasIn {
-					vs[spStart].in, vs[spStart].hasIn = nv.in, true
-				}
-				if vs[spStart].hasOut {
-					nv.out, nv.hasOut = vs[spStart].out, true
-				}
-			}
+			_ = spStart // the start and end vertices of a closed subpath keep their own directions
 			vs = append(vs, nv)
 			cx, cy = sx, sy
 		}
@@ -128,7 +120,7 @@ func (v *mvertex) angle() float64 {
 		a1 := math.Atan2(v.in[1], v.in[0])
 		a2 := math.Atan2(v.out[1], v.out[0])
 		d := a2 - a1
-		for d >= math.Pi-1e-9 {
+		for d > math.Pi+1e-9 {
 			d -= 2 * math.Pi
 		}
 		for d < -math.Pi {
@@ -246,16 +238,10 @@ func (r *renderer) drawMarker(mk *node, c *rctx, v *mvertex, isStart bool, bb re
 	cctx := &rctx{ctm: m1.mul(vbT), st: mst, vp: vp, dst: c.dst}
 	// Context paints: the shape's fill and stroke.
 	cst := *mst
-	cst.ctxFill = r.mkContext(c.st.fill, c.st, bb)
-	cst.ctxStroke = r.mkContext(c.st.stroke, c.st, bb)
+	cst.ctxFill = r.mkContext(c.st.fill, c.st, bb, c.ctm)
+	cst.ctxStroke = r.mkContext(c.st.stroke, c.st, bb, c.ctm)
 	cctx.st = &cst
-	clip := true
-	if o, ok := mk.get("overflow"); ok {
-		switch keyword(o) {
-		case "visible", "auto":
-			clip = false
-		}
-	}
+	clip := !overflowVisible(mk)
 	if !clip {
 		return r.drawChildren(mk, cctx)
 	}
@@ -264,4 +250,27 @@ func (r *renderer) drawMarker(mk *node, c *rctx, v *mvertex, isStart bool, bb re
 		cc.dst = lc.dst
 		return r.drawChildren(mk, &cc)
 	})
+}
+
+// overflowVisible reports whether n's overflow property lets content show
+// outside its viewport. inherit takes the parent's value; the root's initial
+// value is visible (CSS Overflow 3).
+func overflowVisible(n *node) bool {
+	for first := true; n != nil; n, first = n.parent, false {
+		v, ok := n.get("overflow")
+		if !ok {
+			if first {
+				return false
+			}
+			continue // an inherited value that nobody set is the initial one
+		}
+		switch keyword(v) {
+		case "visible", "auto":
+			return true
+		case "inherit":
+			continue
+		}
+		return false
+	}
+	return true
 }

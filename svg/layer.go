@@ -194,6 +194,12 @@ func (l *layer) multiplyMask(m []float32) {
 // composite draws src over dst (the layers' rectangles may differ) with an
 // opacity and a blend mode (blend.ModeNormal for plain source-over).
 func compositeLayer(dst, src *layer, opacity float32, mode uint8) {
+	compositeLayerComp(dst, src, opacity, mode, blend.CompSrcOver)
+}
+
+// compositeLayerComp is compositeLayer with a Porter-Duff operator (the
+// plus-lighter blend of Compositing 2 is the plus operator).
+func compositeLayerComp(dst, src *layer, opacity float32, mode, comp uint8) {
 	x0, x1 := max(dst.r.Min.X, src.r.Min.X), min(dst.r.Max.X, src.r.Max.X)
 	y0, y1 := max(dst.r.Min.Y, src.r.Min.Y), min(dst.r.Max.Y, src.r.Max.Y)
 	if x0 >= x1 || y0 >= y1 {
@@ -202,8 +208,8 @@ func compositeLayer(dst, src *layer, opacity float32, mode uint8) {
 	for y := y0; y < y1; y++ {
 		d := dst.span(y, x0, x1)
 		s := src.span(y, x0, x1)
-		if mode != blend.ModeNormal {
-			blend.Row(d, s, mode, blend.CompSrcOver, opacity)
+		if mode != blend.ModeNormal || comp != blend.CompSrcOver {
+			blend.Row(d, s, mode, comp, opacity)
 			continue
 		}
 		for i := 0; i < len(d); i += 4 {

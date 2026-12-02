@@ -125,28 +125,51 @@ func (d *Document) renderBand(width, height int, band image.Rectangle) (*layer, 
 	r := newRenderer(d, nil)
 	r.canvas = image.Rect(0, 0, width, height)
 	l := newLayer(band)
-	base := scaleM(float64(width)/d.w, float64(height)/d.h)
-	vp := [2]float64{d.w, d.h}
-	m := base
-	root := d.root
-	if d.hasVB {
-		vp = [2]float64{d.vb.w, d.vb.h}
-		m = m.mul(viewBoxTransform(d.vb, d.aspect, d.w, d.h))
-	}
-	st := r.resolveStyle(root, r.rootStyle())
-	c := &rctx{ctm: m, st: st, vp: vp, dst: l}
-	if err := r.renderRoot(root, c); err != nil {
+	if err := d.drawOnto(r, l, scaleM(float64(width)/d.w, float64(height)/d.h)); err != nil {
 		return nil, err
 	}
 	return l, nil
 }
 
-func (r *renderer) renderRoot(root *node, c *rctx) error {
-	if v, ok := root.get("transform"); ok {
-		if t, ok := parseTransform(v); ok {
-			c.ctm = c.ctm.mul(t)
+// drawOnto draws the document onto l with base mapping the document's natural
+// size (width by height user units) to device pixels.
+func (d *Document) drawOnto(r *renderer, l *layer, base mat) error {
+	vp := [2]float64{d.w, d.h}
+	root := d.root
+	st := r.resolveStyle(root, r.rootStyle())
+	if isDisplayNone(root) || !r.conditionsPass(root) {
+		return nil
+	}
+	// The root's transform works on the viewport, after the viewBox mapping,
+	// around the centre of the viewport unless transform-origin says otherwise
+	// (SVG 2 section 8.5, CSS Transforms 1).
+	m := base
+	if _, ok := root.get("transform"); ok {
+		rn := *root
+		rn.attrs = append([]attr(nil), root.attrs...)
+		if _, ok := rn.get("transform-origin"); !ok {
+			rn.attrs = append(rn.attrs, attr{"transform-origin", "50% 50%"})
+		}
+		if t, ok := r.elemTransform(&rn, &rctx{ctm: ident, st: st, vp: vp, dst: l}, st, nil); ok {
+			m = m.mul(t)
 		}
 	}
+	if d.hasVB {
+		vp = [2]float64{d.vb.w, d.vb.h}
+		m = m.mul(viewBoxTransform(d.vb, d.aspect, d.w, d.h))
+	}
+	if v, ok := root.get("background-color"); ok {
+		if bc, n, ok := parseColorPrefix(strings.TrimSpace(v)); ok && n == len(strings.TrimSpace(v)) {
+			p := premulColor(bc, 1)
+			for i := 0; i < len(l.pix); i += 4 {
+				copy(l.pix[i:i+4], p[:])
+			}
+		}
+	}
+	return r.renderRoot(root, &rctx{ctm: m, st: st, vp: vp, dst: l})
+}
+
+func (r *renderer) renderRoot(root *node, c *rctx) error {
 	return r.drawEffects(root, c, func(nc *rctx) error { return r.drawChildren(root, nc) })
 }
 
@@ -237,7 +260,14 @@ func (r *renderer) renderResolved(n *node, c *rctx, st *style) error {
 // transform-origin and transform-box properties applied (CSS Transforms 1
 // section 6). An invalid transform is ignored.
 func (r *renderer) elemTransform(n *node, c *rctx, st *style, bb *rect) (mat, bool) {
-	v, ok := n.get("transform")
+	return r.attrTransform(n, "transform", c, st, bb)
+}
+
+// attrTransform is elemTransform for a transform-valued attribute with another
+// name (gradientTransform, patternTransform); the node's transform-origin
+// applies to it as well.
+func (r *renderer) attrTransform(n *node, attrName string, c *rctx, st *style, bb *rect) (mat, bool) {
+	v, ok := n.get(attrName)
 	if !ok {
 		return ident, false
 	}
@@ -364,9 +394,12 @@ func (r *renderer) drawEffects(n *node, c *rctx, draw func(*rctx) error) error {
 		}
 	}
 	mode := blend.ModeNormal
+	comp := blend.CompSrcOver
 	if v, ok := n.get("mix-blend-mode"); ok {
 		if m, ok := blendModes[keyword(v)]; ok {
 			mode = m
+		} else if keyword(v) == "plus-lighter" {
+			comp = blend.CompPlus
 		}
 	}
 	isolate := false
@@ -397,7 +430,7 @@ func (r *renderer) drawEffects(n *node, c *rctx, draw func(*rctx) error) error {
 	if fok && fspec.invalid {
 		return nil // the element is not rendered (an unusable filter)
 	}
-	if opacity >= 1 && mode == blend.ModeNormal && !isolate && clipNode == nil && maskNode == nil && !fok {
+	if opacity >= 1 && mode == blend.ModeNormal && comp == blend.CompSrcOver && !isolate && clipNode == nil && maskNode == nil && !fok {
 		return draw(c)
 	}
 	if opacity <= 0 && !fok {
@@ -495,7 +528,7 @@ func (r *renderer) drawEffects(n *node, c *rctx, draw func(*rctx) error) error {
 		}
 		l.multiplyMask(m)
 	}
-	compositeLayer(c.dst, l, float32(opacity), mode)
+	compositeLayerComp(c.dst, l, float32(opacity), mode, comp)
 	return nil
 }
 
@@ -513,10 +546,12 @@ func (r *renderer) drawNestedSVG(n *node, c *rctx, override *[2]float64) error {
 	w := r.attrLen(n, "width", 'x', c.st, c.vp, c.vp[0])
 	h := r.attrLen(n, "height", 'y', c.st, c.vp, c.vp[1])
 	if override != nil {
-		if r.hasAttrLen(n, "width") == false {
+		// A use element's own width and height replace the svg's (SVG 1.1
+		// section 5.6).
+		if !math.IsNaN(override[0]) {
 			w = override[0]
 		}
-		if r.hasAttrLen(n, "height") == false {
+		if !math.IsNaN(override[1]) {
 			h = override[1]
 		}
 	}
@@ -542,13 +577,7 @@ func (r *renderer) drawViewport(n *node, c *rctx, x, y, w, h float64) error {
 			vp = [2]float64{vb.w, vb.h}
 		}
 	}
-	clip := true
-	if v, ok := n.get("overflow"); ok {
-		switch keyword(v) {
-		case "visible", "auto":
-			clip = false
-		}
-	}
+	clip := !overflowVisible(n)
 	nc := &rctx{ctm: inner, st: c.st, vp: vp, dst: c.dst}
 	if !clip {
 		return r.drawChildren(n, nc)
@@ -588,14 +617,14 @@ func (r *renderer) withClipPath(c *rctx, p geom.Path, m mat, draw func(*rctx) er
 // mkContext makes the context paint a use element or a marked shape hands
 // to its content: its own paint, or the one it was handed when its paint is
 // itself a context keyword.
-func (r *renderer) mkContext(p paint, st *style, bb rect) *contextPaint {
+func (r *renderer) mkContext(p paint, st *style, bb rect, ctm mat) *contextPaint {
 	switch p.kind {
 	case paintContextFill:
 		return st.ctxFill
 	case paintContextStroke:
 		return st.ctxStroke
 	}
-	return &contextPaint{p: p, st: st, bbox: bb, has: p.kind != paintNone}
+	return &contextPaint{p: p, st: st, bbox: bb, has: p.kind != paintNone, ctm: ctm}
 }
 
 func hrefOf(n *node) string {
@@ -677,8 +706,8 @@ func (r *renderer) drawUse(n *node, c *rctx) error {
 		ubb, _ = r.nodeBBox(n, c)
 	}
 	ust := *c.st
-	ust.ctxFill = r.mkContext(c.st.fill, c.st, ubb)
-	ust.ctxStroke = r.mkContext(c.st.stroke, c.st, ubb)
+	ust.ctxFill = r.mkContext(c.st.fill, c.st, ubb, c.ctm)
+	ust.ctxStroke = r.mkContext(c.st.stroke, c.st, ubb, c.ctm)
 	c = &rctx{ctm: c.ctm, st: &ust, vp: c.vp, dst: c.dst}
 	ok, err := r.pushRef(t)
 	if err != nil || !ok {
@@ -715,13 +744,7 @@ func (r *renderer) drawUse(n *node, c *rctx) error {
 		w := r.attrLen(n, "width", 'x', c.st, c.vp, math.NaN())
 		h := r.attrLen(n, "height", 'y', c.st, c.vp, math.NaN())
 		if !math.IsNaN(w) || !math.IsNaN(h) {
-			ov = &[2]float64{c.vp[0], c.vp[1]}
-			if !math.IsNaN(w) {
-				ov[0] = w
-			}
-			if !math.IsNaN(h) {
-				ov[1] = h
-			}
+			ov = &[2]float64{w, h}
 		}
 		st := r.resolveStyle(t, c.st)
 		sc := &rctx{ctm: nc.ctm, st: st, vp: c.vp, dst: c.dst}

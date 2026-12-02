@@ -270,6 +270,10 @@ func (r *renderer) addZeroLengthCaps(outline, path geom.Path, gs geom.Style) geo
 // is painted.
 func (r *renderer) makePainter(p paint, opacity float64, c *rctx, bb rect, isFill bool) (painter, error) {
 	switch p.kind {
+	case paintCurrent:
+		// currentColor is resolved where it is used: a descendant that sets
+		// color changes what an inherited currentColor paints (CSS Color 4).
+		return &solidPainter{premulColor(c.st.color, opacity)}, nil
 	case paintNone:
 		return nil, nil
 	case paintColor:
@@ -287,6 +291,7 @@ func (r *renderer) makePainter(p paint, opacity float64, c *rctx, bb rect, isFil
 		inner := *cp.p.clone()
 		cc := *c
 		cc.st = cp.st
+		cc.ctm = cp.ctm // a gradient or pattern lives in the context element's space
 		return r.makePainter(inner, opacity, &cc, cp.bbox, isFill)
 	case paintURL:
 		t := r.doc.ids[p.url]
@@ -565,8 +570,8 @@ func (r *renderer) gradientPainter(g *node, opacity float64, c *rctx, bb rect) (
 		obb = false
 	}
 	gt := ident
-	if v, _, ok := firstAttr(chain, "gradientTransform"); ok {
-		if t, ok := parseTransform(v); ok {
+	if _, gn, ok := firstAttr(chain, "gradientTransform"); ok {
+		if t, ok := r.attrTransform(gn, "gradientTransform", c, c.st, nil); ok {
 			gt = t
 		}
 	}
@@ -745,8 +750,8 @@ func (r *renderer) patternPainter(pn *node, opacity float64, c *rctx, bb rect) (
 		return nil, false, nil
 	}
 	pt := ident
-	if v, _, ok := firstAttr(chain, "patternTransform"); ok {
-		if t, ok := parseTransform(v); ok {
+	if _, pn, ok := firstAttr(chain, "patternTransform"); ok {
+		if t, ok := r.attrTransform(pn, "patternTransform", c, c.st, nil); ok {
 			pt = t
 		}
 	}

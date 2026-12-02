@@ -728,7 +728,7 @@ isolation kerning letter-spacing lighting-color marker marker-end marker-mid mar
 overflow paint-order pointer-events shape-rendering stop-color stop-opacity stroke stroke-dasharray stroke-dashoffset
 stroke-linecap stroke-linejoin stroke-miterlimit stroke-opacity stroke-width text-anchor text-decoration text-overflow
 text-rendering transform transform-box transform-origin unicode-bidi vector-effect visibility white-space word-spacing
-writing-mode text-orientation line-height`) {
+writing-mode text-orientation line-height background-color`) {
 		m[p] = true
 	}
 	return m
@@ -783,6 +783,11 @@ func applyStyles(root *node, lim *Limits) error {
 		if n.ns != nsSVG {
 			continue
 		}
+		// isolation and mix-blend-mode are CSS properties only: as XML
+		// attributes they are not presentation attributes (Compositing 1
+		// section 3.2) and are dropped before the cascade adds the real ones.
+		n.del("isolation")
+		n.del("mix-blend-mode")
 		var cands []*cssRule
 		if len(sh.rules) > 0 {
 			cands = append(cands, sh.any...)

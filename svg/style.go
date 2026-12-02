@@ -43,6 +43,7 @@ type contextPaint struct {
 	bbox rect
 	has  bool
 	st   *style
+	ctm  mat // the user space of the element that handed the paint out
 }
 
 func (r *renderer) rootStyle() *style {
@@ -115,17 +116,8 @@ func (r *renderer) resolveStyle(n *node, parent *style) *style {
 				return
 			}
 			if p, ok := parsePaint(v); ok {
-				if p.kind == paintCurrent {
-					p = paint{kind: paintColor, c: s.color}
-				}
-				if p.hasFB && p.fallback.kind == paintCurrent {
-					fb := paint{kind: paintColor, c: s.color}
-					p.fallback = &fb
-				}
 				*dst = p
 			}
-		} else if dst.kind == paintCurrent {
-			*dst = paint{kind: paintColor, c: s.color}
 		}
 	}
 	setPaint("fill", &s.fill)
@@ -348,11 +340,3 @@ func (r *renderer) attrLen(n *node, name string, axis byte, st *style, vp [2]flo
 	return lengthPx(l, axis, vp)
 }
 
-func (r *renderer) hasAttrLen(n *node, name string) bool {
-	v, ok := n.get(name)
-	if !ok {
-		return false
-	}
-	_, ok = parseLength(v)
-	return ok
-}

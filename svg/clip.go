@@ -176,10 +176,8 @@ func (r *renderer) clipMask(cp *node, c *rctx, bbox rect, bbOK bool, lr image.Re
 	}
 	defer r.popRef()
 	m := c.ctm
-	if v, ok := cp.get("transform"); ok {
-		if t, ok := parseTransform(v); ok {
-			m = m.mul(t)
-		}
+	if t, ok := r.elemTransform(cp, &rctx{ctm: ident, st: r.resolveStyle(cp, c.st), vp: c.vp}, c.st, nil); ok {
+		m = m.mul(t)
 	}
 	if unitsOBB(cp, "clipPathUnits", false) {
 		if !bbOK || !(bbox.w() > 0) || !(bbox.h() > 0) {

@@ -268,22 +268,19 @@ func (r *renderer) drawImage(n *node, c *rctx) error {
 	place := translate(x, y).mul(viewBoxTransform(viewBox{0, 0, iw, ih}, asp, w, h))
 	m := c.ctm.mul(place)
 	if nested != nil {
-		// Rasterise the nested document at device resolution.
-		sx, sy := math.Hypot(m[0], m[1]), math.Hypot(m[2], m[3])
-		pw, ph := max(1, int(math.Ceil(iw*sx))), max(1, int(math.Ceil(ih*sy)))
-		if int64(pw)*int64(ph) > 1<<26 {
-			k := math.Sqrt(float64(1<<26) / (float64(pw) * float64(ph)))
-			pw, ph = max(1, int(float64(pw)*k)), max(1, int(float64(ph)*k))
+		// A nested document is drawn as vectors in the same device space, clipped to
+		// its own size, so it is not resampled.
+		draw := func(lc *rctx) error {
+			sub := newRenderer(nested, nil)
+			sub.canvas = r.canvas
+			return nested.drawOnto(sub, lc.dst, lc.ctm.mul(place))
 		}
-		pm, err := nested.Render(pw, ph)
-		if err != nil {
-			if errorsIsLimit(err) {
-				return err
-			}
-			return nil
+		if asp.slice {
+			return r.withClipPath(c, rectPath(x, y, w, h, 0, 0), c.ctm, func(lc *rctx) error {
+				return r.withClipPath(lc, rectPath(0, 0, iw, ih, 0, 0).Transform(geom.Matrix(place)), c.ctm, draw)
+			})
 		}
-		buf = toImgBuf(pm)
-		iw, ih = nested.w, nested.h
+		return r.withClipPath(c, rectPath(0, 0, iw, ih, 0, 0).Transform(geom.Matrix(place)), c.ctm, draw)
 	}
 	// Reduce large downscales.
 	mScaleX, mScaleY := math.Hypot(m[0], m[1]), math.Hypot(m[2], m[3])
