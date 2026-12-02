@@ -67,7 +67,6 @@ func (b *exifBuilder) build() []byte {
 	out = order.AppendUint32(out, 8)
 	// Each IFD is written after the previous one; sub-IFD pointers are
 	// patched once their offsets are known.
-	type placed struct{ off int }
 	write := func(es []exifTestEntry, patch map[int]int) int {
 		off := len(out)
 		out = order.AppendUint16(out, uint16(len(es)))

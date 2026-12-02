@@ -48,6 +48,8 @@ const (
 
 // The hard caps as exported values: no limits, not even [UnrestrictedLimits],
 // allow a side beyond HardMaxDimension or a frame of more than HardMaxPixels.
+// The library holds frames in memory rather than in tiles, so its second cap
+// is on pixels, not on a tile count.
 const (
 	HardMaxDimension = hardMaxDimension
 	HardMaxPixels    = hardMaxPixels

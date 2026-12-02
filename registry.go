@@ -61,8 +61,9 @@ type DecodeRequest struct {
 	RenderSize image.Point
 }
 
-// Decoder reads one format. Implementations are stateless and safe for
-// concurrent use; they treat data as hostile: no panic, no hang, every
+// Decoder reads one format. A decoder returns finished pictures (an [*Image]),
+// not rows written into a caller's sink, so there is no row order to get wrong.
+// Implementations are stateless and safe for concurrent use; they treat data as hostile: no panic, no hang, every
 // allocation within req.Limits.
 type Decoder interface {
 	// Capabilities reports the request hints the decoder honours.

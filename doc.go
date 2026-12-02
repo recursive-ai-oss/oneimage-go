@@ -22,6 +22,14 @@
 // through [Capabilities]; the core crops regions for the rest and refuses
 // scaled decoding they cannot do.
 //
+// # Opening files
+//
+// [Open] reads only the header facts of an image and decodes pixels when they
+// are first asked for, frame by frame ([Source.Frame]), or a rectangle at a time
+// ([Source.Region]). It applies the Exif orientation by default (see
+// [WithAutoOrient]; [Decode] returns pixels as stored), [WithValidate] decodes
+// everything up front, and a [Registry] restricts a call to chosen formats.
+//
 // # Pixels
 //
 // [Pixmap] is the concrete raster: a rectangle of interleaved samples in one
