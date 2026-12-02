@@ -185,6 +185,9 @@ func (fc *fctx) blur(in *fimg) *fimg {
 func blurImg(in *fimg, sx, sy float64) *fimg {
 	out := in.clone()
 	w, h := in.r.Dx(), in.r.Dy()
+	// Past a few image widths the blur only dims the picture; the clamp keeps
+	// the window arithmetic small for hostile deviations.
+	sx, sy = math.Min(sx, 16*float64(w)+16), math.Min(sy, 16*float64(h)+16)
 	buf := make([]float32, 4*max(w, h))
 	buf2 := make([]float32, 4*max(w, h))
 	// Horizontal pass over every row, then vertical over every column.
@@ -260,13 +263,11 @@ func boxPass(src, dst []float32, n, d, left int) {
 	var a0, a1, a2, a3 float64
 	inv := 1 / float64(d)
 	// window for pixel i: [i-left, i-left+d)
-	for j := -left; j < -left+d; j++ {
-		if j >= 0 && j < n {
-			a0 += float64(src[4*j])
-			a1 += float64(src[4*j+1])
-			a2 += float64(src[4*j+2])
-			a3 += float64(src[4*j+3])
-		}
+	for j := max(-left, 0); j < min(-left+d, n); j++ {
+		a0 += float64(src[4*j])
+		a1 += float64(src[4*j+1])
+		a2 += float64(src[4*j+2])
+		a3 += float64(src[4*j+3])
 	}
 	for i := 0; i < n; i++ {
 		dst[4*i], dst[4*i+1], dst[4*i+2], dst[4*i+3] = float32(a0*inv), float32(a1*inv), float32(a2*inv), float32(a3*inv)
