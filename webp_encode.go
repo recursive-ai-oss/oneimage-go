@@ -486,7 +486,7 @@ func (e *webpEnc) encodeLossy(src *vp8.Source, rgba []byte, w, h int) ([]byte, e
 		if err != nil || w*h > 16 || q >= 100 || e.effort == 0 {
 			return data, err
 		}
-		fr, err := vp8.Decode(data, e.par)
+		fr, err := vp8.Decode(data, e.par, 0)
 		if err != nil {
 			return data, nil
 		}

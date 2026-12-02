@@ -122,7 +122,7 @@ func TestEncoderDecoderAgree(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				f, err := Decode(data, 0)
+				f, err := Decode(data, 0, 0)
 				if err != nil {
 					t.Fatalf("%v q%d e%d: %v", size, q, effort, err)
 				}
@@ -145,11 +145,11 @@ func TestFilterSearchHelps(t *testing.T) {
 	src := testSource(96, 64, 5)
 	auto, _ := Encode(src, EncodeOptions{Quality: 30, Effort: 4, FilterStrength: -1})
 	none, _ := Encode(src, EncodeOptions{Quality: 30, Effort: 4, FilterStrength: 0})
-	fa, err := Decode(auto, 0)
+	fa, err := Decode(auto, 0, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	fn, err := Decode(none, 0)
+	fn, err := Decode(none, 0, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -168,7 +168,7 @@ func FuzzDecode(f *testing.F) {
 		if err != nil || h.Width*h.Height > 1<<20 {
 			return // the container checks sizes against its limits first
 		}
-		fr, err := Decode(data, 0)
+		fr, err := Decode(data, 0, 0)
 		if err == nil && (len(fr.Y) < fr.YStride*fr.Height || fr.Width != h.Width) {
 			t.Fatal("inconsistent frame")
 		}

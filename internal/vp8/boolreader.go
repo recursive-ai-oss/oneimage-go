@@ -11,6 +11,10 @@ import (
 // ErrInvalid is wrapped by every error that reports a damaged bitstream.
 var ErrInvalid = errors.New("invalid VP8 bitstream")
 
+// ErrOverLimit is returned when a frame's planes would pass the byte limit given
+// to [Decode]; it is not a damaged stream.
+var ErrOverLimit = errors.New("VP8 frame larger than the byte limit")
+
 func invalid(format string, args ...any) error {
 	return fmt.Errorf("%w: %s", ErrInvalid, fmt.Sprintf(format, args...))
 }

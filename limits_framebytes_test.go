@@ -63,7 +63,17 @@ func TestMaxFrameBytesBeforeAllocation(t *testing.T) {
 			t.Errorf("%s: err = %v, want a frame bytes LimitError", c.name, err)
 			continue
 		}
-		if grown := after.TotalAlloc - before.TotalAlloc; grown > 1<<20 {
+		// The lossless WebP decoder doubles its pixel buffer as data arrives, so up
+		// to the limit it allocates about three times that in all; a full decode
+		// of this frame would take over 11 MB.
+		bound := uint64(1 << 20)
+		switch c.name {
+		case "webp-lossless":
+			bound = 5 << 20
+		case "webp-lossy":
+			bound = 3 << 20 // its planes grow the same way
+		}
+		if grown := after.TotalAlloc - before.TotalAlloc; grown > bound {
 			t.Errorf("%s: %d bytes allocated before the limit fired", c.name, grown)
 		}
 	}
