@@ -2,7 +2,6 @@ package oneimage
 
 import (
 	"fmt"
-	"image"
 )
 
 // ExifOrientation returns the orientation (1 to 8) stored in an Exif block (a
@@ -24,43 +23,5 @@ func Orient(p *Pixmap, o int) (*Pixmap, error) {
 	if o == 1 {
 		return p, nil
 	}
-	w, h := p.Rect.Dx(), p.Rect.Dy()
-	ow, oh := w, h
-	if o >= 5 {
-		ow, oh = h, w
-	}
-	q := NewPixmap(image.Rect(0, 0, ow, oh), p.Format)
-	ch := p.Format.Channels()
-	for y := 0; y < oh; y++ {
-		for x := 0; x < ow; x++ {
-			var sx, sy int
-			switch o {
-			case 2:
-				sx, sy = w-1-x, y
-			case 3:
-				sx, sy = w-1-x, h-1-y
-			case 4:
-				sx, sy = x, h-1-y
-			case 5:
-				sx, sy = y, x
-			case 6:
-				sx, sy = y, h-1-x
-			case 7:
-				sx, sy = w-1-y, h-1-x
-			case 8:
-				sx, sy = w-1-y, x
-			}
-			si := p.offset(p.Rect.Min.X+sx, p.Rect.Min.Y+sy)
-			di := y*q.Stride + x*ch
-			switch {
-			case p.Pix8 != nil:
-				copy(q.Pix8[di:di+ch], p.Pix8[si:si+ch])
-			case p.Pix16 != nil:
-				copy(q.Pix16[di:di+ch], p.Pix16[si:si+ch])
-			default:
-				copy(q.PixF[di:di+ch], p.PixF[si:si+ch])
-			}
-		}
-	}
-	return q, nil
+	return geomPermute(p, o), nil
 }
