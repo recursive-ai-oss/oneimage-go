@@ -8,6 +8,7 @@ import (
 	"image"
 	"image/color"
 	"math/rand"
+	"runtime"
 	"testing"
 
 	"recursiveai.org/go/oneimage"
@@ -306,6 +307,25 @@ func TestTIFFHostile(t *testing.T) {
 		b := tiffBuild(pixels, tiffBaseTags(60000, 60000, 1)...)
 		if _, err := oneimage.DecodeBytes(b); !errors.Is(err, oneimage.ErrLimit) {
 			t.Fatalf("60000x60000: %v", err)
+		}
+	})
+	t.Run("claimed size without data", func(t *testing.T) {
+		// 16000x16000 pixels declared, a few bytes of data: must fail before
+		// reserving the 256 MB the pixels would need.
+		for _, comp := range []uint32{1, 5, 8, 32773} {
+			tags := tiffBaseTags(16000, 16000, comp)
+			tags[8] = tiffTagSpec{279, 4, []uint32{40}}
+			data := tiffBuild(pixels, tags...)
+			var before, after runtime.MemStats
+			runtime.ReadMemStats(&before)
+			_, err := oneimage.DecodeBytes(data)
+			runtime.ReadMemStats(&after)
+			if err == nil || !(errors.Is(err, oneimage.ErrFormat) || errors.Is(err, oneimage.ErrLimit)) {
+				t.Fatalf("compression %d: %v", comp, err)
+			}
+			if d := after.TotalAlloc - before.TotalAlloc; d > 8<<20 {
+				t.Fatalf("compression %d: allocated %d bytes before failing", comp, d)
+			}
 		}
 	})
 	t.Run("strip outside the file", func(t *testing.T) {

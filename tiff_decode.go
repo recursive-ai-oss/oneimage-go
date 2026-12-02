@@ -256,6 +256,9 @@ func parseTIFFPage(f *tiffFile, ifd *tiffIFD, lim Limits, keepIndexed bool) (*ti
 		p.fmt = PixelFormat{model, sample, alpha}
 	}
 	p.oc = p.fmt.Channels()
+	if n := int64(p.Width) * int64(p.Height) * int64(p.oc); n > math.MaxInt32*8 {
+		return nil, &LimitError{Format: tiffName, Limit: "samples per frame", Value: n, Max: math.MaxInt32 * 8}
+	}
 
 	// Planar configuration.
 	planar := f.scalar(ifd, tagPlanarConfig, 1)
@@ -464,12 +467,53 @@ type tiffWork struct {
 	jbuf  []byte
 }
 
-// decodePage decodes the part of the page inside region (page coordinates)
+// tiffJob names one strip or tile of one plane.
+type tiffJob struct{ plane, ty, tx int }
+
+// precheck verifies, before any pixel memory is reserved, that every strip or
+// tile to be decoded lies inside the file and could plausibly hold the data
+// the directory claims, so that a tiny file cannot make the decoder allocate
+// for an image it does not contain.
+func (p *tiffPage) precheck(jobs []tiffJob) error {
+	if p.oldJPEG != nil {
+		return nil
+	}
+	// The most a coding can expand: Deflate stays under 1032:1, PackBits under
+	// 64:1, and LZW under about 2750:1. Fax and JPEG data have no fixed ratio
+	// and are bounded by the frame limits alone.
+	ratio := 0.0
+	switch p.Compression {
+	case TIFFCompressionDeflate, TIFFCompressionDeflateOld, TIFFCompressionPackBits:
+		ratio = p.lim.MaxExpansionRatio
+	case TIFFCompressionLZW:
+		ratio = max(p.lim.MaxExpansionRatio, 2800)
+	}
+	for _, j := range jobs {
+		y0 := j.ty * p.chunkH
+		rows := min(p.chunkH, p.Height-y0)
+		nsc := p.ns
+		if p.planes > 1 {
+			nsc = 1
+		}
+		rawLen := (p.chunkW*nsc*p.bps + 7) / 8 * rows
+		span, err := p.chunkSpan(j.plane*p.perPlane()+j.ty*p.across+j.tx, rawLen)
+		if err != nil {
+			return err
+		}
+		if p.Compression == TIFFCompressionNone && len(span) < rawLen {
+			return tiffFormatErr("a strip or tile holds %d bytes, %d are needed", len(span), rawLen)
+		}
+		if ratio > 0 && float64(rawLen) > ratio*float64(len(span))+1<<16 {
+			return &LimitError{Format: tiffName, Limit: "expansion ratio", Max: int64(ratio)}
+		}
+	}
+	return nil
+}
+
+// decode decodes the part of the page inside region (page coordinates)
 // into a new image whose bounds start at the origin.
 func (p *tiffPage) decode(region image.Rectangle) (image.Image, error) {
-	pm := NewPixmap(image.Rect(0, 0, region.Dx(), region.Dy()), p.fmt)
-	type job struct{ plane, ty, tx int }
-	var jobs []job
+	var jobs []tiffJob
 	for pl := 0; pl < p.planes; pl++ {
 		if p.planes > 1 && !p.planeUsed(pl) {
 			continue
@@ -484,10 +528,14 @@ func (p *tiffPage) decode(region image.Rectangle) (image.Image, error) {
 				if x0+p.chunkW <= region.Min.X || x0 >= region.Max.X {
 					continue
 				}
-				jobs = append(jobs, job{pl, ty, tx})
+				jobs = append(jobs, tiffJob{pl, ty, tx})
 			}
 		}
 	}
+	if err := p.precheck(jobs); err != nil {
+		return nil, err
+	}
+	pm := NewPixmap(image.Rect(0, 0, region.Dx(), region.Dy()), p.fmt)
 	workers := min(len(jobs), min(runtime.GOMAXPROCS(0), 8))
 	if int64(region.Dx())*int64(region.Dy()) < 1<<16 {
 		workers = min(workers, 1)

@@ -151,6 +151,16 @@ func (tiffEncoder) Encode(w io.Writer, img *Image, opts any) error {
 		return fmt.Errorf("%w: rows per strip %d", ErrOperation, o.RowsPerStrip)
 	}
 	e := &tiffWriter{o: o}
+	if o.Compression == TIFFCompressionNone || o.Compression == TIFFCompressionPackBits {
+		// Room for the samples, so the buffer is not regrown while strips are appended.
+		var n int64
+		for _, fr := range img.Frames {
+			if pm, ok := fr.Image.(*Pixmap); ok {
+				n += int64(pm.Rect.Dx()) * int64(pm.Rect.Dy()) * int64(pm.Format.Channels()*pm.Format.BitDepth()/8)
+			}
+		}
+		e.buf = make([]byte, 0, min(n, 1<<28)+4096)
+	}
 	if o.BigEndian {
 		e.bo = binary.BigEndian
 	} else {
