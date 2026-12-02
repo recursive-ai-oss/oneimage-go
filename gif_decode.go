@@ -63,6 +63,10 @@ func (gifDecoder) Identify(data []byte, lim Limits) (Info, error) {
 		HasAlpha:  f.hasAlpha(cw, ch),
 		HasICC:    len(f.meta.ICC) > 0,
 		HasXMP:    len(f.meta.XMP) > 0,
+		Metadata:  f.meta,
+	}
+	for _, fr := range f.frames {
+		info.FrameInfo = append(info.FrameInfo, FrameInfo{Width: cw, Height: ch, Delay: time.Duration(fr.delayCS) * 10 * time.Millisecond})
 	}
 	info.Details = f.info()
 	return info, nil
@@ -339,6 +343,9 @@ func (gifDecoder) Decode(data []byte, req *DecodeRequest) (*Image, error) {
 	if err := lim.CheckTotal(gifName, len(f.frames), cw, ch); err != nil {
 		return nil, err
 	}
+	if err := lim.CheckFrameBytes(gifName, cw, ch, 4); err != nil {
+		return nil, err
+	}
 	img := &Image{Format: gifName, LoopCount: f.loopCount(), Metadata: f.meta, Details: f.info()}
 	canvas := make([]uint8, cw*ch*4)
 	screen := image.Rect(0, 0, cw, ch)
@@ -400,6 +407,9 @@ func (gifDecoder) Decode(data []byte, req *DecodeRequest) (*Image, error) {
 		pm := NewPixmap(screen, RGBA8)
 		copy(pm.Pix8, canvas)
 		img.Frames = append(img.Frames, Frame{Image: pm, Delay: time.Duration(fr.delayCS) * 10 * time.Millisecond})
+		if req.FrameLimit > 0 && len(img.Frames) >= req.FrameLimit {
+			break
+		}
 	}
 	return img, nil
 }

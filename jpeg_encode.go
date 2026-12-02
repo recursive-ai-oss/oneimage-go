@@ -473,6 +473,9 @@ func (e *jpegEnc) header(img *Image) {
 		if len(md.XMP) > 0 && len(md.XMP) <= 65535-2-len(xmpNS) {
 			e.segment(0xE1, append([]byte(xmpNS), md.XMP...))
 		}
+		if len(md.IPTC) > 0 && len(md.IPTC) <= 65535-2-32 {
+			e.segment(0xED, jpegIPTCSegment(md.IPTC))
+		}
 		if icc := md.ICC; len(icc) > 0 {
 			const per = 65535 - 2 - 14
 			count := (len(icc) + per - 1) / per
