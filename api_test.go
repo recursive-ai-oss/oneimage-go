@@ -100,14 +100,14 @@ type raDecoder struct {
 
 func (d *raDecoder) Capabilities() Capabilities { return 0 }
 func (d *raDecoder) Identify(data []byte, lim Limits) (Info, error) {
-	return Info{Width: 2, Height: 2, Frames: 1}, nil
+	return Info{Width: 2, Height: 2, NumFrames: 1}, nil
 }
 func (d *raDecoder) Decode(data []byte, req *DecodeRequest) (*Image, error) {
 	d.bytesDecodes++
 	return NewImage(NewPixmap(image.Rect(0, 0, 2, 2), NRGBA8)), nil
 }
 func (d *raDecoder) IdentifyReaderAt(r io.ReaderAt, size int64, lim Limits) (Info, error) {
-	return Info{Width: 2, Height: 2, Frames: 1}, nil
+	return Info{Width: 2, Height: 2, NumFrames: 1}, nil
 }
 func (d *raDecoder) DecodeReaderAt(r io.ReaderAt, size int64, req *DecodeRequest) (*Image, error) {
 	d.raDecodes++

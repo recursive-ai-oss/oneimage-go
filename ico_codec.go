@@ -122,7 +122,7 @@ func (icoDecoder) Identify(data []byte, lim Limits) (Info, error) {
 		return Info{}, err
 	}
 	e := info.Entries[0]
-	out := Info{Format: icoName, Width: e.Width, Height: e.Height, Frames: len(info.Entries), BitDepth: 8, HasAlpha: true, Details: info}
+	out := Info{Format: icoName, Width: e.Width, Height: e.Height, NumFrames: len(info.Entries), BitDepth: 8, HasAlpha: true, Details: info}
 	for _, en := range info.Entries {
 		out.FrameInfo = append(out.FrameInfo, FrameInfo{Width: en.Width, Height: en.Height})
 	}

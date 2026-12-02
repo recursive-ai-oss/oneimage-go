@@ -244,8 +244,8 @@ func (l Limits) CheckFrames(format string, sizes []image.Point) error {
 // normalizeInfo completes what a decoder's Identify reported and applies the
 // limits that need the whole picture: frame sizes and counts, and metadata.
 func normalizeInfo(info Info, lim Limits) (Info, error) {
-	if info.Frames < 1 {
-		info.Frames = 1
+	if info.NumFrames < 1 {
+		info.NumFrames = 1
 	}
 	if info.Metadata.Orientation == 0 {
 		info.Metadata.Orientation = exifOrientation(info.Metadata.Exif)
@@ -256,10 +256,10 @@ func normalizeInfo(info Info, lim Limits) (Info, error) {
 	if len(info.FrameInfo) == 0 {
 		// A decoder that lists no frames declares Frames pictures of the
 		// canvas size; the count is bounded before the list is built.
-		if info.Frames > lim.MaxFrames {
-			return Info{}, &LimitError{Format: info.Format, Limit: "frames", Value: int64(info.Frames), Max: int64(lim.MaxFrames)}
+		if info.NumFrames > lim.MaxFrames {
+			return Info{}, &LimitError{Format: info.Format, Limit: "frames", Value: int64(info.NumFrames), Max: int64(lim.MaxFrames)}
 		}
-		for i := 0; i < info.Frames; i++ {
+		for i := 0; i < info.NumFrames; i++ {
 			info.FrameInfo = append(info.FrameInfo, FrameInfo{Width: info.Width, Height: info.Height})
 		}
 	}

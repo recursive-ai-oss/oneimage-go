@@ -120,7 +120,7 @@ func TestTIFFPagesOfDifferentSizes(t *testing.T) {
 		tiffSamePixmap(t, oneimage.FromImage(got.Frames[i].Image), img.Frames[i].Image.(*oneimage.Pixmap))
 	}
 	info, err := oneimage.IdentifyBytes(data)
-	if err != nil || info.Frames != 3 || info.Width != 30 || info.Height != 20 {
+	if err != nil || info.NumFrames != 3 || info.Width != 30 || info.Height != 20 {
 		t.Fatalf("identify: %+v %v", info, err)
 	}
 	if n := len(info.Details.(*oneimage.TIFFInfo).Pages); n != 3 {
@@ -459,7 +459,7 @@ func FuzzDecodeTIFF(f *testing.F) {
 		if ierr != nil {
 			t.Fatalf("identify failed where decode worked: %v", ierr)
 		}
-		if info.Frames != len(img.Frames) || info.Width != img.Width() || info.Height != img.Height() {
+		if info.NumFrames != len(img.Frames) || info.Width != img.Width() || info.Height != img.Height() {
 			t.Fatalf("identify %+v disagrees with decode", info)
 		}
 		// What decodes must encode and decode again to the same pixels.

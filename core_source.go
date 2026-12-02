@@ -240,7 +240,7 @@ func (s *Source) bytes() ([]byte, error) {
 func (s *Source) Info() Info { return s.info }
 
 // NumFrames returns the number of frames the file declares.
-func (s *Source) NumFrames() int { return s.info.Frames }
+func (s *Source) NumFrames() int { return s.info.NumFrames }
 
 // Bounds returns the bounds of the pixels (origin at zero).
 func (s *Source) Bounds() image.Rectangle {
@@ -267,8 +267,8 @@ func (s *Source) checkSource() error {
 
 // decodeUpTo makes sure frames [0, n) are decoded.
 func (s *Source) decodeUpTo(n int) error {
-	if n > s.info.Frames {
-		return fmt.Errorf("%w: frame %d of %d", ErrOperation, n-1, s.info.Frames)
+	if n > s.info.NumFrames {
+		return fmt.Errorf("%w: frame %d of %d", ErrOperation, n-1, s.info.NumFrames)
 	}
 	if s.full || len(s.frames) >= n {
 		return nil
@@ -278,7 +278,7 @@ func (s *Source) decodeUpTo(n int) error {
 	}
 	c := s.cfg
 	c.req.FrameLimit = n
-	if n >= s.info.Frames {
+	if n >= s.info.NumFrames {
 		c.req.FrameLimit = 0
 	}
 	var data []byte
@@ -297,7 +297,7 @@ func (s *Source) decodeUpTo(n int) error {
 		return err
 	}
 	s.frames, s.meta, s.img, s.loops = frames, meta, img, img.LoopCount
-	s.full = len(frames) >= s.info.Frames
+	s.full = len(frames) >= s.info.NumFrames
 	return nil
 }
 
@@ -331,8 +331,8 @@ func (s *Source) upright(img *Image) ([]Frame, Metadata, error) {
 // compositing needs, when first asked. An index outside the file is an
 // [ErrOperation].
 func (s *Source) Frame(i int) (Frame, error) {
-	if i < 0 || i >= s.info.Frames {
-		return Frame{}, fmt.Errorf("%w: frame %d of %d", ErrOperation, i, s.info.Frames)
+	if i < 0 || i >= s.info.NumFrames {
+		return Frame{}, fmt.Errorf("%w: frame %d of %d", ErrOperation, i, s.info.NumFrames)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -350,7 +350,7 @@ func (s *Source) Frame(i int) (Frame, error) {
 func (s *Source) Image() (*Image, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if err := s.decodeUpTo(s.info.Frames); err != nil {
+	if err := s.decodeUpTo(s.info.NumFrames); err != nil {
 		return nil, err
 	}
 	out := *s.img
@@ -367,8 +367,8 @@ func (s *Source) Image() (*Image, error) {
 // decoded and kept, and the region copied from it. A rectangle that is empty or
 // not inside the frame is an [ErrOperation].
 func (s *Source) Region(i int, r image.Rectangle) (*Pixmap, error) {
-	if i < 0 || i >= s.info.Frames {
-		return nil, fmt.Errorf("%w: frame %d of %d", ErrOperation, i, s.info.Frames)
+	if i < 0 || i >= s.info.NumFrames {
+		return nil, fmt.Errorf("%w: frame %d of %d", ErrOperation, i, s.info.NumFrames)
 	}
 	fb := s.info.FrameInfo[i]
 	if r.Empty() || !r.In(image.Rect(0, 0, fb.Width, fb.Height)) {

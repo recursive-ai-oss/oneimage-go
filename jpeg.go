@@ -175,7 +175,7 @@ func (jpegDecoder) Identify(data []byte, lim Limits) (Info, error) {
 		return Info{}, err
 	}
 	info := Info{
-		Format: jpegName, Width: d.width, Height: d.height, Frames: 1, BitDepth: 8,
+		Format: jpegName, Width: d.width, Height: d.height, NumFrames: 1, BitDepth: 8,
 		HasICC: d.icc.complete(), HasExif: d.exif != nil, HasXMP: d.xmp != nil,
 		Metadata: Metadata{ICC: d.icc.assemble(), Exif: d.exif, XMP: d.xmp, IPTC: d.iptc},
 	}

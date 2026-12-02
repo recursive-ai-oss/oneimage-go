@@ -15,7 +15,7 @@ type rowsDecoder struct {
 
 func (d *rowsDecoder) Capabilities() Capabilities { return 0 }
 func (d *rowsDecoder) Identify(data []byte, lim Limits) (Info, error) {
-	return Info{Format: "rows", Width: d.w, Height: d.h, Frames: 1, BitDepth: 8,
+	return Info{Format: "rows", Width: d.w, Height: d.h, NumFrames: 1, BitDepth: 8,
 		FrameInfo: []FrameInfo{{Width: d.w, Height: d.h}}}, nil
 }
 func (d *rowsDecoder) Decode(data []byte, req *DecodeRequest) (*Image, error) {

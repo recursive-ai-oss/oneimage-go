@@ -162,8 +162,9 @@ type Info struct {
 	Format string
 	// Width and Height are the canvas size.
 	Width, Height int
-	// Frames is the number of frames the file declares.
-	Frames int
+	// NumFrames is the number of frames the file declares (at least 1 once
+	// [Identify] has normalised it).
+	NumFrames int
 	// LoopCount is the animation's play count, 0 for forever.
 	LoopCount int
 	// BitDepth is the sample depth decoding yields: 8, or 16 for 16-bit files.
@@ -176,7 +177,7 @@ type Info struct {
 	// them; [Identify] fills the rest from the Has flags it cannot see.
 	Metadata Metadata
 	// FrameInfo lists every frame's size and delay in file order. When a
-	// decoder leaves it empty, [Identify] reports Frames frames of the canvas
+	// decoder leaves it empty, [Identify] reports NumFrames frames of the canvas
 	// size with no delay.
 	FrameInfo []FrameInfo
 	// Details holds the format's own facts (a *[PNGInfo] for PNG).
