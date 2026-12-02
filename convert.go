@@ -139,8 +139,10 @@ func fromGeneric(img image.Image) *Pixmap {
 //     premultiplied to straight divides, with transparent pixels becoming
 //     (0, 0, 0, 0).
 //
-// CMYK and Lab sources and targets are not converted here: colour conversion
-// between model families needs a profile. Those return [ErrUnsupported].
+// CMYK and Lab sources and targets convert through the default profiles
+// ([DefaultProfile]) with relative colorimetric intent and black point
+// compensation; within CMYK or within Lab only the sample type and alpha mode
+// change. Lab samples other than Float32 hold L/100 and (a+128)/255.
 func (p *Pixmap) Convert(f PixelFormat) (*Pixmap, error) {
 	if !f.Valid() {
 		return nil, &UnsupportedError{Feature: "pixel format " + f.String()}
@@ -149,7 +151,7 @@ func (p *Pixmap) Convert(f PixelFormat) (*Pixmap, error) {
 		return p, nil
 	}
 	if (p.Format.Model != Gray && p.Format.Model != RGB) || (f.Model != Gray && f.Model != RGB) {
-		return nil, &UnsupportedError{Feature: "conversion from " + p.Format.String() + " to " + f.String()}
+		return p.convertManaged(f)
 	}
 	q := NewPixmap(p.Rect, f)
 	if p.Format.Sample == Uint8 && f.Sample == Uint8 && p.Format.Alpha != AlphaPremultiplied && f.Alpha != AlphaPremultiplied {
@@ -272,9 +274,9 @@ func (p *Pixmap) readF(o int) float32 {
 func (p *Pixmap) writeF(o int, v float32) {
 	switch p.Format.Sample {
 	case Uint8:
-		p.Pix8[o] = uint8(clamp01(v)*255 + 0.5)
+		p.Pix8[o] = uint8(float64(clamp01(v))*255 + 0.5)
 	case Uint16:
-		p.Pix16[o] = uint16(clamp01(v)*65535 + 0.5)
+		p.Pix16[o] = uint16(float64(clamp01(v))*65535 + 0.5)
 	case Float16:
 		p.Pix16[o] = float32ToHalf(v)
 	default:
