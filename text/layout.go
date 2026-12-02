@@ -352,7 +352,7 @@ func (l *layout) build() error {
 			}
 			st := l.styleFor(int(ri), fc, base)
 			sp := fc.glyph(' ')
-			adv := float64(fc.f.Advance(sp)) * st.sx * o.tabs()
+			adv := float64(fc.font().Advance(sp)) * st.sx * o.tabs()
 			l.cells = append(l.cells, cell{start: starts[a], end: starts[a] + 1, r: r0, kind: cellTab, st: st, adv: adv, vadv: st.pitch, level: uint8(levels[a])})
 			continue
 		case isDropped(r0):

@@ -53,3 +53,13 @@ License 1.1 (`noto/OFL.txt`); the fonts are redistributed with it and are not CC
 `ColrV1-TestGlyphs.ttf` is `test_glyphs-glyf_colr_1.ttf` of https://github.com/googlefonts/color-fonts (built 2024-05-27), unmodified, copied
 from the family test collection. Licence: Apache License 2.0
 (`colrv1/LICENSE-APACHE-2.0.txt`). SHA-256 `8aa611b1ca97044ac6f13dc982fde29256612f0a5acc6ef47ca541a7a5b99b28`.
+
+## variable/
+
+`RobotoFlex.subset.ttf` is a subset of Roboto Flex (axes opsz, wght, GRAD and more) made with fontTools' `pyftsubset`, taken unmodified
+from the SVG conformance fonts. Licence: SIL Open Font License 1.1 (`variable/RobotoFlex-LICENSE-OFL.txt`).
+
+| file | SHA-256 |
+|---|---|
+| `RobotoFlex.subset.ttf` | `724582eca27d1159d06bf62f5f9cb10322e6c2229db28850c42be79a4d8f496e` |
+| `RobotoFlex-LICENSE-OFL.txt` | `454ec26838f2b8f2e2588e759dd3742577e0d305d3359a7b81c86641fcab7d21` |

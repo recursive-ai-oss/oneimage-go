@@ -39,6 +39,8 @@ type Rasterizer struct {
 	rule           Rule
 	aa             bool
 	bands          [][]edge // indexed by band number minus first
+	counts         []int    // per band, while the first (counting) pass runs
+	counting       bool
 	firstBand      int
 	acc            []float64
 	xs             []xing
@@ -83,20 +85,34 @@ func New(fl *geom.Flat, w, h, bh int, rule Rule, aa bool) (*Rasterizer, error) {
 	r.firstBand = r.Y0 / bh
 	nb := (r.Y1-1)/bh - r.firstBand + 1
 	r.bands = make([][]edge, nb)
-	total := 0
-	for _, f := range fl.Figs {
-		pts := fl.Points(f)
-		n := len(pts) / 2
-		if n < 2 {
-			continue
-		}
-		px, py := pts[2*n-2], pts[2*n-1]
-		for i := 0; i < n; i++ {
-			x, y := pts[2*i], pts[2*i+1]
-			if err := r.add(px, py, x, y, &total); err != nil {
-				return nil, err
+	// Two passes: the first only counts the edges of each band, so the second
+	// fills slices of exactly the right size. Growing them by appends would
+	// hold up to twice the memory of a shape with millions of edges.
+	r.counts = make([]int, nb)
+	r.counting = true
+	for pass := 0; pass < 2; pass++ {
+		total := 0
+		for _, f := range fl.Figs {
+			pts := fl.Points(f)
+			n := len(pts) / 2
+			if n < 2 {
+				continue
 			}
-			px, py = x, y
+			px, py := pts[2*n-2], pts[2*n-1]
+			for i := 0; i < n; i++ {
+				x, y := pts[2*i], pts[2*i+1]
+				if err := r.add(px, py, x, y, &total); err != nil {
+					return nil, err
+				}
+				px, py = x, y
+			}
+		}
+		if pass == 0 {
+			for b, n := range r.counts {
+				r.bands[b] = make([]edge, 0, n)
+			}
+			r.counting = false
+			r.counts = nil
 		}
 	}
 	return r, nil
@@ -184,6 +200,10 @@ func (r *Rasterizer) addToBands(x0, y0, x1, y1 float64, total *int) error {
 	put := func(b int, ax, ay, bx, by float64) error {
 		if *total++; *total > MaxEdges {
 			return ErrTooLarge
+		}
+		if r.counting {
+			r.counts[b]++
+			return nil
 		}
 		if up {
 			ax, ay, bx, by = bx, by, ax, ay

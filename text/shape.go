@@ -95,6 +95,16 @@ func ShapeRun(text string, f *Font, rtl bool, so ShapeOptions) ([]Cluster, error
 	return out, nil
 }
 
+// GlyphIDs returns the font's glyph numbers of the cluster, in drawing order.
+// A ligature or a mark sequence has more or fewer glyphs than characters.
+func (c *Cluster) GlyphIDs() []uint32 {
+	out := make([]uint32, len(c.c.glyphs))
+	for i, g := range c.c.glyphs {
+		out[i] = uint32(g.gid)
+	}
+	return out
+}
+
 // Outline returns the cluster's glyphs as a path, pen at (0, 0), y down. Outlines
 // are not hinted.
 func (c *Cluster) Outline() (oneimage.Path, error) {
@@ -126,6 +136,18 @@ func (c *Cluster) UprightOutline() (oneimage.Path, error) {
 		}
 	}
 	return g.toPath()
+}
+
+// UprightOrigin returns where the cluster's first glyph has its origin when it
+// stands in a column, relative to the middle of the column at the top of the
+// cell: the offset [Cluster.UprightOutline] applies. Only a cluster of a run
+// shaped with [ShapeOptions].Vertical has one; others return zeros.
+func (c *Cluster) UprightOrigin() (x, y float64) {
+	if !c.l.vertical || len(c.c.glyphs) == 0 {
+		return 0, 0
+	}
+	pg := c.c.glyphs[0]
+	return c.l.uprightOrigin(c.c, &pg, 0, 0, 0)
 }
 
 // BidiLevels runs the Unicode bidirectional algorithm (UAX #9) on one text
