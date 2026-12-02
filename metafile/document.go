@@ -1,0 +1,359 @@
+package metafile
+
+import (
+	"errors"
+	"fmt"
+	"io"
+	"iter"
+
+	"recursiveai.org/go/oneimage"
+)
+
+// Limits bounds what the interpreter reads and builds. Every size a record
+// declares is checked against its own length and these limits before memory is
+// allocated. A zero field takes its default (see [DefaultLimits]).
+//
+// Breaking MaxFileBytes, MaxRecords, MaxCommands, MaxSaveDepth,
+// MaxTotalBitmapPixels or MaxWork fails the parse with an error that matches
+// [oneimage.ErrLimit]. The other limits skip the offending record or object
+// with a warning [Diagnostic] and go on.
+type Limits struct {
+	// MaxFileBytes bounds the input. Default 256 MiB.
+	MaxFileBytes int
+	// MaxRecords bounds the records read. Default 4 million.
+	MaxRecords int
+	// MaxCommands bounds the commands produced. Default 8 million.
+	MaxCommands int
+	// MaxObjects bounds the object table (EMF handles and EMF+ object ids).
+	// Default 65536.
+	MaxObjects int
+	// MaxPathPoints bounds the points of one path. Default 4 million.
+	MaxPathPoints int
+	// MaxBitmapPixels bounds one bitmap. Default 2^26 (64 Mpixel).
+	MaxBitmapPixels int64
+	// MaxTotalBitmapPixels bounds all bitmaps decoded in one file. Default 2^28.
+	MaxTotalBitmapPixels int64
+	// MaxSaveDepth bounds nested saves (GDI SaveDC, EMF+ Save and containers).
+	// Default 1024.
+	MaxSaveDepth int
+	// MaxRegionRectangles bounds the rectangles of one region. Default 1 million.
+	MaxRegionRectangles int
+	// MaxTextCharacters bounds one string. Default 1 million.
+	MaxTextCharacters int
+	// MaxDashEntries bounds a custom dash array. Default 1024.
+	MaxDashEntries int
+	// MaxWork bounds the interpreter's total effort, counted in records, points,
+	// pixels/64 and similar units. Default 2^31.
+	MaxWork int64
+	// MaxEmbeddedEMFBytes bounds the EMF reassembled from a WMF's escape
+	// records, checked against the declared size before allocating. Default 64 MiB.
+	MaxEmbeddedEMFBytes int
+	// MaxNestedDepth bounds metafiles inside EMF+ images. Default 4.
+	MaxNestedDepth int
+	// MaxPlusObjectBytes bounds one EMF+ object and the sum of its parts.
+	// Default 64 MiB.
+	MaxPlusObjectBytes int
+}
+
+// DefaultLimits returns the limits used when none are given.
+func DefaultLimits() Limits {
+	return Limits{
+		MaxFileBytes: 256 << 20, MaxRecords: 4_000_000, MaxCommands: 8_000_000,
+		MaxObjects: 65536, MaxPathPoints: 4_000_000, MaxBitmapPixels: 1 << 26,
+		MaxTotalBitmapPixels: 1 << 28, MaxSaveDepth: 1024, MaxRegionRectangles: 1_000_000,
+		MaxTextCharacters: 1_000_000, MaxDashEntries: 1024, MaxWork: 1 << 31,
+		MaxEmbeddedEMFBytes: 64 << 20, MaxNestedDepth: 4, MaxPlusObjectBytes: 64 << 20,
+	}
+}
+
+func (l Limits) resolved() Limits {
+	d := DefaultLimits()
+	pick := func(v *int, def int) {
+		if *v == 0 {
+			*v = def
+		}
+	}
+	pick(&l.MaxFileBytes, d.MaxFileBytes)
+	pick(&l.MaxRecords, d.MaxRecords)
+	pick(&l.MaxCommands, d.MaxCommands)
+	pick(&l.MaxObjects, d.MaxObjects)
+	pick(&l.MaxPathPoints, d.MaxPathPoints)
+	pick(&l.MaxSaveDepth, d.MaxSaveDepth)
+	pick(&l.MaxRegionRectangles, d.MaxRegionRectangles)
+	pick(&l.MaxTextCharacters, d.MaxTextCharacters)
+	pick(&l.MaxDashEntries, d.MaxDashEntries)
+	pick(&l.MaxEmbeddedEMFBytes, d.MaxEmbeddedEMFBytes)
+	pick(&l.MaxNestedDepth, d.MaxNestedDepth)
+	pick(&l.MaxPlusObjectBytes, d.MaxPlusObjectBytes)
+	if l.MaxBitmapPixels == 0 {
+		l.MaxBitmapPixels = d.MaxBitmapPixels
+	}
+	if l.MaxTotalBitmapPixels == 0 {
+		l.MaxTotalBitmapPixels = d.MaxTotalBitmapPixels
+	}
+	if l.MaxWork == 0 {
+		l.MaxWork = d.MaxWork
+	}
+	return l
+}
+
+// Option configures [Parse], [Read] and [Identify].
+type Option func(*readConfig)
+
+type readConfig struct {
+	limits     Limits
+	noEmbedded bool
+	measure    func(f FontSpec, text string) float64
+}
+
+// WithLimits sets the limits; zero fields keep their defaults.
+func WithLimits(l Limits) Option { return func(c *readConfig) { c.limits = l } }
+
+// WithEmbeddedEMF chooses whether a WMF that carries an enhanced metafile in
+// its escape records is read through that EMF (the default, true) or through
+// its own records (false).
+func WithEmbeddedEMF(prefer bool) Option { return func(c *readConfig) { c.noEmbedded = !prefer } }
+
+// WithMeasureText supplies text widths, in logical units, for records that
+// carry none. It is needed for text alignment and the update-current-position
+// mode; without it such text is placed by an estimate of half the font height
+// per character.
+func WithMeasureText(f func(font FontSpec, text string) float64) Option {
+	return func(c *readConfig) { c.measure = f }
+}
+
+func newConfig(opts []Option) readConfig {
+	var c readConfig
+	for _, o := range opts {
+		o(&c)
+	}
+	c.limits = c.limits.resolved()
+	return c
+}
+
+// Document is a parsed metafile: its header facts and the command stream.
+// Parsing interprets the file once; the document can be walked any number of
+// times.
+type Document struct {
+	info  Info
+	cmds  []Command
+	diags []Diagnostic
+}
+
+// Info returns the header facts.
+func (d *Document) Info() Info { return d.info }
+
+// Commands returns the command stream, BeginPicture first. The slice must not
+// be modified.
+func (d *Document) Commands() []Command { return d.cmds }
+
+// Diagnostics returns the diagnostics, in stream order; they are also part of
+// the command stream.
+func (d *Document) Diagnostics() []Diagnostic { return d.diags }
+
+// All iterates over the command stream.
+func (d *Document) All() iter.Seq[Command] {
+	return func(yield func(Command) bool) {
+		for _, c := range d.cmds {
+			if !yield(c) {
+				return
+			}
+		}
+	}
+}
+
+// Visitor receives commands by type; any field may be nil.
+type Visitor struct {
+	BeginPicture   func(BeginPicture)
+	Save           func(Save)
+	Restore        func(Restore)
+	SetTransform   func(SetTransform)
+	Clip           func(Clip)
+	OffsetClip     func(OffsetClip)
+	FillPath       func(FillPath)
+	StrokePath     func(StrokePath)
+	Blit           func(Blit)
+	GradientFill   func(GradientFill)
+	DrawText       func(DrawText)
+	Comment        func(Comment)
+	Clear          func(Clear)
+	RenderingHints func(RenderingHints)
+	DrawString     func(DrawString)
+	DrawGlyphs     func(DrawGlyphs)
+	DrawImage      func(DrawImage)
+	Diagnostic     func(Diagnostic)
+}
+
+// Play calls the visitor's function for each command in order.
+func (d *Document) Play(v Visitor) {
+	for _, c := range d.cmds {
+		switch c := c.(type) {
+		case BeginPicture:
+			if v.BeginPicture != nil {
+				v.BeginPicture(c)
+			}
+		case Save:
+			if v.Save != nil {
+				v.Save(c)
+			}
+		case Restore:
+			if v.Restore != nil {
+				v.Restore(c)
+			}
+		case SetTransform:
+			if v.SetTransform != nil {
+				v.SetTransform(c)
+			}
+		case Clip:
+			if v.Clip != nil {
+				v.Clip(c)
+			}
+		case OffsetClip:
+			if v.OffsetClip != nil {
+				v.OffsetClip(c)
+			}
+		case FillPath:
+			if v.FillPath != nil {
+				v.FillPath(c)
+			}
+		case StrokePath:
+			if v.StrokePath != nil {
+				v.StrokePath(c)
+			}
+		case Blit:
+			if v.Blit != nil {
+				v.Blit(c)
+			}
+		case GradientFill:
+			if v.GradientFill != nil {
+				v.GradientFill(c)
+			}
+		case DrawText:
+			if v.DrawText != nil {
+				v.DrawText(c)
+			}
+		case Comment:
+			if v.Comment != nil {
+				v.Comment(c)
+			}
+		case Clear:
+			if v.Clear != nil {
+				v.Clear(c)
+			}
+		case RenderingHints:
+			if v.RenderingHints != nil {
+				v.RenderingHints(c)
+			}
+		case DrawString:
+			if v.DrawString != nil {
+				v.DrawString(c)
+			}
+		case DrawGlyphs:
+			if v.DrawGlyphs != nil {
+				v.DrawGlyphs(c)
+			}
+		case DrawImage:
+			if v.DrawImage != nil {
+				v.DrawImage(c)
+			}
+		case Diagnostic:
+			if v.Diagnostic != nil {
+				v.Diagnostic(c)
+			}
+		}
+	}
+}
+
+// IsEMF reports whether head, the leading bytes of a file, starts an EMF:
+// an EMR_HEADER record of at least 88 bytes with the " EMF" signature.
+func IsEMF(head []byte) bool {
+	return len(head) >= 44 && le32(head, 0) == 1 && le32(head, 40) == 0x464D4520
+}
+
+// IsWMF reports whether head starts a WMF: a placeable header (key
+// 0x9AC6CDD7, [MS-WMF] 2.2.2.6) or the standard header's type (1 for memory,
+// 2 for disk) and header size of 9 words ([MS-WMF] 2.2.2.1). The version
+// field is not tested, so files that state an unusual version still open.
+func IsWMF(head []byte) bool {
+	if len(head) >= 4 && le32(head, 0) == 0x9AC6CDD7 {
+		return true
+	}
+	if len(head) < 4 {
+		return false
+	}
+	typ, hs := le16(head, 0), le16(head, 2)
+	return (typ == 1 || typ == 2) && hs == 9
+}
+
+// EMFHeaderLength and WMFHeaderLength are how many leading bytes the format
+// signature tests need.
+const (
+	EMFHeaderLength = 44
+	WMFHeaderLength = 6
+)
+
+func le16(b []byte, o int) uint16 { return uint16(b[o]) | uint16(b[o+1])<<8 }
+func le32(b []byte, o int) uint32 {
+	return uint32(b[o]) | uint32(b[o+1])<<8 | uint32(b[o+2])<<16 | uint32(b[o+3])<<24
+}
+
+func formatErr(msg string) error {
+	return &oneimage.FormatError{Format: "metafile", Msg: msg}
+}
+
+func limitErr(what string, value, max int64) error {
+	return &oneimage.LimitError{Format: "metafile", Limit: what, Value: value, Max: max}
+}
+
+// Read reads at most MaxFileBytes from r and parses them.
+func Read(r io.Reader, opts ...Option) (*Document, error) {
+	c := newConfig(opts)
+	data, err := io.ReadAll(io.LimitReader(r, int64(c.limits.MaxFileBytes)+1))
+	if err != nil {
+		return nil, err
+	}
+	return Parse(data, opts...)
+}
+
+// Parse interprets a metafile. The kind (EMF or WMF) is detected from the
+// bytes. A file whose header is unreadable fails with an error matching
+// [oneimage.ErrFormat]; one that breaks a limit with [oneimage.ErrLimit].
+// Anything wrong inside the records is a [Diagnostic] and the rest of the
+// file is still read.
+func Parse(data []byte, opts ...Option) (doc *Document, err error) {
+	c := newConfig(opts)
+	if len(data) > c.limits.MaxFileBytes {
+		return nil, limitErr("file bytes", int64(len(data)), int64(c.limits.MaxFileBytes))
+	}
+	defer func() {
+		// The interpreter is written not to panic; this keeps a bug in it from
+		// taking the caller down and reports it as damaged data.
+		if r := recover(); r != nil {
+			doc, err = nil, formatErr(fmt.Sprint("internal error: ", r))
+		}
+	}()
+	switch {
+	case IsEMF(data):
+		return parseEMF(data, &c, 0)
+	case IsWMF(data):
+		return parseWMF(data, &c, 0)
+	}
+	return nil, formatErr("not an EMF or WMF file")
+}
+
+// Identify reads the header facts without interpreting the drawing.
+func Identify(data []byte, opts ...Option) (Info, error) {
+	c := newConfig(opts)
+	if len(data) > c.limits.MaxFileBytes {
+		return Info{}, limitErr("file bytes", int64(len(data)), int64(c.limits.MaxFileBytes))
+	}
+	switch {
+	case IsEMF(data):
+		return emfInfo(data)
+	case IsWMF(data):
+		return wmfInfo(data)
+	}
+	return Info{}, formatErr("not an EMF or WMF file")
+}
+
+func errorsIsLimit(err error) bool { return errors.Is(err, oneimage.ErrLimit) }
