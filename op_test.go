@@ -1,8 +1,8 @@
 package oneimage
 
 import (
-	"context"
 	"bytes"
+	"context"
 	"errors"
 	"image"
 	"image/color"
