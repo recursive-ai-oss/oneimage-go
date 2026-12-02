@@ -23,6 +23,7 @@ categories.
   ICC (carried, not applied), APNG; encoder with levels, filters, palette
   quantizer and APNG output.
 - GIF: GIF87a and GIF89a, animation with disposal, transparency and loop count, interlace; encoder with global and local palettes, frame differencing, Wu and octree quantizers, fixed palettes, and sixteen dithers. BMP: 1 to 32 bits, RLE, bit fields, version 4 and 5 headers, top-down; encoder at 24 and 32 bits. ICO and CUR: bitmap and PNG entries, AND mask; encoder.
+- TIFF: classic and BigTIFF, both byte orders, strips and tiles, chunky and planar, every page as a frame; none, LZW (both bit orders), Deflate, PackBits, JPEG and CCITT fax (modified Huffman, Group 3, Group 4) compression; predictors; 1 to 16-bit and 32-bit float samples; gray, RGB, palette and CMYK with associated or unassociated alpha; ICC, XMP and Exif; region decoding. Encoder: none, LZW, Deflate and PackBits, 8, 16 and 32-bit float, multi-page, BigTIFF.
 - Safety: input is untrusted. Dimensions, pixel counts, frame counts, metadata
   and expansion are bounded by `Limits` and checked before allocating; decoders
   have fuzz targets.

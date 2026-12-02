@@ -15,6 +15,12 @@ func Append(dst, src []byte, cfg Config) ([]byte, error) {
 	if cfg.EarlyChange {
 		early = 1
 	}
+	// TIFF 6.0 section 13: with early change the table is cleared once entry
+	// 4093 is assigned, so the widest code is never needed.
+	limit := tabSize
+	if cfg.EarlyChange {
+		limit = tabSize - 2
+	}
 	w := bitWriter{out: dst, msb: cfg.Order == MSB}
 	var tab hashTable
 	tab.reset()
@@ -37,7 +43,7 @@ func Append(dst, src []byte, cfg Config) ([]byte, error) {
 		if next+early >= 1<<uint(width) && width < maxWidth {
 			width++
 		}
-		if next < tabSize {
+		if next < limit {
 			tab.put(cur, b, next)
 			next++
 		} else {
