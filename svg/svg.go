@@ -20,6 +20,11 @@
 // isolation, use, symbol, nested svg, switch, data: images, the full SVG 1.1
 // filter primitive set with the CSS filter functions, and style sheets.
 // Animation, scripting and foreignObject are ignored.
+//
+// Anti-aliasing uses exact area coverage, so edges differ from renderers
+// that sample (by a few levels on the pixels they touch). A marker is never
+// drawn inside itself, directly or through a use element, and a loop of
+// masks is cut at the element that closes it, in document order.
 package svg
 
 import (
@@ -168,7 +173,6 @@ type config struct {
 // sharedBudget is what nested image documents share with their parent.
 type sharedBudget struct {
 	imageBytes int64
-	instances  int64
 	segments   int64
 	textChars  int64
 }
@@ -429,6 +433,7 @@ func (d *Document) prepare() error {
 			stack = append(stack, n.kids[i])
 		}
 	}
+	d.breakMaskCycles()
 	return nil
 }
 
@@ -622,3 +627,104 @@ func finishPath(b *geom.Builder) geom.Path {
 }
 
 var _ = image.Rect
+
+// breakMaskCycles drops the mask property of every element that closes a loop
+// of masks (SVG 1.1 section 14.4 leaves loops undefined). Masks are walked in
+// document order, so which link of a loop is cut does not depend on rendering
+// order; every other element of the loop keeps its mask and nothing is
+// skipped.
+func (d *Document) breakMaskCycles() {
+	var masks []*node
+	stack := []*node{d.root}
+	for len(stack) > 0 {
+		n := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
+		if n.isText() {
+			continue
+		}
+		if n.ns == nsSVG && n.name == "mask" {
+			masks = append(masks, n)
+		}
+		for i := len(n.kids) - 1; i >= 0; i-- {
+			stack = append(stack, n.kids[i])
+		}
+	}
+	if len(masks) == 0 {
+		return
+	}
+	const (
+		white = iota
+		gray
+		black
+	)
+	color := map[*node]int{}
+	// links lists, in document order, the elements inside m that carry a mask
+	// property pointing at a mask element.
+	links := func(m *node) []*node {
+		var out []*node
+		st := []*node{m}
+		for len(st) > 0 {
+			n := st[len(st)-1]
+			st = st[:len(st)-1]
+			if n.isText() {
+				continue
+			}
+			if d.maskTarget(n) != nil {
+				out = append(out, n)
+			}
+			for i := len(n.kids) - 1; i >= 0; i-- {
+				st = append(st, n.kids[i])
+			}
+		}
+		return out
+	}
+	type frame struct {
+		m     *node
+		links []*node
+		i     int
+	}
+	for _, start := range masks {
+		if color[start] != white {
+			continue
+		}
+		color[start] = gray
+		fs := []frame{{m: start, links: links(start)}}
+		for len(fs) > 0 {
+			f := &fs[len(fs)-1]
+			if f.i == len(f.links) {
+				color[f.m] = black
+				fs = fs[:len(fs)-1]
+				continue
+			}
+			e := f.links[f.i]
+			f.i++
+			t := d.maskTarget(e)
+			if t == nil {
+				continue
+			}
+			switch color[t] {
+			case gray:
+				e.set("mask", "none")
+			case white:
+				color[t] = gray
+				fs = append(fs, frame{m: t, links: links(t)})
+			}
+		}
+	}
+}
+
+// maskTarget returns the mask element n's mask property names, if any.
+func (d *Document) maskTarget(n *node) *node {
+	v, ok := n.get("mask")
+	if !ok {
+		return nil
+	}
+	id, _, ok := parseURLRef(strings.TrimSpace(v))
+	if !ok || id == "" {
+		return nil
+	}
+	if t := d.ids[id]; t != nil && t.ns == nsSVG && t.name == "mask" {
+		return t
+	}
+	return nil
+}

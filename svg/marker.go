@@ -14,6 +14,7 @@ type mvertex struct {
 	hasOut   bool
 	startsSP bool
 	endsSP   bool
+	curved   bool // a curve meets here: decides which way exactly opposite directions bisect
 }
 
 func unit(dx, dy float64) ([2]float64, bool) {
@@ -66,7 +67,10 @@ func pathVertices(p geom.Path) []mvertex {
 					setOut(len(vs)-1, x-cx, y-cy)
 				}
 			}
-			nv := mvertex{x: x, y: y}
+			nv := mvertex{x: x, y: y, curved: true}
+			if len(vs) > 0 {
+				vs[len(vs)-1].curved = true
+			}
 			if d, ok := unit(x-c1x, y-c1y); ok {
 				nv.in, nv.hasIn = d, true
 			} else {
@@ -87,7 +91,10 @@ func pathVertices(p geom.Path) []mvertex {
 					setOut(len(vs)-1, x-cx, y-cy)
 				}
 			}
-			nv := mvertex{x: x, y: y}
+			nv := mvertex{x: x, y: y, curved: true}
+			if len(vs) > 0 {
+				vs[len(vs)-1].curved = true
+			}
 			switch {
 			case x != c2x || y != c2y:
 				nv.in, nv.hasIn = unit(x-c2x, y-c2y)
@@ -120,7 +127,15 @@ func (v *mvertex) angle() float64 {
 		a1 := math.Atan2(v.in[1], v.in[0])
 		a2 := math.Atan2(v.out[1], v.out[0])
 		d := a2 - a1
-		for d > math.Pi+1e-9 {
+		switch {
+		case math.Abs(math.Abs(d)-math.Pi) < 1e-9:
+			// Exactly opposite directions have two bisectors. Lines turn
+			// clockwise and curves counter-clockwise, as the reference renders do.
+			d = math.Pi
+			if v.curved {
+				d = -math.Pi
+			}
+		case d > math.Pi:
 			d -= 2 * math.Pi
 		}
 		for d < -math.Pi {
@@ -167,6 +182,11 @@ func (r *renderer) drawMarkers(n *node, c *rctx, path geom.Path, bb rect) error 
 			kind = 2
 		}
 		if !st.hasMarker[kind] {
+			continue
+		}
+		if kind == 1 && vs[i].endsSP {
+			// A closing vertex that is followed by another subpath is not
+			// marked: the reference renders show only the subpath's start marker.
 			continue
 		}
 		mk := r.doc.ids[st.markers[kind]]

@@ -347,10 +347,6 @@ func (f *fimg) toSpace(linear bool) *fimg {
 	return out
 }
 
-func (f *fimg) at(x, y int) []float32 {
-	return f.pix[4*((y-f.r.Min.Y)*f.r.Dx()+x-f.r.Min.X):]
-}
-
 type fctx struct {
 	r       *renderer
 	c       *rctx

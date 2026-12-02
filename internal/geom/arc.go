@@ -52,7 +52,7 @@ func arcCubics(x0, y0, rx, ry, rotDeg float64, large, sweep bool, x, y float64,
 		line(x, y)
 		return
 	}
-	n := int(math.Ceil(math.Abs(dth)/(math.Pi/2) - 1e-9))
+	n := int(math.Ceil(math.Abs(dth)/(math.Pi/2) - 1e-6))
 	if n < 1 {
 		n = 1
 	}

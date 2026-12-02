@@ -32,7 +32,6 @@ type cssRule struct {
 	spec  [3]int
 	order int
 	decls []cssDecl
-	key   string // index key of the rightmost compound
 }
 
 type cssDecl struct {

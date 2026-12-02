@@ -369,11 +369,6 @@ func (r *renderer) drawContent(n *node, c *rctx) error {
 
 // ---- Group effects ----
 
-type blendNames struct {
-	name string
-	mode uint8
-}
-
 var blendModes = map[string]uint8{
 	"normal": blend.ModeNormal, "multiply": blend.ModeMultiply, "screen": blend.ModeScreen, "overlay": blend.ModeOverlay,
 	"darken": blend.ModeDarken, "lighten": blend.ModeLighten, "color-dodge": blend.ModeColorDodge,
@@ -685,9 +680,7 @@ func (r *renderer) useCycles(n, t *node) bool {
 				stack = append(stack, tt)
 			}
 		}
-		for _, k := range x.kids {
-			stack = append(stack, k)
-		}
+		stack = append(stack, x.kids...)
 	}
 	r.cycCache[n] = res
 	return res

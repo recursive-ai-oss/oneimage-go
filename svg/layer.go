@@ -22,21 +22,10 @@ func newLayer(r image.Rectangle) *layer {
 	return &layer{r: r, pix: make([]float32, 4*r.Dx()*r.Dy())}
 }
 
-func (l *layer) row(y int) []float32 {
-	o := 4 * (y - l.r.Min.Y) * l.r.Dx()
-	return l.pix[o : o+4*l.r.Dx()]
-}
-
 // span returns the pixels of row y between x0 and x1 (within the layer).
 func (l *layer) span(y, x0, x1 int) []float32 {
 	o := 4 * ((y-l.r.Min.Y)*l.r.Dx() + x0 - l.r.Min.X)
 	return l.pix[o : o+4*(x1-x0)]
-}
-
-func (l *layer) clone() *layer {
-	c := &layer{r: l.r, pix: make([]float32, len(l.pix))}
-	copy(c.pix, l.pix)
-	return c
 }
 
 // painter produces premultiplied source pixels for a row of device pixels.

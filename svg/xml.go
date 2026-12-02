@@ -457,7 +457,7 @@ func (p *xmlParser) addText(cur *node, t string) {
 // references. In an attribute value, tabs and line breaks become spaces
 // (XML 1.0 section 3.3.3) and line endings are normalised in text (2.11).
 func unescapeXML(s string, attrVal bool) (string, error) {
-	if strings.IndexByte(s, '&') < 0 && strings.IndexByte(s, '\r') < 0 && (!attrVal || strings.IndexAny(s, "\t\n") < 0) {
+	if strings.IndexByte(s, '&') < 0 && strings.IndexByte(s, '\r') < 0 && (!attrVal || !strings.ContainsAny(s, "\t\n")) {
 		return s, nil
 	}
 	var sb strings.Builder
