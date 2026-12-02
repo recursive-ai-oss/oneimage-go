@@ -659,10 +659,10 @@ func (p *Pixmap) ClipPath(path Path, fn func(*Pixmap) (*Pixmap, error), opts ...
 	return nil
 }
 
-// CopyRegion returns a copy of the pixels in r (relative to the pixmap's
+// CloneRegion returns a copy of the pixels in r (relative to the pixmap's
 // bounds). A rectangle that is empty or reaches outside the pixmap is an
 // error.
-func (p *Pixmap) CopyRegion(r image.Rectangle) (*Pixmap, error) {
+func (p *Pixmap) CloneRegion(r image.Rectangle) (*Pixmap, error) {
 	w, h := p.drawSize()
 	if r.Empty() || r.Min.X < 0 || r.Min.Y < 0 || r.Max.X > w || r.Max.Y > h {
 		return nil, fmt.Errorf("%w: region %v is not inside the %dx%d pixmap", ErrOperation, r, w, h)
