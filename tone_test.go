@@ -240,7 +240,7 @@ func TestDescribeNames(t *testing.T) {
 
 func BenchmarkToneChain5(b *testing.B) {
 	img := NewImage(NewPixmap(image.Rect(0, 0, 6000, 4000), NRGBA8))
-	ops := []Op{BrightnessContrast(0.1, 0.2), Gamma(1.2), Levels(0.05, 0.95, 1, 0, 1), Invert(), Curves([]PointF{{0, 0}, {0.5, 0.6}, {1, 1}})}
+	ops := []Op{BrightnessContrast(0.1, 0.2), Gamma(1.2), Levels(0.05, 0.95, 1, 0, 1), Invert(), Curves([]Vec2{{0, 0}, {0.5, 0.6}, {1, 1}})}
 	b.ReportAllocs()
 	for b.Loop() {
 		if _, err := Apply(img, ops...); err != nil {

@@ -350,7 +350,7 @@ func TestTransforms(t *testing.T) {
 	img := NewImage(src)
 	// A whole-pixel translation with nearest sampling and no expansion is a
 	// shifted copy over the background.
-	out, err := img.Apply(Affine(1, 0, 0, 1, 3, 2, WithFilter(FilterNearest), WithExpand(false), WithBackground(color.NRGBA{9, 8, 7, 255})))
+	out, err := img.Apply(Affine(Matrix3x2{1, 0, 0, 1, 3, 2}, WithFilter(FilterNearest), WithExpand(false), WithBackground(color.NRGBA{9, 8, 7, 255})))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -369,7 +369,7 @@ func TestTransforms(t *testing.T) {
 		}
 	}
 	// Rotating by 20 degrees and back by -20 (no expansion, clamp) stays close inside.
-	if _, err := img.Apply(Affine(1, 2, 2, 4, 0, 0)); !errors.Is(err, ErrUnsupported) {
+	if _, err := img.Apply(Affine(Matrix3x2{1, 2, 2, 4, 0, 0})); !errors.Is(err, ErrUnsupported) {
 		t.Errorf("singular matrix: %v", err)
 	}
 	horizon := Matrix{1, 0, 0, 0, 1, 0, -0.05, 0, 1}
@@ -377,14 +377,14 @@ func TestTransforms(t *testing.T) {
 	if _, err := big.Apply(Perspective(horizon)); !errors.Is(err, ErrUnsupported) {
 		t.Errorf("horizon: %v", err)
 	}
-	if _, err := big.Apply(PerspectiveCorners([4]PointF{{0, 0}, {40, 0}, {10, 10}, {0, 30}})); !errors.Is(err, ErrOperation) {
+	if _, err := big.Apply(PerspectiveCorners([4]Vec2{{0, 0}, {40, 0}, {10, 10}, {0, 30}})); !errors.Is(err, ErrOperation) {
 		t.Errorf("non-convex corners: %v", err)
 	}
 	if _, err := big.Apply(Rotate(math.NaN())); !errors.Is(err, ErrOperation) {
 		t.Errorf("NaN angle: %v", err)
 	}
 	// A negated matrix is the same map.
-	m := MatrixFromAffine(1.1, 0.2, -0.1, 0.9, 3, 2)
+	m := Matrix3x2{1.1, -0.1, 0.2, 0.9, 3, 2}.Matrix()
 	neg := m
 	for i := range neg {
 		neg[i] = -neg[i]
@@ -395,7 +395,7 @@ func TestTransforms(t *testing.T) {
 		t.Errorf("a matrix and its negation should give the same image (%v, %v)", err1, err2)
 	}
 	// The inverse of a rotation matrix undoes it.
-	r := MatrixRotation(37, 5, 6)
+	r := RotationMatrix(37).Around(5, 6).Matrix()
 	inv, err := r.Inverse()
 	if err != nil {
 		t.Fatal(err)

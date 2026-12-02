@@ -266,7 +266,7 @@ func TestLevelsAndCurvesWriteAndReadBack(t *testing.T) {
 	ops := []oneimage.Op{
 		oneimage.Levels(10.0/255, 240.0/255, 1.5, 0, 1, oneimage.WithChannel(oneimage.ChannelRed)),
 		oneimage.Levels(0, 1, 0.8, 5.0/255, 250.0/255),
-		oneimage.Curves([]oneimage.PointF{{X: 0, Y: 0}, {X: 64.0 / 255, Y: 40.0 / 255}, {X: 1, Y: 1}}, oneimage.WithCurveInterpolation(oneimage.CurveNatural)),
+		oneimage.Curves([]oneimage.Vec2{{X: 0, Y: 0}, {X: 64.0 / 255, Y: 40.0 / 255}, {X: 1, Y: 1}}, oneimage.WithCurveInterpolation(oneimage.CurveNatural)),
 	}
 	for i, op := range ops {
 		l, err := doc.NewAdjustmentLayer(fmt.Sprint("adj", i), op)

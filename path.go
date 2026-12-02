@@ -230,7 +230,7 @@ func (p Path) Scale(sx, sy float64) Path { return p.Transform(ScaleMatrix(sx, sy
 
 // Rotate turns the path clockwise on screen by degrees about (cx, cy).
 func (p Path) Rotate(degrees, cx, cy float64) Path {
-	return p.Transform(RotationMatrix(degrees, cx, cy))
+	return p.Transform(RotationMatrix(degrees).Around(cx, cy))
 }
 
 // Reverse returns the path with every figure traversed backwards: the same

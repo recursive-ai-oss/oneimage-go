@@ -19,8 +19,8 @@ func FuzzOps(f *testing.F) {
 			WithAnchor(Anchor(edge % 11)), WithUpscale(a%2 == 0)}
 		ops := []Op{
 			Resize(a, b, opts...), ThumbnailOp(c, d, opts...), ResizeInto(a, b, c, d, a, b, opts...),
-			Crop(image.Rect(a, b, c, d)), Pad(a, b, c, d, opts...), Rotate(x, opts...), Affine(x, y, y, x, float64(a), float64(b), opts...),
-			Perspective(Matrix{x, y, float64(a), y, x, float64(b), y, x, 1}, opts...), PerspectiveCorners([4]PointF{{x, y}, {float64(a), y}, {float64(a), float64(b)}, {x, float64(b)}}, opts...),
+			Crop(image.Rect(a, b, c, d)), Pad(a, b, c, d, opts...), Rotate(x, opts...), Affine(Matrix3x2{x, y, y, x, float64(a), float64(b)}, opts...),
+			Perspective(Matrix{x, y, float64(a), y, x, float64(b), y, x, 1}, opts...), PerspectiveCorners([4]Vec2{{x, y}, {float64(a), y}, {float64(a), float64(b)}, {x, float64(b)}}, opts...),
 			Trim(a, opts...), EntropyCrop(x), Reorient(a), Flip(Axis(edge % 3)),
 		}
 		for _, op := range ops {

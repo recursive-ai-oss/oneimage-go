@@ -115,7 +115,7 @@ func Levels(inBlack, inWhite, gamma, outBlack, outWhite float64, opts ...OpOptio
 // least two, distinct x). Below the first and above the last point the curve
 // is flat. [WithCurveInterpolation], [WithChannel] and [WithLinear] (default
 // false) adjust it.
-func Curves(points []PointF, opts ...OpOption) Op {
+func Curves(points []Vec2, opts ...OpOption) Op {
 	c := newOpConfig(opts)
 	lin := c.linearOr(false)
 	flat := make([]float64, 0, 2*len(points))
@@ -132,8 +132,8 @@ func Curves(points []PointF, opts ...OpOption) Op {
 	return o
 }
 
-func toneCurveEval(points []PointF, interp CurveInterpolation) (func(float64) float64, error) {
-	pts := append([]PointF(nil), points...)
+func toneCurveEval(points []Vec2, interp CurveInterpolation) (func(float64) float64, error) {
+	pts := append([]Vec2(nil), points...)
 	sort.Slice(pts, func(i, j int) bool { return pts[i].X < pts[j].X })
 	n := len(pts)
 	if n < 2 {

@@ -38,7 +38,7 @@ func ExampleLevels() {
 }
 
 func ExampleCurves() {
-	out, _ := oneimage.Apply(toneExampleImage(), oneimage.Curves([]oneimage.PointF{{X: 0, Y: 0}, {X: 1, Y: 0.5}}))
+	out, _ := oneimage.Apply(toneExampleImage(), oneimage.Curves([]oneimage.Vec2{{X: 0, Y: 0}, {X: 1, Y: 0.5}}))
 	fmt.Println(out.At(1, 0))
 	// Output: {30 0 50 255}
 }

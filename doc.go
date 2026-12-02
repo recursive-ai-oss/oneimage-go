@@ -41,6 +41,25 @@
 // a loop count, [Metadata] (ICC profile, Exif, XMP and text blobs, carried
 // through decode and encode) and the source format's own facts in Details.
 //
+// Alpha follows the standard library's names. Pixel formats called NRGBA
+// ([NRGBA8], [NRGBA16], [NRGBAF32]) hold straight (non-premultiplied) colour,
+// like [image.NRGBA]; formats called RGBA ([RGBA8], [RGBA16], [RGBAF32]) hold
+// premultiplied colour, like [image.RGBA]. Gray with alpha has one straight
+// form per depth ([GrayAlpha8], [GrayAlpha16]).
+//
+// # Geometry
+//
+// Pixel coordinates have the origin at the top-left corner of the top-left
+// pixel, x to the right and y down (a pixel centre is at +0.5), so positive
+// angles turn clockwise on screen. [Vec2] is the one float point type. The one
+// affine map is [Matrix3x2], written in SVG's order matrix(a b c d e f), applied
+// to a point as x' = a*x + c*y + e, y' = b*x + d*y + f; build it with
+// [TranslationMatrix], [ScaleMatrix], [RotationMatrix] and [SkewMatrix], chain
+// it with [Matrix3x2.Mul], [Matrix3x2.Rotate] and friends (each step happens
+// after the ones before it) and move its fixed point with [Matrix3x2.Around].
+// [Affine] applies one to an image. The 3x3 [Matrix] is for perspective only
+// ([Perspective], [MatrixBuilder]) and converts to and from [Matrix3x2].
+//
 // # Operations
 //
 // An [Op] is an immutable value with a language-neutral name and parameters
