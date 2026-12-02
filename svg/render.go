@@ -22,10 +22,17 @@ func (a rect) union(b rect) rect {
 // renderer is the state of one render: the budgets and the chain of
 // references being followed.
 type renderer struct {
-	doc         *Document
-	cfg         *config
-	lim         *Limits
-	refStack    []*node
+	doc      *Document
+	cfg      *config
+	lim      *Limits
+	refStack []*node
+	// refBase is where the innermost marker's content starts in refStack: a
+	// use may instantiate again what an enclosing marker's content already
+	// instantiates, because a marker is never drawn inside itself, which
+	// ends the recursion one level down (SVG 2, section 11.6).
+	refBase int
+	// glyphStroke is set while the strokes of text glyphs are drawn.
+	glyphStroke bool
 	layerDepth  int
 	filtDepth   int
 	inst        int64
@@ -60,7 +67,7 @@ func (r *renderer) countInstance() error {
 }
 
 func (r *renderer) pushRef(n *node) (bool, error) {
-	for _, s := range r.refStack {
+	for _, s := range r.refStack[r.refBase:] {
 		if s == n {
 			return false, nil // a cycle: the reference is dangling
 		}
