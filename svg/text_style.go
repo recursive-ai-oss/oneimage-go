@@ -251,3 +251,18 @@ func parseFeatureSettings(v string) []text.Feature {
 	}
 	return out
 }
+
+// svgElementNames are the element names of SVG 1.1 and 2 that can hold text
+// a tref may copy; an element the language does not define is not a source.
+var svgElementNames = func() map[string]bool {
+	m := map[string]bool{}
+	for _, n := range strings.Fields(`a circle clipPath defs desc ellipse feBlend feColorMatrix feComponentTransfer
+feComposite feConvolveMatrix feDiffuseLighting feDisplacementMap feDistantLight feDropShadow feFlood feFuncA feFuncB
+feFuncG feFuncR feGaussianBlur feImage feMerge feMergeNode feMorphology feOffset fePointLight feSpecularLighting
+feSpotLight feTile feTurbulence filter foreignObject g image line linearGradient marker mask metadata mpath path
+pattern polygon polyline radialGradient rect script set stop style svg switch symbol text textPath title tref tspan
+use view`) {
+		m[n] = true
+	}
+	return m
+}()
