@@ -3,6 +3,8 @@ package svg_test
 import (
 	"fmt"
 	"image"
+	"image/color"
+	"strings"
 
 	"recursiveai.org/go/oneimage/svg"
 )
@@ -48,7 +50,33 @@ func ExampleDocument_RenderRegion() {
 // Identify reads only the root element, so asking for the size of a large
 // document costs almost nothing.
 func ExampleIdentify() {
-	w, h, err := svg.Identify([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="3cm" height="1in"/>`))
-	fmt.Println(w, h, err)
+	info, err := svg.Identify([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="3cm" height="1in"/>`))
+	fmt.Println(info.Width, info.Height, err)
 	// Output: 114 96 <nil>
+}
+
+// One zero side follows the aspect ratio; WithBackground fills what the
+// document leaves transparent.
+func ExampleRender_oneSide() {
+	doc := `<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20"><rect width="20" height="20" fill="blue"/></svg>`
+	pm, err := svg.Render([]byte(doc), 100, 0, svg.WithBackground(color.White))
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	b := pm.Bounds()
+	fmt.Println(b.Dx(), b.Dy(), pm.Pix8[0:4], pm.Pix8[4*99:4*99+4])
+	// Output: 100 50 [0 0 255 255] [255 255 255 255]
+}
+
+// Read takes any reader; the document is bounded by Limits.MaxDocumentBytes.
+func ExampleRead() {
+	d, err := svg.Read(strings.NewReader(`<svg xmlns="http://www.w3.org/2000/svg" width="8" height="6"/>`))
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	w, h := d.PixelSize()
+	fmt.Println(w, h)
+	// Output: 8 6
 }

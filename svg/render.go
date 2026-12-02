@@ -100,35 +100,65 @@ func checkOutput(w, h int, lim oneimage.Limits) error {
 	return lim.CheckFrame(formatName, w, h)
 }
 
-// Render draws the document at width by height pixels. Zero for both means
-// the natural size rounded up; the document's natural-size box is stretched
-// to fill exactly the raster, so choose a size with its aspect ratio unless
-// stretching is wanted. The result is an 8-bit NRGBA pixmap, transparent
-// where nothing is drawn.
-func (d *Document) Render(width, height int) (*oneimage.Pixmap, error) {
-	return d.RenderContext(context.Background(), width, height)
+// renderSize resolves a requested output size: both zero is the natural size
+// rounded up, one zero side follows the document's aspect ratio (rounded up,
+// at least 1), and a negative side is an error.
+func (d *Document) renderSize(width, height int) (int, int, error) {
+	switch {
+	case width < 0 || height < 0:
+		return 0, 0, &oneimage.FormatError{Format: formatName, Msg: "the output size must not be negative"}
+	case width == 0 && height == 0:
+		width, height = d.PixelSize()
+	case width == 0:
+		width = ceilPx(float64(height) * d.w / d.h)
+	case height == 0:
+		height = ceilPx(float64(width) * d.h / d.w)
+	}
+	return width, height, nil
+}
+
+// Render draws the document at width by height pixels. Both zero means the
+// natural size rounded up; one zero side follows the document's aspect ratio
+// (rounded up, at least 1). With both given, the document's natural-size box
+// is stretched to fill exactly the raster, so choose a size with its aspect
+// ratio unless stretching is wanted. The result is an 8-bit NRGBA pixmap,
+// transparent where nothing is drawn unless [WithBackground] says otherwise.
+func (d *Document) Render(width, height int, opts ...RenderOption) (*oneimage.Pixmap, error) {
+	return d.RenderContext(context.Background(), width, height, opts...)
 }
 
 // RenderContext is [Document.Render] that stops when ctx is done. The context
 // is checked before each element is drawn, before each filter primitive and
 // between the bands of the render, so a cancelled render does at most one
 // element's more work; the error wraps ctx.Err().
-func (d *Document) RenderContext(ctx context.Context, width, height int) (*oneimage.Pixmap, error) {
-	if width == 0 && height == 0 {
-		width, height = d.PixelSize()
+func (d *Document) RenderContext(ctx context.Context, width, height int, opts ...RenderOption) (*oneimage.Pixmap, error) {
+	width, height, err := d.renderSize(width, height)
+	if err != nil {
+		return nil, err
 	}
-	return d.RenderRegionContext(ctx, width, height, image.Rect(0, 0, width, height))
+	return d.RenderRegionContext(ctx, width, height, image.Rect(0, 0, width, height), opts...)
 }
 
-// RenderRegion draws only region of the width by height render. The result
-// has the region's size and its pixels equal that part of a whole render.
-func (d *Document) RenderRegion(width, height int, region image.Rectangle) (*oneimage.Pixmap, error) {
-	return d.RenderRegionContext(context.Background(), width, height, region)
+// RenderRegion draws only region of the width by height render; the size
+// follows the rules of [Document.Render]. The result has the region's size and
+// its pixels equal that part of a whole render.
+func (d *Document) RenderRegion(width, height int, region image.Rectangle, opts ...RenderOption) (*oneimage.Pixmap, error) {
+	return d.RenderRegionContext(context.Background(), width, height, region, opts...)
 }
 
 // RenderRegionContext is [Document.RenderRegion] that stops when ctx is done;
 // see [Document.RenderContext].
-func (d *Document) RenderRegionContext(ctx context.Context, width, height int, region image.Rectangle) (*oneimage.Pixmap, error) {
+func (d *Document) RenderRegionContext(ctx context.Context, width, height int, region image.Rectangle, opts ...RenderOption) (*oneimage.Pixmap, error) {
+	width, height, err := d.renderSize(width, height)
+	if err != nil {
+		return nil, err
+	}
+	rc := renderConfig{bg: d.cfg.bg}
+	for _, o := range opts {
+		if o != nil {
+			o.applyRender(&rc)
+		}
+	}
 	if err := checkOutput(width, height, d.cfg.imgLimits); err != nil {
 		return nil, err
 	}
@@ -151,6 +181,7 @@ func (d *Document) RenderRegionContext(ctx context.Context, width, height int, r
 		if err != nil {
 			return nil, err
 		}
+		l.underlay(rc.bg)
 		off := (band.Min.Y - region.Min.Y) * out.Stride
 		l.toStraight8(out.Pix8[off:], out.Stride, band)
 	}

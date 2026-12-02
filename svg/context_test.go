@@ -74,7 +74,7 @@ func TestWithFontsCollection(t *testing.T) {
 		t.Fatal(err)
 	}
 	doc := textDoc(`<text x="5" y="30">Boxes</text>`)
-	got, err := Render([]byte(doc), 100, 60, WithFonts(coll), WithSystemFonts(false))
+	got, err := Render([]byte(doc), 100, 60, WithFonts(coll))
 	if err != nil {
 		t.Fatal(err)
 	}
