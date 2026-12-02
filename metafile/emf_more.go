@@ -58,7 +58,7 @@ func rectsPath(rs []Rect, m Matrix) Path {
 	pb := NewPathBuilder(4*len(rs) + 8)
 	for _, r := range rs {
 		r = r.Normalized()
-		pts := [4]Point{{r.Left, r.Top}, {r.Right, r.Top}, {r.Right, r.Bottom}, {r.Left, r.Bottom}}
+		pts := [4]Point{pt(r.Left, r.Top), pt(r.Right, r.Top), pt(r.Right, r.Bottom), pt(r.Left, r.Bottom)}
 		for i, p := range pts {
 			p = m.Apply(p)
 			if i == 0 {
@@ -148,7 +148,7 @@ func (e *emfInterp) regionPaint(typ int) {
 		}
 		// FrameRegion paints inside the region's edge: the region, less the
 		// region moved by the stroke size in each of four directions.
-		for _, d := range [4]Point{{-sw, 0}, {sw, 0}, {0, -sh}, {0, sh}} {
+		for _, d := range [4]Point{pt(-sw, 0), pt(sw, 0), pt(0, -sh), pt(0, sh)} {
 			e.save()
 			e.emit(Clip{Base: Base{e.rec}, Mode: ClipIntersect, Path: path.Transform(t), Rule: NonZero})
 			e.emit(Clip{Base: Base{e.rec}, Mode: ClipExclude, Path: path.Transform(Matrix{1, 0, 0, 1, d.X, d.Y}).Transform(t), Rule: NonZero})
@@ -164,7 +164,7 @@ func (e *emfInterp) regionPaint(typ int) {
 		e.emit(Blit{
 			Base: Base{e.rec}, Rop: 0x00550009, Brush: br, Stretch: d.stretch, ConstantAlpha: 255,
 			TextColor: d.textColor, BackgroundColor: d.bkColor,
-			DestTopLeft: Point{bounds.Left, bounds.Top}, DestTopRight: Point{bounds.Right, bounds.Top}, DestBottomLeft: Point{bounds.Left, bounds.Bottom},
+			DestTopLeft: pt(bounds.Left, bounds.Top), DestTopRight: pt(bounds.Right, bounds.Top), DestBottomLeft: pt(bounds.Left, bounds.Bottom),
 		})
 		e.restore()
 	}
@@ -422,7 +422,7 @@ func (e *emfInterp) bitmapRecord(typ int) {
 			if mbmi != nil && mbits != nil {
 				maskDIB = e.readDIB(mbmi, mbits)
 			}
-			maskOrigin = Point{float64(e.i32(100)), float64(e.i32(104))}
+			maskOrigin = pt(float64(e.i32(100)), float64(e.i32(104)))
 		}
 	case emrSetDIBitsToDevice:
 		b.xd, b.yd = e.i32(24), e.i32(28)
@@ -501,7 +501,7 @@ func (e *emfInterp) emitBlit(b blitRec, kind BlitKind, alpha uint8, perPixel boo
 		c.DestTopLeft, c.DestTopRight, c.DestBottomLeft = dest[0], dest[1], dest[2]
 	} else {
 		x, y, w, h := float64(b.xd), float64(b.yd), float64(b.cxd), float64(b.cyd)
-		c.DestTopLeft, c.DestTopRight, c.DestBottomLeft = Point{x, y}, Point{x + w, y}, Point{x, y + h}
+		c.DestTopLeft, c.DestTopRight, c.DestBottomLeft = pt(x, y), pt(x+w, y), pt(x, y+h)
 	}
 	e.emit(c)
 }

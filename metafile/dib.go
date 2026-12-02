@@ -3,7 +3,6 @@ package metafile
 import (
 	"encoding/binary"
 	"errors"
-	"image/color"
 )
 
 // DIB is a device-independent bitmap as a metafile stores it: a header, an
@@ -352,8 +351,4 @@ func (d *DIB) rleIndices() []uint16 {
 		}
 	}
 	return idx
-}
-
-func nrgba(c uint32) color.NRGBA {
-	return color.NRGBA{R: byte(c), G: byte(c >> 8), B: byte(c >> 16), A: 255}
 }

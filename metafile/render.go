@@ -118,6 +118,21 @@ func (r *renderer) opts(m Matrix, rule FillRule) []oneimage.DrawOption {
 	return o
 }
 
+// maxDeviceReach is how far from the picture a coordinate may land. The
+// drawing engine's geometry is exact only within a bounded range, and a shape
+// reaching further (a hostile file's 2e9 coordinate) can take seconds to
+// resolve, so such a shape draws nothing.
+const maxDeviceReach = 1 << 24
+
+// farOff reports whether a path, mapped to output pixels, or a pen of the
+// given logical width, reaches beyond [maxDeviceReach].
+func (r *renderer) farOff(p Path, penWidth float64) bool {
+	b := p.Transform(r.cur).Bounds()
+	scale := math.Hypot(r.cur[0], r.cur[1]) + math.Hypot(r.cur[2], r.cur[3])
+	return !(math.Abs(b.Left) < maxDeviceReach && math.Abs(b.Top) < maxDeviceReach &&
+		math.Abs(b.Right) < maxDeviceReach && math.Abs(b.Bottom) < maxDeviceReach && penWidth*scale < maxDeviceReach)
+}
+
 func (r *renderer) command(c Command) {
 	switch c := c.(type) {
 	case SetTransform:
@@ -143,8 +158,14 @@ func (r *renderer) command(c Command) {
 	case RenderingHints:
 		r.hints = c
 	case FillPath:
+		if r.farOff(c.Path, 0) {
+			return
+		}
 		r.fill(c)
 	case StrokePath:
+		if r.farOff(c.Path, c.Pen.Width) {
+			return
+		}
 		r.stroke(c)
 	case Blit:
 		r.blit(c)
@@ -241,29 +262,104 @@ func hatchCells(kind HatchKind) [][]bool {
 	return cells
 }
 
-// styleHatchCells approximates a GDI+ hatch style (0 to 53): the line styles
-// are exact, the percentage styles use an ordered dither of that coverage and
-// the rest a cross.
-func styleHatchCells(style int) [][]bool {
-	switch style {
-	case 0, 1, 2, 3, 4, 5:
-		return hatchCells(HatchKind(style))
+// styleHatchCoverage gives the 8 by 8 coverage (0 to 255 of the foreground)
+// of a GDI+ hatch style. [MS-EMFPLUS] 2.1.1.13 names the 54 styles but not
+// their pixels, so the pixels follow what GDI+ draws: lines on the cell
+// grid, diagonals smoothed about one pixel wide, a one-pixel checker for 50
+// percent, 2 and 4 pixel checker boards and the weave. The other percentage
+// styles use an ordered dither of their coverage and the styles not listed a
+// cross. Patterns are anchored at the device origin.
+func styleHatchCoverage(style int) [8][8]uint8 {
+	var c [8][8]uint8
+	set := func(f func(x, y int) uint8) {
+		for y := 0; y < 8; y++ {
+			for x := 0; x < 8; x++ {
+				c[y][x] = f(x, y)
+			}
+		}
 	}
-	pct := map[int]int{6: 5, 7: 10, 8: 20, 9: 25, 10: 30, 11: 40, 12: 50, 13: 60, 14: 70, 15: 75, 16: 80, 17: 90}
-	if p, ok := pct[style]; ok {
-		cells := make([][]bool, 8)
+	solid := func(on bool) uint8 {
+		if on {
+			return 255
+		}
+		return 0
+	}
+	// fold maps a distance along the 8-pixel period to -4..3.
+	fold := func(v int) int {
+		v = ((v % 8) + 8) % 8
+		if v >= 4 {
+			v -= 8
+		}
+		return v
+	}
+	line := func(d int) uint8 {
+		switch d {
+		case 0:
+			return 235
+		case 1, -1:
+			return 64
+		}
+		return 0
+	}
+	switch style {
+	case 0, 1, 4:
+		cells := hatchCells(HatchKind(style))
+		set(func(x, y int) uint8 { return solid(cells[y][x]) })
+	case 2:
+		set(func(x, y int) uint8 { return line(fold(x - y)) })
+	case 3:
+		set(func(x, y int) uint8 { return line(fold(x + y - 7)) })
+	case 5:
+		set(func(x, y int) uint8 { return max(line(fold(x-y)), line(fold(x+y-7))) })
+	case 12: // Percent50
+		set(func(x, y int) uint8 { return solid((x+y)%2 == 0) })
+	case 49, 50: // SmallCheckerBoard, LargeCheckerBoard
+		n := 2
+		if style == 50 {
+			n = 4
+		}
+		set(func(x, y int) uint8 { return solid((x/n+y/n)%2 == 0) })
+	case 40: // Weave
+		rows := [8]string{"#...#...", ".#.#.#..", "..#...#.", ".#...#.#", "#...#...", "...#.#..", "..#...#.", ".#.#...#"}
+		set(func(x, y int) uint8 { return solid(rows[y][x] == '#') })
+	default:
+		pct := map[int]int{6: 5, 7: 10, 8: 20, 9: 25, 10: 30, 11: 40, 13: 60, 14: 70, 15: 75, 16: 80, 17: 90}
+		p, ok := pct[style]
+		if !ok {
+			cells := hatchCells(HatchCross)
+			set(func(x, y int) uint8 { return solid(cells[y][x]) })
+			break
+		}
 		bayer := [8][8]int{{0, 32, 8, 40, 2, 34, 10, 42}, {48, 16, 56, 24, 50, 18, 58, 26}, {12, 44, 4, 36, 14, 46, 6, 38},
 			{60, 28, 52, 20, 62, 30, 54, 22}, {3, 35, 11, 43, 1, 33, 9, 41}, {51, 19, 59, 27, 49, 17, 57, 25},
 			{15, 47, 7, 39, 13, 45, 5, 37}, {63, 31, 55, 23, 61, 29, 53, 21}}
-		for y := range cells {
-			cells[y] = make([]bool, 8)
-			for x := range cells[y] {
-				cells[y][x] = bayer[y][x]*100 < p*64
-			}
-		}
-		return cells
+		set(func(x, y int) uint8 { return solid(bayer[y][x]*100 < p*64) })
 	}
-	return hatchCells(HatchCross)
+	return c
+}
+
+// styleHatchImage is the 8 by 8 tile of a GDI+ hatch: the foreground over the
+// background by the style's coverage.
+func styleHatchImage(style int, fg, bg color.NRGBA) *image.NRGBA {
+	cov := styleHatchCoverage(style)
+	img := image.NewNRGBA(image.Rect(0, 0, 8, 8))
+	for y := 0; y < 8; y++ {
+		for x := 0; x < 8; x++ {
+			k := int(cov[y][x])
+			// Blend premultiplied (alphas scaled by 255), then divide the alpha out.
+			af, ab := int(fg.A)*k, int(bg.A)*(255-k)
+			a := af + ab
+			if a == 0 {
+				continue
+			}
+			o := img.Pix[y*img.Stride+4*x:]
+			o[0] = byte((int(fg.R)*af + int(bg.R)*ab + a/2) / a)
+			o[1] = byte((int(fg.G)*af + int(bg.G)*ab + a/2) / a)
+			o[2] = byte((int(fg.B)*af + int(bg.B)*ab + a/2) / a)
+			o[3] = byte((a + 127) / 255)
+		}
+	}
+	return img
 }
 
 func wrapRep(w EdgeWrap) oneimage.Repetition {
@@ -302,7 +398,7 @@ func (r *renderer) brush(b Brush, m Matrix) oneimage.Brush {
 		}
 		return br
 	case StyleHatchBrush:
-		br, err := oneimage.PatternBrush(styleHatchCells(b.Style), b.Foreground, b.Background)
+		br, err := oneimage.ImageBrush(styleHatchImage(b.Style, b.Foreground, b.Background))
 		if err != nil {
 			return nil
 		}
@@ -369,9 +465,7 @@ func (r *renderer) brush(b Brush, m Matrix) oneimage.Brush {
 // ropBrush paints the result of a raster operation against the pixels under
 // it. A transparent destination counts as white.
 type ropBrush struct {
-	op       func(d [3]uint8) [3]uint8
-	cover    float32
-	alphaOut float32
+	op func(d [3]uint8) [3]uint8
 }
 
 func (b *ropBrush) FillRow(x, y int, rgba []float32) {
@@ -976,6 +1070,7 @@ func (r *renderer) drawText(c DrawText) {
 	em := r.emSize(c.Font)
 	f := r.fonts.font(c.Font, em)
 	if f == nil {
+		r.drawTextBackdrop(c)
 		return
 	}
 	// Glyph outlines run y down; a mapping with a flipped y axis would draw them
@@ -1048,6 +1143,19 @@ func (r *renderer) drawText(c DrawText) {
 		}
 	}
 	r.clip = saved
+}
+
+// drawTextBackdrop paints what text leaves behind when no face is found: the
+// opaque rectangle of an ETO_OPAQUE string ([MS-EMF] 2.3.5.8), which is a
+// fill of its own. The string's background cell has no width without a face,
+// so it, like the glyphs, draws nothing.
+func (r *renderer) drawTextBackdrop(c DrawText) {
+	if c.OpaqueRectangle == nil {
+		return
+	}
+	if p, err := rectFigure(*c.OpaqueRectangle).Outline(); err == nil {
+		_ = r.pm.FillPath(oneimage.SolidBrush(c.OpaqueColor), p, r.opts(r.cur, NonZero)...)
+	}
 }
 
 func (r *renderer) intersectClip(cp oneimage.Path) {

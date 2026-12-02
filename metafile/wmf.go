@@ -205,8 +205,9 @@ func wmfInfo(data []byte) (Info, error) {
 }
 
 // wmfEmbedded reassembles an enhanced metafile carried in
-// META_ESCAPE records of type MFCOMMENT ([MS-WMF] 2.3.6.1, 2.2.2.? the
-// ENHANCED_METAFILE escape). ok is false when the file carries none. A
+// META_ESCAPE records of the ENHANCED_METAFILE kind ([MS-WMF] 2.3.6.25;
+// the piece sits at offset 44 of each record and the pieces concatenate in file
+// order). ok is false when the file carries none. A
 // declared size above max, or chunks that disagree, set err; no memory is
 // allocated for a size above the limit.
 func (f *wmfFile) embedded(max int) (emf []byte, ok bool, err error) {

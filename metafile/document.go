@@ -356,6 +356,4 @@ func Identify(data []byte, opts ...Option) (Info, error) {
 	return Info{}, formatErr("not an EMF or WMF file")
 }
 
-var errStop = errors.New("stop")
-
 func errorsIsLimit(err error) bool { return errors.Is(err, oneimage.ErrLimit) }

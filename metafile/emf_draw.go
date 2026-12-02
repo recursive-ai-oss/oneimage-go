@@ -14,7 +14,7 @@ func (e *emfInterp) devPixel() (half, whole Point, ok bool) {
 		t[0] == 0 || t[3] == 0 || math.IsNaN(t[0]) || math.IsNaN(t[3]) || math.IsInf(t[0], 0) || math.IsInf(t[3], 0) {
 		return Point{}, Point{}, false
 	}
-	return Point{0.5 / t[0], 0.5 / t[3]}, Point{1 / t[0], 1 / t[3]}, true
+	return pt(0.5/t[0], 0.5/t[3]), pt(1/t[0], 1/t[3]), true
 }
 
 // inclusiveBox is the box GDI fills for a shape recorded as (l, t, r, b):
@@ -79,7 +79,7 @@ func (e *emfInterp) setPixel() {
 	c := colorRef(e.u32(16))
 	_, w, ok := e.devPixel()
 	if !ok {
-		w = Point{1, 1}
+		w = pt(1, 1)
 	}
 	pb := NewPathBuilder(8)
 	pb.Rect(p.X, p.Y, p.X+w.X, p.Y+w.Y)
@@ -159,11 +159,11 @@ func ellipseFigure(r Rect) Path {
 	rx, ry := (r.Right-r.Left)/2, (r.Bottom-r.Top)/2
 	kx, ky := rx*kappa, ry*kappa
 	pb := NewPathBuilder(16)
-	pb.MoveTo(Point{r.Right, cy})
-	pb.CubicTo(Point{r.Right, cy + ky}, Point{cx + kx, r.Bottom}, Point{cx, r.Bottom})
-	pb.CubicTo(Point{cx - kx, r.Bottom}, Point{r.Left, cy + ky}, Point{r.Left, cy})
-	pb.CubicTo(Point{r.Left, cy - ky}, Point{cx - kx, r.Top}, Point{cx, r.Top})
-	pb.CubicTo(Point{cx + kx, r.Top}, Point{r.Right, cy - ky}, Point{r.Right, cy})
+	pb.MoveTo(pt(r.Right, cy))
+	pb.CubicTo(pt(r.Right, cy+ky), pt(cx+kx, r.Bottom), pt(cx, r.Bottom))
+	pb.CubicTo(pt(cx-kx, r.Bottom), pt(r.Left, cy+ky), pt(r.Left, cy))
+	pb.CubicTo(pt(r.Left, cy-ky), pt(cx-kx, r.Top), pt(cx, r.Top))
+	pb.CubicTo(pt(cx+kx, r.Top), pt(r.Right, cy-ky), pt(r.Right, cy))
 	pb.Close()
 	p, _ := pb.Build()
 	return p
@@ -178,15 +178,15 @@ func roundRectFigure(r Rect, cw, ch float64) Path {
 	}
 	kx, ky := rx*kappa, ry*kappa
 	pb := NewPathBuilder(32)
-	pb.MoveTo(Point{r.Left + rx, r.Top})
-	pb.LineTo(Point{r.Right - rx, r.Top})
-	pb.CubicTo(Point{r.Right - rx + kx, r.Top}, Point{r.Right, r.Top + ry - ky}, Point{r.Right, r.Top + ry})
-	pb.LineTo(Point{r.Right, r.Bottom - ry})
-	pb.CubicTo(Point{r.Right, r.Bottom - ry + ky}, Point{r.Right - rx + kx, r.Bottom}, Point{r.Right - rx, r.Bottom})
-	pb.LineTo(Point{r.Left + rx, r.Bottom})
-	pb.CubicTo(Point{r.Left + rx - kx, r.Bottom}, Point{r.Left, r.Bottom - ry + ky}, Point{r.Left, r.Bottom - ry})
-	pb.LineTo(Point{r.Left, r.Top + ry})
-	pb.CubicTo(Point{r.Left, r.Top + ry - ky}, Point{r.Left + rx - kx, r.Top}, Point{r.Left + rx, r.Top})
+	pb.MoveTo(pt(r.Left+rx, r.Top))
+	pb.LineTo(pt(r.Right-rx, r.Top))
+	pb.CubicTo(pt(r.Right-rx+kx, r.Top), pt(r.Right, r.Top+ry-ky), pt(r.Right, r.Top+ry))
+	pb.LineTo(pt(r.Right, r.Bottom-ry))
+	pb.CubicTo(pt(r.Right, r.Bottom-ry+ky), pt(r.Right-rx+kx, r.Bottom), pt(r.Right-rx, r.Bottom))
+	pb.LineTo(pt(r.Left+rx, r.Bottom))
+	pb.CubicTo(pt(r.Left+rx-kx, r.Bottom), pt(r.Left, r.Bottom-ry+ky), pt(r.Left, r.Bottom-ry))
+	pb.LineTo(pt(r.Left, r.Top+ry))
+	pb.CubicTo(pt(r.Left, r.Top+ry-ky), pt(r.Left+rx-kx, r.Top), pt(r.Left+rx, r.Top))
 	pb.Close()
 	p, _ := pb.Build()
 	return p
@@ -200,7 +200,7 @@ func (e *emfInterp) boxShape(typ int) {
 	if h, _, ok := e.devPixel(); e.exclusive && ok {
 		// A WMF box already excludes its far edges: the stroke runs half a
 		// device pixel inside it on every side.
-		h = Point{math.Abs(h.X), math.Abs(h.Y)}
+		h = pt(math.Abs(h.X), math.Abs(h.Y))
 		rn = Rect{rn.Left + h.X, rn.Top + h.Y, rn.Right - h.X, rn.Bottom - h.Y}
 		shift = false
 	}
@@ -250,9 +250,9 @@ func arcSegments(pb *PathBuilder, cx, cy, rx, ry, a0, sweep float64) {
 		c1, s1 := math.Cos(a), math.Sin(a)
 		c2, s2 := math.Cos(b), math.Sin(b)
 		pb.CubicTo(
-			Point{cx + rx*(c1-k*s1), cy + ry*(s1+k*c1)},
-			Point{cx + rx*(c2+k*s2), cy + ry*(s2-k*c2)},
-			Point{cx + rx*c2, cy + ry*s2})
+			pt(cx+rx*(c1-k*s1), cy+ry*(s1+k*c1)),
+			pt(cx+rx*(c2+k*s2), cy+ry*(s2-k*c2)),
+			pt(cx+rx*c2, cy+ry*s2))
 		a = b
 	}
 }
@@ -288,15 +288,15 @@ func (e *emfInterp) arcShape(typ int) {
 	r := e.rectAt(8)
 	ps, pe := e.pt(24), e.pt(32)
 	cx, cy, rx, ry, a0, sweep := e.arcParams(r, ps, pe)
-	start := Point{cx + rx*math.Cos(a0), cy + ry*math.Sin(a0)}
-	end := Point{cx + rx*math.Cos(a0+sweep), cy + ry*math.Sin(a0+sweep)}
+	start := pt(cx+rx*math.Cos(a0), cy+ry*math.Sin(a0))
+	end := pt(cx+rx*math.Cos(a0+sweep), cy+ry*math.Sin(a0+sweep))
 	pb := NewPathBuilder(64)
 	switch typ {
 	case emrArc, emrChord, emrPie:
 		pb.MoveTo(start)
 		arcSegments(pb, cx, cy, rx, ry, a0, sweep)
 		if typ == emrPie {
-			pb.LineTo(Point{cx, cy})
+			pb.LineTo(pt(cx, cy))
 		}
 		if typ != emrArc {
 			pb.Close()
@@ -341,8 +341,8 @@ func (e *emfInterp) angleArc() {
 	a0 := e.f32(20) * math.Pi / 180
 	sw := e.f32(24) * math.Pi / 180
 	// counter-clockwise angles with y down: the point is (cx + r cos, cy - r sin)
-	start := Point{c.X + r*math.Cos(a0), c.Y - r*math.Sin(a0)}
-	end := Point{c.X + r*math.Cos(a0+sw), c.Y - r*math.Sin(a0+sw)}
+	start := pt(c.X+r*math.Cos(a0), c.Y-r*math.Sin(a0))
+	end := pt(c.X+r*math.Cos(a0+sw), c.Y-r*math.Sin(a0+sw))
 	pb := NewPathBuilder(64)
 	from := e.dc.pos
 	if e.br.open {
@@ -379,7 +379,7 @@ func (e *emfInterp) readPoints(o, n int, small bool) []Point {
 	pts := make([]Point, n)
 	for i := range pts {
 		if small {
-			pts[i] = Point{float64(int16(le16(e.rbuf, o+4*i))), float64(int16(le16(e.rbuf, o+4*i+2)))}
+			pts[i] = pt(float64(int16(le16(e.rbuf, o+4*i))), float64(int16(le16(e.rbuf, o+4*i+2))))
 		} else {
 			pts[i] = e.pt(o + 8*i)
 		}

@@ -153,15 +153,14 @@ func (p Path) Outline() (oneimage.Path, error) {
 // builder that hits its bound keeps the error and ignores later calls;
 // [PathBuilder.Err] and [PathBuilder.Build] report it.
 type PathBuilder struct {
-	max      int
-	verbs    []Verb
-	pts      []Point
-	cur      Point
-	start    Point
-	has      bool
-	err      error
-	openFig  bool
-	closedAt int
+	max     int
+	verbs   []Verb
+	pts     []Point
+	cur     Point
+	start   Point
+	has     bool
+	err     error
+	openFig bool
 }
 
 // NewPathBuilder returns a builder that holds at most maxPoints points; a

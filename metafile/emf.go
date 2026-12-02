@@ -131,13 +131,6 @@ const (
 	emrCharExtra              = 0xFF01 // internal: SetTextCharacterExtra, which EMF has no record for
 )
 
-// emrNames maps the record types the interpreter reports by name in
-// diagnostics.
-var emrNames = map[int]string{
-	emrSetMetaRgn: "SetMetaRgn", emrExtFloodFill: "ExtFloodFill", emrWidenPath: "WidenPath",
-	emrFlattenPath: "FlattenPath",
-}
-
 type object struct {
 	kind  uint8 // objNone, objPen, objBrush, objFont
 	pen   penObj
@@ -207,7 +200,6 @@ type dcState struct {
 type pathBracket struct {
 	open    bool
 	b       *PathBuilder
-	failed  bool
 	hasText bool
 }
 
@@ -231,19 +223,17 @@ type emfInterp struct {
 	work   int64
 	bmpPix int64
 
-	devW, devH  float64
-	mmW, mmH    float64
-	plus        *plusState
-	depth       int
-	nested      *emfInterp // parent when this interpreter plays a nested metafile
-	err         error
-	recCount    int
-	suppressGDI bool // set once an EMF+ header says GDI records are not drawn
-	getDC       bool
-	exclusive   bool // WMF: boxes already exclude their right and bottom edges
-	lastT       Matrix
-	lastOnce    bool
-	tstack      []tstate
+	devW, devH float64
+	mmW, mmH   float64
+	plus       *plusState
+	depth      int
+	err        error
+	recCount   int
+	getDC      bool
+	exclusive  bool // WMF: boxes already exclude their right and bottom edges
+	lastT      Matrix
+	lastOnce   bool
+	tstack     []tstate
 }
 
 func (e *emfInterp) fail(err error) {
@@ -366,7 +356,7 @@ func newEMFInterp(data []byte, cfg *readConfig, info Info) *emfInterp {
 
 func (e *emfInterp) resetDC() {
 	e.dc = dcState{
-		mapMode: 1, winExt: Point{1, 1}, vpExt: Point{1, 1}, world: Identity,
+		mapMode: 1, winExt: pt(1, 1), vpExt: pt(1, 1), world: Identity,
 		textColor: color.NRGBA{A: 255}, bkColor: color.NRGBA{255, 255, 255, 255}, bkMode: 2,
 		polyFill: 1, rop2: MixCopyPen, stretch: StretchBlackOnWhite, arcDir: 1, miter: 10,
 	}
@@ -427,7 +417,7 @@ func (e *emfInterp) f32(o int) float64 {
 
 func (e *emfInterp) has(o, n int) bool { return o >= 0 && n >= 0 && o+n <= len(e.rbuf) }
 
-func (e *emfInterp) pt(o int) Point { return Point{float64(e.i32(o)), float64(e.i32(o + 4))} }
+func (e *emfInterp) pt(o int) Point { return pt(float64(e.i32(o)), float64(e.i32(o+4))) }
 
 func (e *emfInterp) rectAt(o int) Rect {
 	return Rect{float64(e.i32(o)), float64(e.i32(o + 4)), float64(e.i32(o + 8)), float64(e.i32(o + 12))}
@@ -597,4 +587,4 @@ func (e *emfInterp) newObject(h uint32, o object) {
 }
 
 // transformVec maps a vector (no translation) through m.
-func transformVec(m Matrix, v Point) Point { return Point{v.X*m[0] + v.Y*m[2], v.X*m[1] + v.Y*m[3]} }
+func transformVec(m Matrix, v Point) Point { return pt(v.X*m[0]+v.Y*m[2], v.X*m[1]+v.Y*m[3]) }
