@@ -646,3 +646,28 @@ func TestTIFFTiledMatchesRegion(t *testing.T) {
 	want.Rect = want.Rect.Sub(r.Min)
 	tiffSamePixmap(t, oneimage.FromImage(part.Frames[0].Image), want)
 }
+
+func TestTIFFIdentifyFrameInfoAndOrientation(t *testing.T) {
+	pages := &oneimage.Image{Frames: []oneimage.Frame{
+		{Image: tiffNoisy(30, 20, oneimage.RGB8, 1)},
+		{Image: tiffNoisy(7, 41, oneimage.Gray8, 2)},
+	}, Metadata: oneimage.Metadata{Orientation: 6}}
+	data := tiffEncode(t, pages, nil)
+	info, err := oneimage.IdentifyBytes(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(info.FrameInfo) != 2 || info.FrameInfo[1].Width != 7 || info.FrameInfo[1].Height != 41 {
+		t.Fatalf("frame info %+v", info.FrameInfo)
+	}
+	if info.Metadata.Orientation != 6 {
+		t.Fatalf("identify orientation %d", info.Metadata.Orientation)
+	}
+	img, err := oneimage.DecodeBytes(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if img.Metadata.Orientation != 6 || img.Metadata.EffectiveOrientation() != 6 {
+		t.Fatalf("decode orientation %d", img.Metadata.Orientation)
+	}
+}

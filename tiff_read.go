@@ -90,6 +90,10 @@ func (tiffDecoder) Identify(data []byte, lim Limits) (Info, error) {
 		Format: tiffName, Width: p.Width, Height: p.Height, Frames: len(pages),
 		BitDepth: p.fmt.BitDepth(), HasAlpha: p.fmt.HasAlpha(), Details: tiffInfoOf(f, pages),
 	}
+	for _, pg := range pages {
+		info.FrameInfo = append(info.FrameInfo, FrameInfo{Width: pg.Width, Height: pg.Height})
+	}
+	info.Metadata.Orientation = p.Orientation
 	info.HasICC = f.ifdBlob(p.ifd, tagICCProfile) != nil
 	info.HasXMP = f.ifdBlob(p.ifd, tagXMP) != nil
 	info.HasExif = p.ifd.find(tagExifIFD) != nil
@@ -127,6 +131,7 @@ func (tiffDecoder) Decode(data []byte, req *DecodeRequest) (*Image, error) {
 	if err != nil {
 		return nil, err
 	}
+	md.Orientation = pages[0].Orientation
 	img.Metadata = md
 	return img, nil
 }

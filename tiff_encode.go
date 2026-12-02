@@ -196,8 +196,8 @@ func (tiffEncoder) Encode(w io.Writer, img *Image, opts any) error {
 		if ti != nil && i < len(ti.Pages) {
 			tp := ti.Pages[i]
 			p.orient, p.xres, p.yres, p.runit = tp.Orientation, tp.XResolution, tp.YResolution, tp.ResolutionUnit
-		} else if i == 0 && len(img.Metadata.Exif) > 0 {
-			p.orient = exifOrientation(img.Metadata.Exif)
+		} else if i == 0 {
+			p.orient = img.Metadata.EffectiveOrientation()
 		}
 		off, next, err := e.page(p, i == 0, &img.Metadata)
 		if err != nil {
