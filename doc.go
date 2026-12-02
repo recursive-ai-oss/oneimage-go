@@ -1,0 +1,50 @@
+// Package oneimage is a pure-Go image library: decoding and encoding of image
+// formats, colour management, image operations, and the registry other
+// packages (SVG, text, PSD, metafiles) plug into. It uses only the standard
+// library's image, image/color, image/draw and io types for interop; every
+// codec and the compression underneath it are the library's own.
+//
+// # Two layers
+//
+// The happy path is a few functions on io.Reader and io.Writer:
+//
+//	img, err := oneimage.Decode(r)               // any registered format
+//	info, err := oneimage.Identify(r)            // size and metadata, no pixels
+//	err = oneimage.EncodePNG(w, img, nil)        // PNG, APNG for several frames
+//
+// The low layer is the registry: a [Format] bundles a name, a signature test, a
+// [Decoder] and an [Encoder]. Decoders take the whole file as []byte plus a
+// [DecodeRequest] (limits, region, scale and render-size hints, palette
+// handling) and return an [*Image]; encoders take an [*Image] and a
+// format-specific options value. Packages register their formats from init
+// with [RegisterFormat], which is how SVG, PSD, metafile and a PDF bridge join
+// without touching the core. A decoder declares which hints it honours itself
+// through [Capabilities]; the core crops regions for the rest and refuses
+// scaled decoding they cannot do.
+//
+// # Pixels
+//
+// [Pixmap] is the concrete raster: a rectangle of interleaved samples in one
+// [PixelFormat] (colour model, 8-bit, 16-bit, half or 32-bit float samples,
+// alpha none, straight or premultiplied). It implements [image.Image] and
+// [draw.Image]. [FromImage] turns any image.Image into a Pixmap, sharing the
+// samples of the common standard-library types, and [Pixmap.Convert] changes
+// format. An [Image] holds frames (each a full-canvas picture with a delay),
+// a loop count, [Metadata] (ICC profile, Exif, XMP and text blobs, carried
+// through decode and encode) and the source format's own facts in Details.
+//
+// # Errors and limits
+//
+// Failures fall in the categories [ErrFormat] (damaged or unrecognised data),
+// [ErrLimit] (a resource bound), [ErrUnsupported] (valid but not handled) and
+// [ErrOperation] (an impossible request), matched with errors.Is; the typed
+// errors [FormatError], [LimitError] and [UnsupportedError] carry details.
+// [Limits] bound dimensions, pixels, frames, metadata and expansion, and are
+// checked against headers before memory is allocated. All input is treated as
+// hostile.
+//
+// # Determinism
+//
+// The same bytes and options always give the same pixels and, for encoders, the
+// same output bytes. Lossless decoders are bit-exact.
+package oneimage

@@ -1,0 +1,150 @@
+package oneimage
+
+import (
+	"image"
+	"image/color"
+	"iter"
+	"time"
+)
+
+// Frame is one image of a still or animated file: a complete raster of the
+// canvas size, with the time to show it.
+//
+// Decoders return animated formats' frames already composited onto the canvas
+// (after the format's disposal and blend rules), so every frame is a full
+// picture and frames can be used independently.
+type Frame struct {
+	// Image holds the pixels: a *Pixmap, or an *image.Paletted when a decoder
+	// was asked to keep indexed images ([DecodeRequest.KeepIndexed]).
+	Image image.Image
+	// Delay is how long to show the frame; zero for a still image.
+	Delay time.Duration
+}
+
+// Image is a decoded (or to-be-encoded) picture: one or more frames of one
+// size, metadata, and the facts of the source format.
+//
+// *Image implements [image.Image] by delegating to its first frame, so a still
+// image can be passed straight to code that takes an image.Image.
+type Image struct {
+	// Format is the name of the format the image came from ("png", ...), or
+	// empty for an image built in memory.
+	Format string
+	// Frames holds at least one frame in display order. All frames have the
+	// same bounds.
+	Frames []Frame
+	// LoopCount is the number of times an animation plays; 0 means forever.
+	// A still image has 0.
+	LoopCount int
+	// Metadata carries the embedded profile and metadata blobs.
+	Metadata Metadata
+	// Details holds the source format's own facts: a *[PNGInfo] for PNG. It
+	// is nil for images built in memory. Encoders use it to carry such facts
+	// (for PNG, the colour chunks) over to the output.
+	Details any
+}
+
+// NewImage returns a single-frame Image around img. If img is already an
+// *Image it is returned as is.
+func NewImage(img image.Image) *Image {
+	if m, ok := img.(*Image); ok {
+		return m
+	}
+	return &Image{Frames: []Frame{{Image: img}}}
+}
+
+// Bounds implements image.Image: the bounds of the first frame.
+func (m *Image) Bounds() image.Rectangle {
+	if len(m.Frames) == 0 || m.Frames[0].Image == nil {
+		return image.Rectangle{}
+	}
+	return m.Frames[0].Image.Bounds()
+}
+
+// ColorModel implements image.Image.
+func (m *Image) ColorModel() color.Model {
+	if len(m.Frames) == 0 || m.Frames[0].Image == nil {
+		return color.RGBAModel
+	}
+	return m.Frames[0].Image.ColorModel()
+}
+
+// At implements image.Image.
+func (m *Image) At(x, y int) color.Color {
+	if len(m.Frames) == 0 || m.Frames[0].Image == nil {
+		return color.RGBA{}
+	}
+	return m.Frames[0].Image.At(x, y)
+}
+
+// Width returns the canvas width.
+func (m *Image) Width() int { return m.Bounds().Dx() }
+
+// Height returns the canvas height.
+func (m *Image) Height() int { return m.Bounds().Dy() }
+
+// All iterates over the frames in display order with their indexes.
+func (m *Image) All() iter.Seq2[int, Frame] {
+	return func(yield func(int, Frame) bool) {
+		for i, f := range m.Frames {
+			if !yield(i, f) {
+				return
+			}
+		}
+	}
+}
+
+// Animated reports whether the image has more than one frame.
+func (m *Image) Animated() bool { return len(m.Frames) > 1 }
+
+// Metadata is what an image file carries besides pixels. Blobs are the bytes
+// as stored, decompressed where the container compresses them, and are
+// preserved through decode and encode.
+type Metadata struct {
+	// ICC is the embedded ICC profile, nil when none. Decoders carry the bytes
+	// only; they never apply the profile to pixels.
+	ICC []byte
+	// Exif is the Exif block as a TIFF stream (starting "II" or "MM"), without
+	// any container prefix such as JPEG's "Exif\0\0".
+	Exif []byte
+	// XMP is the XMP packet.
+	XMP []byte
+	// Text holds textual chunks (PNG tEXt, zTXt and iTXt) in file order.
+	Text []TextEntry
+}
+
+// TextEntry is one keyword and text pair of a container that stores them.
+type TextEntry struct {
+	// Keyword names the entry (1 to 79 Latin-1 characters in PNG).
+	Keyword string
+	// Text is the value, as UTF-8.
+	Text string
+	// Language and TranslatedKeyword are set by PNG iTXt entries.
+	Language, TranslatedKeyword string
+	// Compressed records that the entry was stored compressed (zTXt, or iTXt
+	// with its flag set); encoders keep that choice.
+	Compressed bool
+	// International marks an iTXt entry (UTF-8 with language tag) as opposed
+	// to Latin-1 tEXt or zTXt.
+	International bool
+}
+
+// Info is what Identify reports without decoding pixels.
+type Info struct {
+	// Format is the detected format name.
+	Format string
+	// Width and Height are the canvas size.
+	Width, Height int
+	// Frames is the number of frames the file declares.
+	Frames int
+	// LoopCount is the animation's play count, 0 for forever.
+	LoopCount int
+	// BitDepth is the sample depth decoding yields: 8, or 16 for 16-bit files.
+	BitDepth int
+	// HasAlpha reports whether the decoded pixels have an alpha channel.
+	HasAlpha bool
+	// HasICC, HasExif and HasXMP report which metadata blobs are present.
+	HasICC, HasExif, HasXMP bool
+	// Details holds the format's own facts (a *[PNGInfo] for PNG).
+	Details any
+}
