@@ -3,6 +3,7 @@ package oneimage
 import (
 	"image"
 	"image/color"
+	"sync"
 )
 
 // FromImage returns img as a Pixmap. The common standard-library types are
@@ -162,8 +163,69 @@ func (p *Pixmap) Convert(f PixelFormat) (*Pixmap, error) {
 		convertViaFloat(p, q)
 		return q, nil
 	}
+	if p.Format.Sample == Uint8 && f.Sample == Uint8 && p.Format.Model == f.Model && p.Format.HasAlpha() && f.HasAlpha() {
+		convertU8AlphaMode(p, q)
+		return q, nil
+	}
 	convertViaU16(p, q)
 	return q, nil
+}
+
+// alphaTabs holds, for every 8-bit alpha and colour value, the result of the
+// 16-bit premultiply and unpremultiply used by convertViaU16 rounded back to
+// 8 bits, so the 8-bit path gives the same bytes without a division per
+// channel. Index is alpha<<8 | colour.
+var alphaTabs struct {
+	once       sync.Once
+	pre, unpre []uint8
+}
+
+func buildAlphaTabs() {
+	t := &alphaTabs
+	t.pre, t.unpre = make([]uint8, 1<<16), make([]uint8, 1<<16)
+	for a := 0; a < 256; a++ {
+		a16 := uint32(a) * 257
+		for c := 0; c < 256; c++ {
+			c16 := uint32(c) * 257
+			t.pre[a<<8|c] = uint8((uint32(premul16(c16, a16)) + 128) / 257)
+			t.unpre[a<<8|c] = uint8((uint32(unpremul16(c16, a16)) + 128) / 257)
+		}
+	}
+}
+
+// convertU8AlphaMode converts between straight and premultiplied alpha for
+// 8-bit gray+alpha and RGBA pixmaps of the same model.
+func convertU8AlphaMode(p, q *Pixmap) {
+	alphaTabs.once.Do(buildAlphaTabs)
+	nc := p.Format.Channels()
+	w, h := p.Rect.Dx(), p.Rect.Dy()
+	var tab []uint8
+	switch {
+	case p.Format.Alpha == AlphaPremultiplied && q.Format.Alpha != AlphaPremultiplied:
+		tab = alphaTabs.unpre
+	case p.Format.Alpha != AlphaPremultiplied && q.Format.Alpha == AlphaPremultiplied:
+		tab = alphaTabs.pre
+	}
+	for y := 0; y < h; y++ {
+		src := p.Pix8[y*p.Stride : y*p.Stride+w*nc]
+		dst := q.Pix8[y*q.Stride : y*q.Stride+w*nc]
+		if tab == nil {
+			copy(dst, src)
+			continue
+		}
+		if nc == 4 {
+			for x := 0; x+4 <= len(src) && x+4 <= len(dst); x += 4 {
+				s, d := src[x:x+4:x+4], dst[x:x+4:x+4]
+				a := uint(s[3]) << 8
+				d[0], d[1], d[2], d[3] = tab[a|uint(s[0])], tab[a|uint(s[1])], tab[a|uint(s[2])], s[3]
+			}
+			continue
+		}
+		for x := 0; x+2 <= len(src) && x+2 <= len(dst); x += 2 {
+			a := uint(src[x+1]) << 8
+			dst[x], dst[x+1] = tab[a|uint(src[x])], src[x+1]
+		}
+	}
 }
 
 // convertU8 handles 8-bit straight-alpha changes of model and alpha only.

@@ -2,6 +2,7 @@ package psd_test
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"image"
 	"image/color"
@@ -90,4 +91,13 @@ func Example_decode() {
 	}
 	fmt.Println(img.Format, img.Frames[0].Image.Bounds().Size())
 	// Output: psd (3,2)
+}
+
+// A cancelled context stops a load before any layer is built.
+func ExampleWithContext() {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	_, err := psd.Load([]byte("8BPS"), psd.WithContext(ctx))
+	fmt.Println(err)
+	// Output: context canceled
 }

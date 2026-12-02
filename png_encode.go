@@ -478,7 +478,10 @@ func (e *pngEnc) write(w io.Writer) error {
 	case PNGDefaultCompression:
 		level = flate.DefaultCompression
 	}
-	zw := flate.NewZlibWriter(io.Discard, level)
+	var zw *flate.Writer
+	if level == flate.NoCompression {
+		zw = flate.NewZlibWriter(io.Discard, level)
+	}
 
 	var seq uint32
 	for i := range e.frames {
@@ -504,9 +507,17 @@ func (e *pngEnc) write(w io.Writer) error {
 		if i > 0 {
 			sink.typ, sink.seq = "fdAT", &seq
 		}
-		zw.Reset(sink, level, true)
-		e.writeRows(zw, e.rasters[i].pix, rect)
-		if err := zw.Close(); err != nil && cw.err == nil {
+		var err error
+		if zw != nil {
+			zw.Reset(sink, level, true)
+			e.writeRows(zw, e.rasters[i].pix, rect)
+			err = zw.Close()
+		} else {
+			pw := flate.NewParallel(sink, level, true)
+			e.writeRowBands(pw, e.rasters[i].pix, rect)
+			err = pw.Close()
+		}
+		if err != nil && cw.err == nil {
 			cw.err = err
 		}
 		sink.flush()
@@ -606,6 +617,75 @@ func (e *pngEnc) writeRows(zw *flate.Writer, pix []byte, rect image.Rectangle) {
 	}
 }
 
+// writeRowBands filters the scanlines of rect in bands of about one deflate
+// chunk and hands each band to p, which compresses earlier bands while later
+// ones are still being filtered. A band's rows depend only on the raster, so
+// the bytes are the same however the work is scheduled.
+func (e *pngEnc) writeRowBands(p *flate.Parallel, pix []byte, rect image.Rectangle) {
+	w, h := rect.Dx(), rect.Dy()
+	bitsPP := e.pxBytes * 8
+	if e.indexed {
+		bitsPP = e.idxBits
+	}
+	rowBytes := (w*bitsPP + 7) / 8
+	bpp := max(1, bitsPP/8)
+	srcRow := e.w * e.pxBytes
+	packed := e.indexed && e.idxBits < 8
+	// rowAt returns scanline r as PNG sample bytes. Whole-byte rasters are
+	// used in place; packed indexed rows are built into scratch.
+	rowAt := func(r int, scratch []byte) []byte {
+		src := pix[(rect.Min.Y+r)*srcRow+rect.Min.X*e.pxBytes:][:w*e.pxBytes]
+		if !packed {
+			return src
+		}
+		clear(scratch)
+		per := 8 / e.idxBits
+		for x, v := range src {
+			scratch[x/per] |= v << (8 - e.idxBits*(x%per+1))
+		}
+		return scratch
+	}
+	bandRows := max(1, flate.ChunkSize/(rowBytes+1))
+	for lo := 0; lo < h; lo += bandRows {
+		hi := min(lo+bandRows, h)
+		p.Submit(func() []byte {
+			out := make([]byte, 0, (hi-lo)*(rowBytes+1))
+			var scratchA, scratchB []byte
+			if packed {
+				scratchA, scratchB = make([]byte, rowBytes), make([]byte, rowBytes)
+			}
+			var cand [5][]byte
+			for i := range cand {
+				cand[i] = make([]byte, rowBytes+1)
+			}
+			prev := make([]byte, rowBytes) // the row above the image is zero
+			if lo > 0 {
+				prev = rowAt(lo-1, scratchA)
+			}
+			for r := lo; r < hi; r++ {
+				cur := rowAt(r, scratchB)
+				out = append(out, e.filterRow(cur, prev, bpp, &cand)...)
+				prev = cur
+				scratchA, scratchB = scratchB, scratchA
+			}
+			return out
+		}, hi == h)
+	}
+}
+
+// absTab is the cost of a filtered byte for the adaptive filter choice: its
+// magnitude when read as a signed value (PNG 3rd ed. section 12.8).
+var absTab = func() (t [256]uint8) {
+	for i := range t {
+		if i < 128 {
+			t[i] = uint8(i)
+		} else {
+			t[i] = uint8(256 - i)
+		}
+	}
+	return
+}()
+
 // filterRow applies the configured filter (or picks one) and returns the
 // scanline with its filter byte.
 func (e *pngEnc) filterRow(cur, prev []byte, bpp int, cand *[5][]byte) []byte {
@@ -628,15 +708,7 @@ func (e *pngEnc) filterRow(cur, prev []byte, bpp int, cand *[5][]byte) []byte {
 		}
 		best, bestSum := 0, -1
 		for t := 0; t < 5; t++ {
-			applyFilter(t, cur, prev, bpp, cand[t])
-			sum := 0
-			for _, b := range cand[t][1:] {
-				if b < 128 {
-					sum += int(b)
-				} else {
-					sum += 256 - int(b)
-				}
-			}
+			sum := filterSum(t, cur, prev, bpp, cand[t])
 			if bestSum < 0 || sum < bestSum {
 				best, bestSum = t, sum
 			}
@@ -645,6 +717,81 @@ func (e *pngEnc) filterRow(cur, prev []byte, bpp int, cand *[5][]byte) []byte {
 	}
 	applyFilter(ft, cur, prev, bpp, cand[0])
 	return cand[0]
+}
+
+// filterSum is applyFilter that also returns the sum of the filtered bytes'
+// magnitudes, in one pass.
+func filterSum(ft int, cur, prev []byte, bpp int, out []byte) int {
+	out[0] = byte(ft)
+	n := len(cur)
+	o := out[1 : 1+n]
+	prev = prev[:n]
+	sum := 0
+	switch ft {
+	case 0:
+		copy(o, cur)
+		for _, v := range cur {
+			sum += int(absTab[v])
+		}
+	case 1:
+		k := min(bpp, n)
+		copy(o[:k], cur)
+		for _, v := range cur[:k] {
+			sum += int(absTab[v])
+		}
+		for i := bpp; i < n; i++ {
+			v := cur[i] - cur[i-bpp]
+			o[i] = v
+			sum += int(absTab[v])
+		}
+	case 2:
+		for i, c := range cur {
+			v := c - prev[i]
+			o[i] = v
+			sum += int(absTab[v])
+		}
+	case 3:
+		for i := 0; i < n && i < bpp; i++ {
+			v := cur[i] - prev[i]>>1
+			o[i] = v
+			sum += int(absTab[v])
+		}
+		for i := bpp; i < n; i++ {
+			v := cur[i] - byte((uint(cur[i-bpp])+uint(prev[i]))>>1)
+			o[i] = v
+			sum += int(absTab[v])
+		}
+	default:
+		for i := 0; i < n && i < bpp; i++ {
+			v := cur[i] - prev[i]
+			o[i] = v
+			sum += int(absTab[v])
+		}
+		for i := bpp; i < n; i++ {
+			a, b, c := int(cur[i-bpp]), int(prev[i]), int(prev[i-bpp])
+			pa, pb, pc := b-c, a-c, a+b-2*c
+			if pa < 0 {
+				pa = -pa
+			}
+			if pb < 0 {
+				pb = -pb
+			}
+			if pc < 0 {
+				pc = -pc
+			}
+			p := a
+			if pb < pa {
+				pa, p = pb, b
+			}
+			if pc < pa {
+				p = c
+			}
+			v := cur[i] - byte(p)
+			o[i] = v
+			sum += int(absTab[v])
+		}
+	}
+	return sum
 }
 
 // applyFilter writes the filter byte and the filtered scanline to out

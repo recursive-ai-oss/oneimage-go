@@ -288,3 +288,14 @@ func BenchmarkDeflate(b *testing.B) {
 		})
 	}
 }
+
+// RFC 1951 3.2.7 allows a lone distance code only as one bit; a single code of
+// any other length is an incomplete code, which zlib and the standard library
+// refuse.
+func TestIncompleteSingleCodeRefused(t *testing.T) {
+	in := []byte("\xed\xca\xc9\x11\x80 \x14\x05\xc1T^\x04\xe4\x04\x88\xbb~Eq\x8b\xde2\n/s.\xde000000000000000000")
+	r := flate.NewReader(bytes.NewReader(in))
+	if _, err := io.ReadAll(r); err == nil {
+		t.Fatal("a lone distance code longer than one bit was accepted")
+	}
+}

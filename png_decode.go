@@ -438,15 +438,9 @@ func (w *pngWork) decodeImage(h pngHeader, segs [][]byte, segSize int, expand, k
 				tmp16 = grow16(tmp16, pw*outCh)
 			}
 		}
-		for r := 0; r < ph; r++ {
-			if _, err := io.ReadFull(zr, cur); err != nil {
-				return nil, w.mapReadErr(err)
-			}
-			if err := pngUnfilter(cur[0], cur[1:], prev[1:], bpp); err != nil {
-				return nil, err
-			}
+		// process stores the unfiltered scanline r of this pass.
+		process := func(r int, line []byte) error {
 			y := y0 + r*dy
-			line := cur[1:]
 			switch {
 			case keepIdx:
 				dst := tmp8
@@ -454,7 +448,7 @@ func (w *pngWork) decodeImage(h pngHeader, segs [][]byte, segSize int, expand, k
 					dst = pal.Pix[y*pal.Stride : y*pal.Stride+pw]
 				}
 				if err := u.unpack8(dst, line, pw); err != nil {
-					return nil, pngFormatErr("%v", err)
+					return pngFormatErr("%v", err)
 				}
 				if h.interlaced {
 					for i := 0; i < pw; i++ {
@@ -467,7 +461,7 @@ func (w *pngWork) decodeImage(h pngHeader, segs [][]byte, segSize int, expand, k
 					dst = pm.Pix8[y*pm.Stride : y*pm.Stride+pw*outCh]
 				}
 				if err := u.unpack8(dst, line, pw); err != nil {
-					return nil, pngFormatErr("%v", err)
+					return pngFormatErr("%v", err)
 				}
 				if h.interlaced {
 					row := pm.Pix8[y*pm.Stride:]
@@ -489,6 +483,24 @@ func (w *pngWork) decodeImage(h pngHeader, segs [][]byte, segSize int, expand, k
 						copy(row[o:o+outCh], tmp16[i*outCh:i*outCh+outCh])
 					}
 				}
+			}
+			return nil
+		}
+		if !h.interlaced && int64(ph)*int64(rowBytes+1) >= pngPipelineMin {
+			if err := pngPipeline(zr, ph, rowBytes, bpp, w.mapReadErr, process); err != nil {
+				return nil, err
+			}
+			continue
+		}
+		for r := 0; r < ph; r++ {
+			if _, err := io.ReadFull(zr, cur); err != nil {
+				return nil, w.mapReadErr(err)
+			}
+			if err := pngUnfilter(cur[0], cur[1:], prev[1:], bpp); err != nil {
+				return nil, err
+			}
+			if err := process(r, cur[1:]); err != nil {
+				return nil, err
 			}
 			cur, prev = prev, cur
 		}
@@ -694,4 +706,86 @@ func compose[T uint8 | uint16](canvas, frame []T, cstride, fstride int, c pngFra
 			dst[i+3] = T((oa + full/2) / full)
 		}
 	}
+}
+
+// pngPipelineMin is the raw size from which inflating and unfiltering run on
+// separate goroutines.
+const pngPipelineMin = 1 << 19
+
+// pngPipeline reads the ph scanlines of a non-interlaced image from zr on a
+// goroutine, in batches, while this goroutine unfilters them and hands each
+// to process. Only this goroutine touches the output; the reader runs ahead
+// by a few batches. An error while reading is reported after the rows before
+// it have been processed, as when the two ran in turn.
+func pngPipeline(zr io.Reader, ph, rowBytes, bpp int, mapErr func(error) error, process func(r int, line []byte) error) error {
+	type batch struct {
+		buf  []byte
+		rows int
+		err  error
+	}
+	stride := rowBytes + 1
+	per := max(1, (128<<10)/stride)
+	free := make(chan []byte, 4)
+	for i := 0; i < cap(free); i++ {
+		free <- make([]byte, per*stride)
+	}
+	full := make(chan batch, cap(free))
+	stop := make(chan struct{})
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		defer close(full)
+		for r := 0; r < ph; {
+			var buf []byte
+			select {
+			case buf = <-free:
+			case <-stop:
+				return
+			}
+			n := min(per, ph-r)
+			got, err := io.ReadFull(zr, buf[:n*stride])
+			rows := got / stride
+			full <- batch{buf: buf, rows: rows, err: err}
+			if err != nil {
+				return
+			}
+			r += n
+		}
+	}()
+	finish := func() {
+		close(stop)
+		for range full { // let a blocked sender go
+		}
+		<-done
+	}
+	last := make([]byte, stride) // the previous batch's final row; zero above the image
+	r := 0
+	for b := range full {
+		for i := 0; i < b.rows; i++ {
+			cur := b.buf[i*stride : (i+1)*stride]
+			prev := last
+			if i > 0 {
+				prev = b.buf[(i-1)*stride : i*stride]
+			}
+			if err := pngUnfilter(cur[0], cur[1:], prev[1:], bpp); err != nil {
+				finish()
+				return err
+			}
+			if err := process(r, cur[1:]); err != nil {
+				finish()
+				return err
+			}
+			r++
+		}
+		if b.rows > 0 {
+			copy(last, b.buf[(b.rows-1)*stride:b.rows*stride])
+		}
+		if b.err != nil {
+			finish()
+			return mapErr(b.err)
+		}
+		free <- b.buf
+	}
+	<-done
+	return nil
 }

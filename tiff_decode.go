@@ -666,44 +666,49 @@ func tiffUnassociate(pm *Pixmap) {
 	oc := f.Channels()
 	nc := oc - 1
 	w := pm.Rect.Dx()
-	for y := 0; y < pm.Rect.Dy(); y++ {
-		switch f.Sample {
-		case Uint8:
-			row := pm.Pix8[y*pm.Stride : y*pm.Stride+w*oc]
-			for i := 0; i < len(row); i += oc {
-				a := uint32(row[i+nc])
-				for c := 0; c < nc; c++ {
-					if a == 0 {
-						row[i+c] = 0
-					} else if a != 255 {
-						row[i+c] = uint8(min(255, (uint32(row[i+c])*255+a/2)/a))
+	parallelRows(pm.Rect.Dy(), int64(pm.Rect.Dy())*int64(w)*4, func(y0, y1 int) {
+		for y := y0; y < y1; y++ {
+			switch f.Sample {
+			case Uint8:
+				row := pm.Pix8[y*pm.Stride : y*pm.Stride+w*oc]
+				if oc == 4 && opaqueRGBA(row) {
+					continue // alpha 255 leaves the colour as stored
+				}
+				for i := 0; i < len(row); i += oc {
+					a := uint32(row[i+nc])
+					for c := 0; c < nc; c++ {
+						if a == 0 {
+							row[i+c] = 0
+						} else if a != 255 {
+							row[i+c] = uint8(min(255, (uint32(row[i+c])*255+a/2)/a))
+						}
 					}
 				}
-			}
-		case Uint16:
-			row := pm.Pix16[y*pm.Stride : y*pm.Stride+w*oc]
-			for i := 0; i < len(row); i += oc {
-				a := uint32(row[i+nc])
-				for c := 0; c < nc; c++ {
-					if a == 0 {
-						row[i+c] = 0
-					} else if a != 65535 {
-						row[i+c] = uint16(min(65535, (uint32(row[i+c])*65535+a/2)/a))
+			case Uint16:
+				row := pm.Pix16[y*pm.Stride : y*pm.Stride+w*oc]
+				for i := 0; i < len(row); i += oc {
+					a := uint32(row[i+nc])
+					for c := 0; c < nc; c++ {
+						if a == 0 {
+							row[i+c] = 0
+						} else if a != 65535 {
+							row[i+c] = uint16(min(65535, (uint32(row[i+c])*65535+a/2)/a))
+						}
 					}
 				}
-			}
-		case Float32:
-			row := pm.PixF[y*pm.Stride : y*pm.Stride+w*oc]
-			for i := 0; i < len(row); i += oc {
-				a := row[i+nc]
-				for c := 0; c < nc; c++ {
-					if a == 0 {
-						row[i+c] = 0
-					} else {
-						row[i+c] /= a
+			case Float32:
+				row := pm.PixF[y*pm.Stride : y*pm.Stride+w*oc]
+				for i := 0; i < len(row); i += oc {
+					a := row[i+nc]
+					for c := 0; c < nc; c++ {
+						if a == 0 {
+							row[i+c] = 0
+						} else {
+							row[i+c] /= a
+						}
 					}
 				}
 			}
 		}
-	}
+	})
 }

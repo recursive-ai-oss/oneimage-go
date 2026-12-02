@@ -7,61 +7,59 @@ package vp8
 // applyLoopFilter filters a reconstructed frame in place.
 func applyLoopFilter(f *Frame, mbw, mbh int, filters []mbFilter, simple bool) {
 	ys, cs := f.YStride, f.UVStride
-	for my := 0; my < mbh; my++ {
-		for mx := 0; mx < mbw; mx++ {
-			flt := filters[my*mbw+mx]
-			if flt.limit == 0 {
-				continue
-			}
-			limit, il, hev := int(flt.limit), int(flt.ilevel), int(flt.hev)
-			mbLim := limit + 4
-			yo := my*16*ys + mx*16
-			co := my*8*cs + mx*8
-			if simple {
-				if mx > 0 {
-					simpleEdge(f.Y, yo, 1, ys, 16, mbLim)
-				}
-				if flt.inner {
-					for k := 4; k < 16; k += 4 {
-						simpleEdge(f.Y, yo+k, 1, ys, 16, limit)
-					}
-				}
-				if my > 0 {
-					simpleEdge(f.Y, yo, ys, 1, 16, mbLim)
-				}
-				if flt.inner {
-					for k := 4; k < 16; k += 4 {
-						simpleEdge(f.Y, yo+k*ys, ys, 1, 16, limit)
-					}
-				}
-				continue
-			}
+	wavefront(mbw, mbh, func(mx, my int) {
+		flt := filters[my*mbw+mx]
+		if flt.limit == 0 {
+			return
+		}
+		limit, il, hev := int(flt.limit), int(flt.ilevel), int(flt.hev)
+		mbLim := limit + 4
+		yo := my*16*ys + mx*16
+		co := my*8*cs + mx*8
+		if simple {
 			if mx > 0 {
-				normalEdge(f.Y, yo, 1, ys, 16, mbLim, il, hev, true)
-				normalEdge(f.U, co, 1, cs, 8, mbLim, il, hev, true)
-				normalEdge(f.V, co, 1, cs, 8, mbLim, il, hev, true)
+				simpleEdge(f.Y, yo, 1, ys, 16, mbLim)
 			}
 			if flt.inner {
 				for k := 4; k < 16; k += 4 {
-					normalEdge(f.Y, yo+k, 1, ys, 16, limit, il, hev, false)
+					simpleEdge(f.Y, yo+k, 1, ys, 16, limit)
 				}
-				normalEdge(f.U, co+4, 1, cs, 8, limit, il, hev, false)
-				normalEdge(f.V, co+4, 1, cs, 8, limit, il, hev, false)
 			}
 			if my > 0 {
-				normalEdge(f.Y, yo, ys, 1, 16, mbLim, il, hev, true)
-				normalEdge(f.U, co, cs, 1, 8, mbLim, il, hev, true)
-				normalEdge(f.V, co, cs, 1, 8, mbLim, il, hev, true)
+				simpleEdge(f.Y, yo, ys, 1, 16, mbLim)
 			}
 			if flt.inner {
 				for k := 4; k < 16; k += 4 {
-					normalEdge(f.Y, yo+k*ys, ys, 1, 16, limit, il, hev, false)
+					simpleEdge(f.Y, yo+k*ys, ys, 1, 16, limit)
 				}
-				normalEdge(f.U, co+4*cs, cs, 1, 8, limit, il, hev, false)
-				normalEdge(f.V, co+4*cs, cs, 1, 8, limit, il, hev, false)
 			}
+			return
 		}
-	}
+		if mx > 0 {
+			normalEdge(f.Y, yo, 1, ys, 16, mbLim, il, hev, true)
+			normalEdge(f.U, co, 1, cs, 8, mbLim, il, hev, true)
+			normalEdge(f.V, co, 1, cs, 8, mbLim, il, hev, true)
+		}
+		if flt.inner {
+			for k := 4; k < 16; k += 4 {
+				normalEdge(f.Y, yo+k, 1, ys, 16, limit, il, hev, false)
+			}
+			normalEdge(f.U, co+4, 1, cs, 8, limit, il, hev, false)
+			normalEdge(f.V, co+4, 1, cs, 8, limit, il, hev, false)
+		}
+		if my > 0 {
+			normalEdge(f.Y, yo, ys, 1, 16, mbLim, il, hev, true)
+			normalEdge(f.U, co, cs, 1, 8, mbLim, il, hev, true)
+			normalEdge(f.V, co, cs, 1, 8, mbLim, il, hev, true)
+		}
+		if flt.inner {
+			for k := 4; k < 16; k += 4 {
+				normalEdge(f.Y, yo+k*ys, ys, 1, 16, limit, il, hev, false)
+			}
+			normalEdge(f.U, co+4*cs, cs, 1, 8, limit, il, hev, false)
+			normalEdge(f.V, co+4*cs, cs, 1, 8, limit, il, hev, false)
+		}
+	})
 }
 
 func sc(v int) int {

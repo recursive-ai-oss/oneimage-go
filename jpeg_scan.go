@@ -3,6 +3,8 @@ package oneimage
 import (
 	"fmt"
 	"image"
+	"runtime"
+	"sync"
 )
 
 // setup fixes the geometry once the frame header is known: block grids, the
@@ -227,6 +229,18 @@ func (d *jpegDec) scan(b []byte) error {
 	ri := d.restart
 	rst := 0
 	total := mcuW * mcuH
+	if !d.prog && !d.arith && ri > 0 && runtime.GOMAXPROCS(0) > 1 && d.scanRestartParallel(sc, mcuW, mcuH, single) {
+		return nil
+	}
+	if !d.prog && total >= 1024 && runtime.GOMAXPROCS(0) > 1 {
+		d.def = newJPEGDefer(d)
+		// Every transform queued below must finish before the planes are
+		// read, also when the scan stops on an error.
+		defer func() {
+			d.def.finish()
+			d.def = nil
+		}()
+	}
 	for mcu := 0; mcu < total; mcu++ {
 		if ri > 0 && mcu > 0 && mcu%ri == 0 {
 			if err := d.restartScan(sc, rst&7); err != nil {
@@ -256,6 +270,9 @@ func (d *jpegDec) scan(b []byte) error {
 			}
 		} else if sc.bits.overrun() {
 			return jpegFormatErr("scan data ends early")
+		}
+		if d.def != nil && mx == mcuW-1 {
+			d.def.flush()
 		}
 	}
 	if d.arith {
@@ -305,25 +322,29 @@ func (d *jpegDec) finishScans() error {
 		}
 		return nil
 	}
-	var blk [64]int16
 	for i := range d.comps {
 		c := &d.comps[i]
 		if !c.haveQuant {
 			continue
 		}
-		for by := c.nby0; by < c.nby1; by++ {
-			for bx := c.nbx0; bx < c.nbx1; bx++ {
-				copy(blk[:], c.coef[(by*c.pbw+bx)*64:])
-				last := 0
-				for k := 1; k < 64; k++ {
-					if blk[k] != 0 {
-						last = k
-						break
+		// Block rows are independent: each writes its own rows of the plane.
+		rows := c.nby1 - c.nby0
+		parallelRows(rows, int64(rows)*int64(c.nbx1-c.nbx0)*64, func(lo, hi int) {
+			var blk [64]int16
+			for by := c.nby0 + lo; by < c.nby0+hi; by++ {
+				for bx := c.nbx0; bx < c.nbx1; bx++ {
+					copy(blk[:], c.coef[(by*c.pbw+bx)*64:])
+					last := 0
+					for k := 1; k < 64; k++ {
+						if blk[k] != 0 {
+							last = k
+							break
+						}
 					}
+					d.transform(c, bx, by, &blk, last)
 				}
-				d.store(c, bx, by, &blk, last)
 			}
-		}
+		})
 	}
 	return nil
 }
@@ -333,6 +354,15 @@ func (d *jpegDec) store(c *jpegComp, bx, by int, blk *[64]int16, last int) {
 	if bx < c.nbx0 || bx >= c.nbx1 || by < c.nby0 || by >= c.nby1 {
 		return
 	}
+	if d.def != nil {
+		d.def.add(c, bx, by, blk, last)
+		return
+	}
+	d.transform(c, bx, by, blk, last)
+}
+
+// transform runs the inverse DCT of one block into its component plane.
+func (d *jpegDec) transform(c *jpegComp, bx, by int, blk *[64]int16, last int) {
 	n := c.ssize
 	off := by*n*c.pstride + bx*n
 	if c.p8 != nil {
@@ -652,4 +682,75 @@ func (d *jpegDec) blkACRefineArith(sc *jpegScan, si int, c *jpegComp, bx, by int
 		}
 	}
 	return nil
+}
+
+// jpegBlock is one decoded block waiting for its inverse DCT.
+type jpegBlock struct {
+	c      *jpegComp
+	bx, by int32
+	last   int32
+	coef   [64]int16
+}
+
+// jpegDefer moves the inverse DCT of a sequential scan off the entropy
+// decoder's goroutine: finished MCU rows go to workers while the decoder
+// carries on. Blocks write disjoint parts of the planes, so the pixels are
+// the same as with inline transforms.
+type jpegDefer struct {
+	d   *jpegDec
+	cur []jpegBlock
+	wg  sync.WaitGroup
+	sem chan struct{}
+}
+
+var jpegBlockPool sync.Pool
+
+func newJPEGDefer(d *jpegDec) *jpegDefer {
+	return &jpegDefer{d: d, sem: make(chan struct{}, runtime.GOMAXPROCS(0))}
+}
+
+func (q *jpegDefer) add(c *jpegComp, bx, by int, blk *[64]int16, last int) {
+	if q.cur == nil {
+		if v, ok := jpegBlockPool.Get().(*[]jpegBlock); ok {
+			q.cur = (*v)[:0]
+		}
+	}
+	q.cur = append(q.cur, jpegBlock{c: c, bx: int32(bx), by: int32(by), last: int32(last), coef: *blk})
+}
+
+// flush hands the queued blocks to a worker, waiting while all are busy.
+func (q *jpegDefer) flush() {
+	if len(q.cur) == 0 {
+		return
+	}
+	batch := q.cur
+	q.cur = nil
+	q.sem <- struct{}{}
+	q.wg.Add(1)
+	go func() {
+		for i := range batch {
+			b := &batch[i]
+			q.d.transform(b.c, int(b.bx), int(b.by), &b.coef, int(b.last))
+		}
+		jpegBlockPool.Put(&batch)
+		<-q.sem
+		q.wg.Done()
+	}()
+}
+
+// finish transforms what is queued and waits for every worker.
+func (q *jpegDefer) finish() {
+	q.flush()
+	q.wg.Wait()
+}
+
+// parallelRows runs fn over [0, n) split into contiguous ranges on several
+// goroutines; cost estimates the work so small jobs stay on one.
+func parallelRows(n int, cost int64, fn func(lo, hi int)) {
+	workers := resizeWorkers(n, cost)
+	if workers <= 1 {
+		fn(0, n)
+		return
+	}
+	resizeParallel(n, workers, fn)
 }

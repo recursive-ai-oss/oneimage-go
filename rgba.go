@@ -16,9 +16,17 @@ func straightRGBA(img image.Image) (pix []uint8, w, h int, err error) {
 	if p == nil {
 		return nil, 0, 0, errNoPixels()
 	}
-	q, err := p.Convert(RGBA8)
-	if err != nil {
-		return nil, 0, 0, err
+	q := p
+	if f := p.Format; f.Sample == Uint8 && f.Model == RGB && f.Alpha == AlphaPremultiplied && opaque8(p) {
+		// Equal bytes under both alpha labels when nothing is transparent.
+		v := *p
+		v.Format = RGBA8
+		q = &v
+	} else {
+		var err error
+		if q, err = p.Convert(RGBA8); err != nil {
+			return nil, 0, 0, err
+		}
 	}
 	w, h = q.Rect.Dx(), q.Rect.Dy()
 	if q.Stride == 4*w {

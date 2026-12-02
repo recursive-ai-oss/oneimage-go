@@ -2,6 +2,7 @@ package psd
 
 import (
 	"bytes"
+	"context"
 	"encoding/binary"
 	"fmt"
 	"io"
@@ -19,7 +20,13 @@ type WriteOption func(*writeConfig)
 type writeConfig struct {
 	comp  Compression
 	large *bool
+	ctx   context.Context
 }
+
+// WithWriteContext makes [File.Save] and [File.Bytes] stop with ctx.Err() once
+// ctx is cancelled: it is checked before each layer is written out and
+// before the output is written.
+func WithWriteContext(ctx context.Context) WriteOption { return func(w *writeConfig) { w.ctx = ctx } }
 
 // WithCompression sets how channels are stored (default [RLE]).
 func WithCompression(c Compression) WriteOption { return func(w *writeConfig) { w.comp = c } }
@@ -665,6 +672,11 @@ func (f *File) build(cfg *flatConfig) ([]byte, error) {
 	}
 	stack := []frame{{f.doc.Root(), 0}}
 	for len(stack) > 0 {
+		if cfg.ctx != nil {
+			if err := cfg.ctx.Err(); err != nil {
+				return nil, err
+			}
+		}
 		top := &stack[len(stack)-1]
 		kids := top.g.Layers()
 		if top.i >= len(kids) {

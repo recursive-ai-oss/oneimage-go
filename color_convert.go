@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"image"
-	"runtime"
 	"sync"
 
 	"recursiveai.org/go/oneimage/internal/icc"
@@ -415,7 +414,7 @@ func (m *Image) ConvertPixels(f PixelFormat) (*Image, error) {
 // goroutines when the image has at least 65,536 pixels. Rows are independent,
 // so the result never depends on how the work was split.
 func colorParallelRows(h, pixels int, fn func(y0, y1 int)) {
-	workers := runtime.GOMAXPROCS(0)
+	workers := Parallelism()
 	if workers > 8 {
 		workers = 8
 	}

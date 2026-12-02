@@ -112,17 +112,15 @@ type gifPal struct {
 	colors  []quant.RGB
 	nOpaque int
 	trans   int // index of the transparent entry, or -1
-	lookup  map[uint32]uint8
+	lookup  colourMap
 }
 
 func rgbKey(r, g, b uint8) uint32 { return uint32(r)<<16 | uint32(g)<<8 | uint32(b) }
 
 func newGIFPal(opaque []quant.RGB, withTrans bool) *gifPal {
-	p := &gifPal{colors: append([]quant.RGB(nil), opaque...), nOpaque: len(opaque), trans: -1, lookup: make(map[uint32]uint8, len(opaque))}
+	p := &gifPal{colors: append([]quant.RGB(nil), opaque...), nOpaque: len(opaque), trans: -1}
 	for i, c := range opaque {
-		if _, ok := p.lookup[rgbKey(c[0], c[1], c[2])]; !ok {
-			p.lookup[rgbKey(c[0], c[1], c[2])] = uint8(i)
-		}
+		p.lookup.add(rgbKey(c[0], c[1], c[2]), uint8(i))
 	}
 	if withTrans {
 		p.trans = len(p.colors)
@@ -161,23 +159,42 @@ type gifEnc struct {
 }
 
 func (e *gifEnc) load() error {
+	n := len(e.img.Frames)
 	for i, f := range e.img.Frames {
 		if f.Image == nil {
 			return fmt.Errorf("%w: frame %d has no pixels", ErrOperation, i)
 		}
-		pix, w, h, err := straightRGBA(f.Image)
-		if err != nil {
-			return err
+	}
+	// Frames convert independently of each other.
+	type loaded struct {
+		pix  []uint8
+		w, h int
+		err  error
+	}
+	res := make([]loaded, n)
+	size := int64(1)
+	if b := e.img.Frames[0].Image.Bounds(); b.Dx() > 0 && b.Dy() > 0 {
+		size = int64(b.Dx()) * int64(b.Dy())
+	}
+	parallelRows(n, int64(n)*size*4, func(lo, hi int) {
+		for i := lo; i < hi; i++ {
+			r := &res[i]
+			r.pix, r.w, r.h, r.err = straightRGBA(e.img.Frames[i].Image)
+		}
+	})
+	for i, r := range res {
+		if r.err != nil {
+			return r.err
 		}
 		if i == 0 {
-			e.w, e.h = w, h
-			if w < 1 || h < 1 || w > 65535 || h > 65535 {
-				return fmt.Errorf("%w: GIF images are 1 to 65535 pixels on a side, not %dx%d", ErrOperation, w, h)
+			e.w, e.h = r.w, r.h
+			if r.w < 1 || r.h < 1 || r.w > 65535 || r.h > 65535 {
+				return fmt.Errorf("%w: GIF images are 1 to 65535 pixels on a side, not %dx%d", ErrOperation, r.w, r.h)
 			}
-		} else if w != e.w || h != e.h {
-			return fmt.Errorf("%w: frame %d is %dx%d, the first is %dx%d", ErrOperation, i, w, h, e.w, e.h)
+		} else if r.w != e.w || r.h != e.h {
+			return fmt.Errorf("%w: frame %d is %dx%d, the first is %dx%d", ErrOperation, i, r.w, r.h, e.w, e.h)
 		}
-		e.pix = append(e.pix, pix)
+		e.pix = append(e.pix, r.pix)
 	}
 	return nil
 }
@@ -231,7 +248,7 @@ func crop(pix []uint8, w int, r image.Rectangle) []uint8 {
 // first appearance and whether any pixel is transparent. It stops with exact
 // false as soon as more than limit colours are seen.
 func scanColours(pix []uint8, limit int) (cols []quant.RGB, trans, exact bool) {
-	seen := map[uint32]struct{}{}
+	var seen colourMap
 	var last uint32 = 1 << 24
 	exact = true
 	for i := 0; i+3 < len(pix); i += 4 {
@@ -250,14 +267,14 @@ func scanColours(pix []uint8, limit int) (cols []quant.RGB, trans, exact bool) {
 			continue
 		}
 		last = k
-		if _, ok := seen[k]; ok {
+		if _, ok := seen.get(k); ok {
 			continue
 		}
 		if len(cols) == limit {
 			exact = false // keep scanning: a transparent pixel still matters
 			continue
 		}
-		seen[k] = struct{}{}
+		seen.add(k, 0)
 		cols = append(cols, quant.RGB{pix[i], pix[i+1], pix[i+2]})
 	}
 	return cols, trans, exact
@@ -296,7 +313,8 @@ func (e *gifEnc) plan() {
 	if fixed != nil {
 		e.global = newGIFPal(fixed, true)
 	}
-	for i := 0; i < n; i++ {
+	e.frames = make([]gifOutFrame, n)
+	doFrame := func(i int) {
 		var base []uint8
 		if i > 0 && !needClear[i] {
 			base = e.pix[i-1]
@@ -324,8 +342,16 @@ func (e *gifEnc) plan() {
 			}
 			e.paletteFrame(&of, tight, i, animated)
 		}
-		e.frames = append(e.frames, of)
+		e.frames[i] = of
 	}
+	// The first frame fixes the global palette; the others only read it, so
+	// they plan side by side.
+	doFrame(0)
+	parallelRows(n-1, int64(n)*int64(e.w)*int64(e.h)*4, func(lo, hi int) {
+		for i := lo + 1; i < hi+1; i++ {
+			doFrame(i)
+		}
+	})
 }
 
 // emptyFrame writes a frame that changes nothing as one pixel at the top left:
@@ -371,7 +397,7 @@ func (e *gifEnc) paletteFrame(of *gifOutFrame, tight []uint8, i int, animated bo
 		if g != nil && usable(g) {
 			ok := true
 			for _, c := range cols {
-				if _, in := g.lookup[rgbKey(c[0], c[1], c[2])]; !in {
+				if _, in := g.lookup.get(rgbKey(c[0], c[1], c[2])); !in {
 					ok = false
 					break
 				}
@@ -419,7 +445,7 @@ func (e *gifEnc) paletteFrame(of *gifOutFrame, tight []uint8, i int, animated bo
 			if px[3] < quant.OpaqueAlpha {
 				idx[p] = uint8(pal.trans)
 			} else {
-				idx[p] = pal.lookup[rgbKey(px[0], px[1], px[2])]
+				idx[p], _ = pal.lookup.get(rgbKey(px[0], px[1], px[2]))
 			}
 		}
 	} else {
@@ -511,6 +537,15 @@ func (e *gifEnc) assemble() []byte {
 			b = append(b, 0)
 		}
 	}
+	// Frames compress independently; the bytes are joined in frame order.
+	lzwData := make([][]byte, n)
+	parallelRows(n, int64(n)*int64(e.w)*int64(e.h)*8, func(lo, hi int) {
+		for i := lo; i < hi; i++ {
+			f := &e.frames[i]
+			minCode := max(2, tableBits(len(f.pal.colors)))
+			lzwData[i], _ = lzw.Append(nil, f.idx, lzw.Config{LitWidth: minCode})
+		}
+	})
 	for i := range e.frames {
 		f := &e.frames[i]
 		if n > 1 || f.trans >= 0 {
@@ -539,8 +574,7 @@ func (e *gifEnc) assemble() []byte {
 		}
 		minCode := max(2, tableBits(len(f.pal.colors)))
 		b = append(b, byte(minCode))
-		data, _ := lzw.Append(nil, f.idx, lzw.Config{LitWidth: minCode})
-		b = gifBlocks(b, data)
+		b = gifBlocks(b, lzwData[i])
 	}
 	return append(b, 0x3B)
 }
@@ -554,4 +588,35 @@ func gifBlocks(b, data []byte) []byte {
 		data = data[n:]
 	}
 	return append(b, 0)
+}
+
+// colourMap maps up to 256 packed RGB colours to a palette index, by open
+// addressing in a table of 1024 slots (never more than a quarter full).
+type colourMap struct {
+	keys [1024]uint32 // key+1; 0 marks an empty slot
+	vals [1024]uint8
+}
+
+func colourSlot(k uint32) uint32 { return (k * 0x9E3779B1) >> 22 }
+
+func (m *colourMap) get(k uint32) (uint8, bool) {
+	for i := colourSlot(k); ; i = (i + 1) & 1023 {
+		switch m.keys[i] {
+		case k + 1:
+			return m.vals[i], true
+		case 0:
+			return 0, false
+		}
+	}
+}
+
+// add records k unless it is already present, so the first index wins.
+func (m *colourMap) add(k uint32, v uint8) {
+	i := colourSlot(k)
+	for ; m.keys[i] != 0; i = (i + 1) & 1023 {
+		if m.keys[i] == k+1 {
+			return
+		}
+	}
+	m.keys[i], m.vals[i] = k+1, v
 }
