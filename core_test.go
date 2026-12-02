@@ -342,11 +342,11 @@ func TestRegistryOrderAndLookup(t *testing.T) {
 	png, _ := LookupFormat("PNG")
 	all := Format{Name: "all", Sniff: func([]byte) bool { return true }}
 	sig, _ := EncodeBytes(NewPixmap(image.Rect(0, 0, 1, 1), NRGBA8), "png", nil)
-	r := NewRegistry(all, png)
+	r := testRegistry(all, png)
 	if f, ok := r.Detect(sig); !ok || f.Name != "all" {
 		t.Errorf("earlier registration should win: %v %v", f.Name, ok)
 	}
-	r = NewRegistry(png, all)
+	r = testRegistry(png, all)
 	if f, _ := r.Detect(sig); f.Name != "png" {
 		t.Errorf("got %v", f.Name)
 	}
@@ -359,7 +359,7 @@ func TestRegistryOrderAndLookup(t *testing.T) {
 	if err := r.Add(Format{Name: "x"}); !errors.Is(err, ErrOperation) {
 		t.Errorf("no sniff: %v", err)
 	}
-	if _, ok := NewRegistry().Detect(sig); ok {
+	if _, ok := testRegistry().Detect(sig); ok {
 		t.Error("an empty registry detects nothing")
 	}
 	for in, want := range map[string]string{"png": "png", ".PNG": "png", "dir/a.b/photo.JPG": "jpeg", "x.webp": "webp", "scan.jpeg": "jpeg"} {
@@ -376,7 +376,7 @@ func TestRegistryOrderAndLookup(t *testing.T) {
 
 func TestRegistryLimits(t *testing.T) {
 	data, _ := EncodeBytes(NewPixmap(image.Rect(0, 0, 20, 2), NRGBA8), "png", nil)
-	reg := NewRegistry()
+	reg := testRegistry()
 	png, _ := LookupFormat("png")
 	reg.Add(png)
 	reg.SetLimits(Limits{MaxDimension: 10})
@@ -654,7 +654,7 @@ func (e *plugEncoder) EncodeLimited(w io.Writer, img *Image, opts any, req *Enco
 
 func TestPluginEncoderNegotiation(t *testing.T) {
 	enc := &plugEncoder{formats: []PixelFormat{NRGBA16, NRGBA8}, single: true}
-	reg := NewRegistry(Format{Name: "plug", Sniff: func([]byte) bool { return false }, Encoder: enc})
+	reg := testRegistry(Format{Name: "plug", Sniff: func([]byte) bool { return false }, Encoder: enc})
 	a := NewPixmap(image.Rect(0, 0, 2, 2), NRGBA8)
 	b := NewPixmap(image.Rect(0, 0, 2, 2), NRGBA8)
 	img := &Image{Frames: []Frame{{Image: a}, {Image: b}}, LoopCount: 3}

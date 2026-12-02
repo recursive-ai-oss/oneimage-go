@@ -26,14 +26,21 @@ type Registry struct {
 }
 
 // NewRegistry returns a registry holding the given formats, in order. A
-// format without a name or signature test, or with a name already present, is
-// skipped; use [Registry.Add] to learn why.
-func NewRegistry(formats ...Format) *Registry {
+// format without a name or signature test, or with a name already present,
+// makes it fail: the error joins every such failure (see [errors.Join]), each
+// an [ErrOperation], and the registry is nil.
+func NewRegistry(formats ...Format) (*Registry, error) {
 	r := &Registry{}
+	var errs []error
 	for _, f := range formats {
-		_ = r.Add(f)
+		if err := r.Add(f); err != nil {
+			errs = append(errs, err)
+		}
 	}
-	return r
+	if err := errors.Join(errs...); err != nil {
+		return nil, err
+	}
+	return r, nil
 }
 
 // DefaultRegistry returns a registry holding a copy of the process-wide
@@ -183,9 +190,9 @@ func forExtensionIn(list []Format, s string) (Format, bool) {
 	return Format{}, false
 }
 
-// CheckMetadata verifies the metadata blobs against MaxMetadataBytes (the
-// receiver must be resolved) and returns a [*LimitError] when they are too
-// large. Text entries count with their keyword and text.
+// CheckMetadata verifies the metadata blobs against MaxMetadataBytes and
+// returns a [*LimitError] when they are too large. Like every Check method it
+// resolves the receiver itself, so unset fields mean the defaults. Text entries count with their keyword and text.
 func (l Limits) CheckMetadata(format string, m Metadata) error {
 	total := int64(m.TotalBytes())
 	for _, t := range m.Text {
@@ -195,8 +202,9 @@ func (l Limits) CheckMetadata(format string, m Metadata) error {
 }
 
 // CheckMetadataBytes verifies a metadata size in bytes against
-// MaxMetadataBytes (the receiver must be resolved).
+// MaxMetadataBytes.
 func (l Limits) CheckMetadataBytes(format string, n int64) error {
+	l = l.Resolved()
 	if n > l.MaxMetadataBytes {
 		return &LimitError{Format: format, Limit: "metadata bytes", Value: n, Max: l.MaxMetadataBytes}
 	}
@@ -204,10 +212,11 @@ func (l Limits) CheckMetadataBytes(format string, n int64) error {
 }
 
 // CheckFrames verifies a list of frame sizes (as width, height pairs) against
-// the frame-count, per-frame, per-dimension and total-pixel limits (the
-// receiver must be resolved). It is the check a decoder runs on a file's
+// the frame-count, per-frame, per-dimension and total-pixel limits. It is the
+// check a decoder runs on a file's
 // declared frames before allocating anything.
 func (l Limits) CheckFrames(format string, sizes []image.Point) error {
+	l = l.Resolved()
 	if len(sizes) > l.MaxFrames {
 		return &LimitError{Format: format, Limit: "frames", Value: int64(len(sizes)), Max: int64(l.MaxFrames)}
 	}
