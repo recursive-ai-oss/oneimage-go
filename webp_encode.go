@@ -178,7 +178,7 @@ func (webpEncoder) Encode(w io.Writer, img *Image, opts any) error {
 			x0, y0, x1, y1 := 0, 0, cw, ch
 			if prev != nil {
 				var ok bool
-				x0, y0, x1, y1, ok = changedRect(prev, f, exact)
+				x0, y0, x1, y1, ok = webpChangedRect(prev, f, exact)
 				if !ok {
 					x0, y0, x1, y1 = 0, 0, 1, 1
 				}
@@ -289,9 +289,9 @@ func hasTransparency(p *Pixmap) bool {
 	return false
 }
 
-// changedRect returns the smallest rectangle, with an even origin, that holds
+// webpChangedRect returns the smallest rectangle, with an even origin, that holds
 // every pixel that differs between two frames.
-func changedRect(a, b *Pixmap, exact bool) (x0, y0, x1, y1 int, ok bool) {
+func webpChangedRect(a, b *Pixmap, exact bool) (x0, y0, x1, y1 int, ok bool) {
 	w, h := a.Rect.Dx(), a.Rect.Dy()
 	x0, y0, x1, y1 = w, h, 0, 0
 	for y := 0; y < h; y++ {
