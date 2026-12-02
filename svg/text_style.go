@@ -1,6 +1,7 @@
 package svg
 
 import (
+	"strconv"
 	"strings"
 
 	"recursiveai.org/go/oneimage/text"
@@ -266,3 +267,114 @@ use view`) {
 	}
 	return m
 }()
+
+// fontStretchValues are the font-stretch keywords as percentages of the
+// normal width (CSS Fonts 4 section 2.4).
+var fontStretchValues = map[string]float64{
+	"ultra-condensed": 50, "extra-condensed": 62.5, "condensed": 75, "semi-condensed": 87.5, "normal": 100,
+	"semi-expanded": 112.5, "expanded": 125, "extra-expanded": 150, "ultra-expanded": 200,
+}
+
+// resolveTextVariations reads font-stretch, font-optical-sizing and
+// font-variation-settings.
+func (r *renderer) resolveTextVariations(n *node, t *textStyle) {
+	if v, ok := n.get("font-stretch"); ok {
+		k := keyword(v)
+		if p, ok := fontStretchValues[k]; ok {
+			t.stretch = p
+		} else if l, ok := parseLength(k); ok && l.unit == unitPct && l.v >= 0 {
+			t.stretch = l.v
+		}
+	}
+	if v, ok := n.get("font-optical-sizing"); ok {
+		switch keyword(v) {
+		case "none":
+			t.noOptical = true
+		case "auto":
+			t.noOptical = false
+		}
+	}
+	if v, ok := n.get("font-variation-settings"); ok && keyword(v) != "inherit" {
+		t.variations = parseVariationSettings(v)
+	}
+}
+
+// parseVariationSettings reads font-variation-settings: "normal" or a comma
+// separated list of a quoted four-character axis tag and a number. A later
+// entry for a tag replaces an earlier one. An invalid list is ignored whole.
+func parseVariationSettings(v string) []text.Variation {
+	if keyword(v) == "normal" {
+		return nil
+	}
+	var out []text.Variation
+	for _, part := range strings.Split(v, ",") {
+		f := strings.Fields(part)
+		if len(f) != 2 {
+			return nil
+		}
+		tag := f[0]
+		if len(tag) != 6 || (tag[0] != '"' && tag[0] != '\'') || tag[5] != tag[0] {
+			return nil
+		}
+		val, ok := parseNumber(f[1])
+		if !ok {
+			return nil
+		}
+		tag = tag[1:5]
+		replaced := false
+		for i := range out {
+			if out[i].Tag == tag {
+				out[i].Value, replaced = val, true
+			}
+		}
+		if !replaced {
+			out = append(out, text.Variation{Tag: tag, Value: val})
+		}
+	}
+	return out
+}
+
+// designFor returns the variations that put a variable font at the design a
+// style asks for: weight, width, slant and optical size from the matching
+// properties, then the explicit font-variation-settings over them (CSS Fonts
+// 4 section 7.1, 7.2).
+func (t *textStyle) designFor(axes []text.Axis, size float64) []text.Variation {
+	var out []text.Variation
+	has := func(tag string) bool {
+		for _, a := range axes {
+			if a.Tag == tag {
+				return true
+			}
+		}
+		return false
+	}
+	if has("wght") {
+		out = append(out, text.Variation{Tag: "wght", Value: float64(t.weight)})
+	}
+	if has("wdth") {
+		out = append(out, text.Variation{Tag: "wdth", Value: t.stretch})
+	}
+	switch {
+	case t.oblique != 0 && has("slnt"):
+		out = append(out, text.Variation{Tag: "slnt", Value: -t.oblique})
+	case t.italic && has("ital"):
+		out = append(out, text.Variation{Tag: "ital", Value: 1})
+	case t.italic && has("slnt"):
+		out = append(out, text.Variation{Tag: "slnt", Value: -14})
+	}
+	if has("opsz") && !t.noOptical {
+		out = append(out, text.Variation{Tag: "opsz", Value: size})
+	}
+	return append(out, t.variations...)
+}
+
+// variationKey is a string that tells apart the designs of one font.
+func variationKey(v []text.Variation) string {
+	var sb strings.Builder
+	for _, x := range v {
+		sb.WriteString(x.Tag)
+		sb.WriteString(strconv.FormatFloat(x.Value, 'g', -1, 64))
+		sb.WriteByte(';')
+	}
+	return sb.String()
+}

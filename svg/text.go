@@ -25,7 +25,11 @@ type textStyle struct {
 	noKerning  bool
 	upright    bool // glyph-orientation / text-orientation: upright
 	xmlPreserv bool
-	noAA       bool // text-rendering: optimizeSpeed draws without anti-aliasing
+	noAA       bool    // text-rendering: optimizeSpeed draws without anti-aliasing
+	stretch    float64 // font-stretch as a percentage of normal width
+	oblique    float64 // slant of an oblique font-style in degrees; 0 for none
+	noOptical  bool    // font-optical-sizing: none
+	variations []text.Variation
 	// features are the OpenType features asked for by font-variant,
 	// font-feature-settings and font-kerning, in the order they apply.
 	features []text.Feature
@@ -39,7 +43,7 @@ func (t *textStyle) letterSpacing(vp [2]float64) float64 { return t.letterSp + t
 func (t *textStyle) wordSpacing(vp [2]float64) float64   { return t.wordSp + t.wordPct/100*vp[0] }
 
 func defaultTextStyle() textStyle {
-	return textStyle{families: []string{"serif"}, weight: 400}
+	return textStyle{families: []string{"serif"}, weight: 400, stretch: 100}
 }
 
 // splitFamilies reads a font-family list: comma separated names, optionally quoted.
@@ -98,13 +102,22 @@ func (r *renderer) resolveTextStyle(n *node, parent *style, s *style) {
 		}
 	}
 	if v, ok := n.get("font-style"); ok {
-		switch keyword(v) {
-		case "italic", "oblique":
-			t.italic = true
-		case "normal":
-			t.italic = false
+		switch k := keyword(v); {
+		case k == "italic":
+			t.italic, t.oblique = true, 0
+		case k == "normal":
+			t.italic, t.oblique = false, 0
+		case k == "oblique" || strings.HasPrefix(k, "oblique "):
+			// CSS Fonts 4 section 2.3: oblique takes an optional angle, 14deg by default.
+			t.italic, t.oblique = true, 14
+			if f := strings.Fields(k); len(f) == 2 {
+				if a, ok := parseAngle(f[1]); ok && a >= -90 && a <= 90 {
+					t.oblique = a
+				}
+			}
 		}
 	}
+	r.resolveTextVariations(n, t)
 	if v, ok := n.get("text-anchor"); ok {
 		switch keyword(v) {
 		case "start":
@@ -200,12 +213,15 @@ type fontSet struct {
 }
 
 type fontHolder struct {
-	once sync.Once
-	fs   *fontSet
+	once    sync.Once
+	fs      *fontSet
+	mu      sync.Mutex
+	designs map[fontKey]*text.Font
 }
 
 func (c *config) fontSet() *fontSet {
 	c.fh.once.Do(func() {
+		c.fh.designs = map[fontKey]*text.Font{}
 		fs := &fontSet{byName: map[string][]faceEnt{}}
 		// Every font file gets a collection of its own: faces of one family
 		// that differ only in weight would otherwise share a style slot.
@@ -264,6 +280,38 @@ func pickFace(faces []faceEnt, weight int, italic bool) faceEnt {
 	return best
 }
 
+// variableFont sets a variable font to the design the style asks for. The
+// designs are kept: a document uses a handful, and every glyph asks again.
+func (r *renderer) variableFont(fo *text.Font, ts *textStyle, size float64) *text.Font {
+	axes := fo.Axes()
+	if len(axes) == 0 {
+		return fo
+	}
+	vars := ts.designFor(axes, size)
+	key := fontKey{fo.Family(), fo.Style(), size, variationKey(vars)}
+	r.cfg.fh.mu.Lock()
+	defer r.cfg.fh.mu.Unlock()
+	if v, ok := r.cfg.fh.designs[key]; ok {
+		return v
+	}
+	vf, err := fo.WithVariations(vars...)
+	if err != nil {
+		vf = fo
+	}
+	if len(r.cfg.fh.designs) >= 256 {
+		clear(r.cfg.fh.designs)
+	}
+	r.cfg.fh.designs[key] = vf
+	return vf
+}
+
+type fontKey struct {
+	fam  *text.FontFamily
+	st   text.FontStyle
+	size float64
+	vars string
+}
+
 // faceList returns the faces to try for a style at a size, in order: the
 // document's families, then the fallback families, then any loaded font.
 func (r *renderer) faceList(ts *textStyle, size float64) []*text.Font {
@@ -286,7 +334,7 @@ func (r *renderer) faceList(ts *textStyle, size float64) []*text.Font {
 		seen[k] = true
 		e := pickFace(faces, ts.weight, ts.italic)
 		if fo, err := e.fam.Font(size, e.style); err == nil {
-			out = append(out, fo)
+			out = append(out, r.variableFont(fo, ts, size))
 		}
 	}
 	for _, name := range ts.families {
@@ -549,7 +597,7 @@ func sameFont(a, b *text.Font) bool {
 
 // sameShaping reports whether two styles ask for the same shaping.
 func sameShaping(a, b *textStyle) bool {
-	if a.noKerning != b.noKerning || a.letterSp != b.letterSp || a.letterPct != b.letterPct || len(a.features) != len(b.features) {
+	if a.noKerning != b.noKerning || variationKey(a.variations) != variationKey(b.variations) || a.weight != b.weight || a.stretch != b.stretch || a.italic != b.italic || a.oblique != b.oblique || a.letterSp != b.letterSp || a.letterPct != b.letterPct || len(a.features) != len(b.features) {
 		return false
 	}
 	for i := range a.features {
