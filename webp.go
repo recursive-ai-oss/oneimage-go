@@ -430,7 +430,7 @@ func (webpDecoder) Decode(data []byte, req *DecodeRequest) (*Image, error) {
 	if err := lim.CheckFrameBytes(webpName, f.cw, f.ch, 4); err != nil {
 		return nil, err
 	}
-	canvas := NewPixmap(image.Rect(0, 0, f.cw, f.ch), RGBA8)
+	canvas := NewPixmap(image.Rect(0, 0, f.cw, f.ch), NRGBA8)
 	for i := range f.frames {
 		fr := &f.frames[i]
 		if err := lim.CheckFrame(webpName, fr.w, fr.h); err != nil {
@@ -504,7 +504,7 @@ func webpCompose(c, fr *Pixmap, f *webpFrame) {
 }
 
 // decodeWebPFrame decodes one VP8 or VP8L image (with its ALPH chunk) to RGB
-// or, when it has transparency, straight RGBA.
+// or, when it has transparency, NRGBA.
 func decodeWebPFrame(fr *webpFrame, lim Limits) (*Pixmap, error) {
 	if err := lim.CheckFrame(webpName, fr.w, fr.h); err != nil {
 		return nil, err
@@ -537,7 +537,7 @@ func decodeWebPFrame(fr *webpFrame, lim Limits) (*Pixmap, error) {
 			}
 			return pm, nil
 		}
-		pm := NewPixmap(rect, RGBA8)
+		pm := NewPixmap(rect, NRGBA8)
 		for i, p := range pix {
 			pm.Pix8[4*i], pm.Pix8[4*i+1], pm.Pix8[4*i+2], pm.Pix8[4*i+3] = byte(p>>16), byte(p>>8), byte(p), byte(p>>24)
 		}
@@ -565,7 +565,7 @@ func decodeWebPFrame(fr *webpFrame, lim Limits) (*Pixmap, error) {
 	if err != nil {
 		return nil, err
 	}
-	pm := NewPixmap(rect, RGBA8)
+	pm := NewPixmap(rect, NRGBA8)
 	frame.ToRGB(pm.Pix8, pm.Stride, 4)
 	for i, a := range alpha {
 		pm.Pix8[4*i+3] = a

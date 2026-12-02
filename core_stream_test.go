@@ -45,7 +45,7 @@ func pixmapsEqual(t *testing.T, got, want *Pixmap) {
 }
 
 func TestSourceBandsEqualRegion(t *testing.T) {
-	formats := []PixelFormat{Gray8, RGB8, RGBA8, Gray16, RGB16, RGBA16}
+	formats := []PixelFormat{Gray8, RGB8, NRGBA8, Gray16, RGB16, NRGBA16}
 	for _, f := range formats {
 		src := streamTestPixmap(37, 53, f, 1)
 		data, err := EncodeBytes(src, "png", &PNGOptions{Color: PNGColorTruecolor})
@@ -98,7 +98,7 @@ func TestSourceBandsEqualRegion(t *testing.T) {
 
 func TestSourceBandsFallbackFormats(t *testing.T) {
 	// GIF has no row decoder: bands are cut from the decoded frame.
-	src := streamTestPixmap(20, 30, RGBA8, 2)
+	src := streamTestPixmap(20, 30, NRGBA8, 2)
 	data, err := EncodeBytes(src, "bmp", nil)
 	if err != nil {
 		t.Fatal(err)
@@ -221,7 +221,7 @@ func TestSourceBandsErrors(t *testing.T) {
 }
 
 func TestPNGWriterMatchesEncode(t *testing.T) {
-	for _, f := range []PixelFormat{Gray8, RGB8, RGBA8, Gray16, RGB16, RGBA16, {Gray, Uint8, AlphaStraight}} {
+	for _, f := range []PixelFormat{Gray8, RGB8, NRGBA8, Gray16, RGB16, NRGBA16, {Gray, Uint8, AlphaStraight}} {
 		src := streamTestPixmap(41, 29, f, 5)
 		for _, o := range []PNGOptions{{Color: PNGColorTruecolor}, {Color: PNGColorTruecolor, Filter: PNGFilterPaeth, Compression: 3}, {Color: PNGColorTruecolor, Compression: PNGNoCompression}} {
 			want, err := EncodeBytes(src, "png", &o)
@@ -281,11 +281,11 @@ func liveHeap() uint64 {
 func streamPNG(t *testing.T, w, h int) []byte {
 	t.Helper()
 	var buf bytes.Buffer
-	pw, err := NewPNGWriter(&buf, w, h, RGBA8, &PNGOptions{Color: PNGColorTruecolor, Filter: PNGFilterNone, Compression: 1}, Metadata{})
+	pw, err := NewPNGWriter(&buf, w, h, NRGBA8, &PNGOptions{Color: PNGColorTruecolor, Filter: PNGFilterNone, Compression: 1}, Metadata{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	band := NewPixmap(image.Rect(0, 0, w, 64), RGBA8)
+	band := NewPixmap(image.Rect(0, 0, w, 64), NRGBA8)
 	for y := 0; y < h; y += 64 {
 		n := min(64, h-y)
 		for r := 0; r < n; r++ {
@@ -336,7 +336,7 @@ func testTallBands(t *testing.T, w, h int, bound uint64) {
 	// heap, sampled at every band, never follows the image size.
 	var maxLive uint64
 	rows := 0
-	pw, err := NewPNGWriter(io.Discard, w, h, RGBA8, &PNGOptions{Color: PNGColorTruecolor, Filter: PNGFilterNone, Compression: 1}, Metadata{})
+	pw, err := NewPNGWriter(io.Discard, w, h, NRGBA8, &PNGOptions{Color: PNGColorTruecolor, Filter: PNGFilterNone, Compression: 1}, Metadata{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -395,7 +395,7 @@ func BenchmarkPNGBands(b *testing.B) {
 }
 
 func TestTIFFBands(t *testing.T) {
-	for _, f := range []PixelFormat{Gray8, RGB8, RGBA16} {
+	for _, f := range []PixelFormat{Gray8, RGB8, NRGBA16} {
 		src := streamTestPixmap(33, 70, f, 9)
 		for _, o := range []*TIFFOptions{nil, {RowsPerStrip: 16}} {
 			data, err := EncodeBytes(src, "tiff", o)

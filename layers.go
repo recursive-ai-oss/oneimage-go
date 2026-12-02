@@ -39,12 +39,12 @@ type Document struct {
 	stats LayerRenderStats
 }
 
-// DocumentOptions configures a [Document]; the zero value is an 8-bit RGBA
+// DocumentOptions configures a [Document]; the zero value is an 8-bit NRGBA
 // document with a transparent background that blends stored values.
 type DocumentOptions struct {
-	// Format is the pixel format of layers and renders: [RGBA8] (the
-	// default), [RGBA16] or [RGBAF32]. Pixels are straight (not
-	// premultiplied) RGBA.
+	// Format is the pixel format of layers and renders: [NRGBA8] (the
+	// default), [NRGBA16] or [NRGBAF32]. Pixels are straight (not
+	// premultiplied) colour.
 	Format PixelFormat
 	// Background is the colour under every layer (default transparent).
 	Background color.NRGBA
@@ -92,12 +92,12 @@ func NewDocument(width, height int, opts DocumentOptions) (*Document, error) {
 		return nil, &LimitError{Limit: "document size", Max: MaxDocumentPixels}
 	}
 	if opts.Format == (PixelFormat{}) {
-		opts.Format = RGBA8
+		opts.Format = NRGBA8
 	}
 	switch opts.Format {
-	case RGBA8, RGBA16, RGBAF32:
+	case NRGBA8, NRGBA16, NRGBAF32:
 	default:
-		return nil, fmt.Errorf("%w: documents are RGBA8, RGBA16 or RGBAF32, not %v", ErrUnsupported, opts.Format)
+		return nil, fmt.Errorf("%w: documents are NRGBA8, NRGBA16 or NRGBAF32, not %v", ErrUnsupported, opts.Format)
 	}
 	if opts.RenderCacheBytes == 0 {
 		opts.RenderCacheBytes = 256 << 20
@@ -400,7 +400,7 @@ type pixStore struct {
 	spill  *spillEntry
 }
 
-// PixelLayer is a layer of pixels placed at an offset. Its pixels are RGBA in
+// PixelLayer is a layer of pixels placed at an offset. Its pixels are NRGBA in
 // the document's format; paint on them with [PixelLayer.Edit] or the drawing
 // helpers, which tell the document what changed.
 type PixelLayer struct {

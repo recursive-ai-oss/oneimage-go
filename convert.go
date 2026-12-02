@@ -11,7 +11,7 @@ import (
 // image.CMYK share their samples with the result (so writing to the result
 // writes to img), image.Gray16, image.NRGBA64, image.RGBA64, image.YCbCr and
 // image.Paletted are converted in one pass. Any other image is read through At
-// into 16-bit straight RGBA. A *Pixmap is returned as is, and a *Image gives
+// into 16-bit NRGBA. A *Pixmap is returned as is, and a *Image gives
 // its first frame.
 //
 // A nil image returns nil.
@@ -29,17 +29,17 @@ func FromImage(img image.Image) *Pixmap {
 	case *image.Gray:
 		return &Pixmap{Rect: m.Rect, Format: Gray8, Stride: m.Stride, Pix8: m.Pix}
 	case *image.NRGBA:
-		return &Pixmap{Rect: m.Rect, Format: RGBA8, Stride: m.Stride, Pix8: m.Pix}
+		return &Pixmap{Rect: m.Rect, Format: NRGBA8, Stride: m.Stride, Pix8: m.Pix}
 	case *image.RGBA:
-		return &Pixmap{Rect: m.Rect, Format: RGBA8Premul, Stride: m.Stride, Pix8: m.Pix}
+		return &Pixmap{Rect: m.Rect, Format: RGBA8, Stride: m.Stride, Pix8: m.Pix}
 	case *image.CMYK:
 		return &Pixmap{Rect: m.Rect, Format: CMYK8, Stride: m.Stride, Pix8: m.Pix}
 	case *image.Gray16:
 		return be16Pixmap(m.Rect, Gray16, m.Pix, m.Stride)
 	case *image.NRGBA64:
-		return be16Pixmap(m.Rect, RGBA16, m.Pix, m.Stride)
+		return be16Pixmap(m.Rect, NRGBA16, m.Pix, m.Stride)
 	case *image.RGBA64:
-		return be16Pixmap(m.Rect, RGBA16Premul, m.Pix, m.Stride)
+		return be16Pixmap(m.Rect, RGBA16, m.Pix, m.Stride)
 	case *image.YCbCr:
 		return fromYCbCr(m)
 	case *image.Paletted:
@@ -92,7 +92,7 @@ func fromPaletted(m *image.Paletted) *Pixmap {
 			opaque = false
 		}
 	}
-	f := RGBA8
+	f := NRGBA8
 	if opaque {
 		f = RGB8
 	}
@@ -115,7 +115,7 @@ func fromPaletted(m *image.Paletted) *Pixmap {
 
 func fromGeneric(img image.Image) *Pixmap {
 	r := img.Bounds()
-	p := NewPixmap(r, RGBA16)
+	p := NewPixmap(r, NRGBA16)
 	for y := r.Min.Y; y < r.Max.Y; y++ {
 		row := p.Row16(y)
 		for x := r.Min.X; x < r.Max.X; x++ {
@@ -408,7 +408,7 @@ func convertViaFloat(p, q *Pixmap) {
 }
 
 // StdImage returns p as the closest standard-library image type. 8-bit Gray,
-// straight RGBA and premultiplied RGBA share their samples with p (image.Gray,
+// NRGBA and premultiplied RGBA share their samples with p (image.Gray,
 // image.NRGBA, image.RGBA), as does 8-bit CMYK (image.CMYK); RGB8 is widened to
 // image.NRGBA; 16-bit formats are copied into image.Gray16, image.NRGBA64 or
 // image.RGBA64; every other format goes through image.NRGBA64.
@@ -417,14 +417,14 @@ func (p *Pixmap) StdImage() image.Image {
 	switch {
 	case f == Gray8:
 		return &image.Gray{Pix: p.Pix8, Stride: p.Stride, Rect: p.Rect}
-	case f == RGBA8:
+	case f == NRGBA8:
 		return &image.NRGBA{Pix: p.Pix8, Stride: p.Stride, Rect: p.Rect}
-	case f == RGBA8Premul:
+	case f == RGBA8:
 		return &image.RGBA{Pix: p.Pix8, Stride: p.Stride, Rect: p.Rect}
 	case f == CMYK8:
 		return &image.CMYK{Pix: p.Pix8, Stride: p.Stride, Rect: p.Rect}
 	case f == RGB8:
-		q, _ := p.Convert(RGBA8)
+		q, _ := p.Convert(NRGBA8)
 		return &image.NRGBA{Pix: q.Pix8, Stride: q.Stride, Rect: q.Rect}
 	case f == Gray16:
 		out := image.NewGray16(p.Rect)
@@ -436,12 +436,12 @@ func (p *Pixmap) StdImage() image.Image {
 			}
 		}
 		return out
-	case f == RGBA16Premul:
+	case f == RGBA16:
 		out := image.NewRGBA64(p.Rect)
 		p.copyBE(out.Pix, out.Stride)
 		return out
 	}
-	q, err := p.Convert(RGBA16)
+	q, err := p.Convert(NRGBA16)
 	if err != nil {
 		return image.NewNRGBA64(p.Rect)
 	}

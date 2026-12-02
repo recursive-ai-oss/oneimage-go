@@ -560,7 +560,7 @@ func geomRGBA8(p *Pixmap) (*Pixmap, error) {
 	if p == nil {
 		return nil, fmt.Errorf("%w: image without pixels", ErrOperation)
 	}
-	q, err := p.Convert(RGBA8)
+	q, err := p.Convert(NRGBA8)
 	if err != nil {
 		return nil, err
 	}

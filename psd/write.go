@@ -103,11 +103,11 @@ func fromPixmap(pm *oneimage.Pixmap) (*File, error) {
 	var of oneimage.PixelFormat
 	switch pm.Format.Sample {
 	case oneimage.Uint8:
-		of = oneimage.RGBA8
+		of = oneimage.NRGBA8
 	case oneimage.Float32:
-		of = oneimage.RGBAF32
+		of = oneimage.NRGBAF32
 	default:
-		of = oneimage.RGBA16
+		of = oneimage.NRGBA16
 	}
 	doc, err := oneimage.NewDocument(pm.Rect.Dx(), pm.Rect.Dy(), oneimage.DocumentOptions{Format: of})
 	if err != nil {
@@ -128,9 +128,9 @@ func fromPixmap(pm *oneimage.Pixmap) (*File, error) {
 func FromDocument(doc *oneimage.Document) *File {
 	d := 8
 	switch doc.Format() {
-	case oneimage.RGBA16:
+	case oneimage.NRGBA16:
 		d = 16
-	case oneimage.RGBAF32:
+	case oneimage.NRGBAF32:
 		d = 32
 	}
 	return &File{doc: doc, mode: ModeRGB, depth: d, info: map[oneimage.Layer]*layerState{}, lim: DefaultLimits()}
@@ -267,7 +267,7 @@ func encodeChannel(comp Compression, plane []byte, w, h, depth int, large bool) 
 
 // ---- planes from pixmaps
 
-// rgbaPlanes splits a straight-RGBA pixmap of the document's format into
+// rgbaPlanes splits a NRGBA pixmap of the document's format into
 // big-endian planes: red, green, blue, alpha.
 func rgbaPlanes(pm *oneimage.Pixmap, depth int) [4][]byte {
 	w, h := pm.Rect.Dx(), pm.Rect.Dy()
@@ -307,9 +307,9 @@ func rgbaPlanes(pm *oneimage.Pixmap, depth int) [4][]byte {
 
 func (f *File) docDepth() int {
 	switch f.doc.Format() {
-	case oneimage.RGBA16:
+	case oneimage.NRGBA16:
 		return 16
-	case oneimage.RGBAF32:
+	case oneimage.NRGBAF32:
 		return 32
 	}
 	return 8

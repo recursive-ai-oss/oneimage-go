@@ -636,7 +636,7 @@ func (r *renderer) drawCOLRGlyph(c *rctx, g *colourGlyph) error {
 		return nil
 	}
 	opts.Origin.Y = oy - met.Lines[0].Baseline
-	pm := oneimage.NewPixmap(image.Rect(0, 0, w, h), oneimage.RGBA8)
+	pm := oneimage.NewPixmap(image.Rect(0, 0, w, h), oneimage.NRGBA8)
 	fg := oneimage.SolidBrush(g.c.st.currentFill())
 	if err := text.Draw(pm, g.str, opts, fg, nil); err != nil {
 		return nil

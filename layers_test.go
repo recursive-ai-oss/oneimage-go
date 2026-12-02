@@ -8,11 +8,11 @@ import (
 	"testing"
 )
 
-// layerTestPixels returns a w by h RGBA8 pixmap of reproducible noise with
+// layerTestPixels returns a w by h NRGBA8 pixmap of reproducible noise with
 // varied alpha (opaque when opaque is set).
 func layerTestPixels(seed int64, w, h int, opaque bool) *Pixmap {
 	rng := rand.New(rand.NewSource(seed))
-	pm := NewPixmap(image.Rect(0, 0, w, h), RGBA8)
+	pm := NewPixmap(image.Rect(0, 0, w, h), NRGBA8)
 	for i := 0; i < len(pm.Pix8); i += 4 {
 		pm.Pix8[i], pm.Pix8[i+1], pm.Pix8[i+2] = uint8(rng.Intn(256)), uint8(rng.Intn(256)), uint8(rng.Intn(256))
 		pm.Pix8[i+3] = 255
@@ -92,7 +92,7 @@ func TestLayerStackEqualsCompositeChain(t *testing.T) {
 			top := layerTestAdd(t, d, nil, "b", over, 5, 4)
 			top.SetBlendMode(m)
 			top.SetOpacity(0.7)
-			bg := NewPixmap(image.Rect(0, 0, 40, 30), RGBA8)
+			bg := NewPixmap(image.Rect(0, 0, 40, 30), NRGBA8)
 			for i := 0; i < len(bg.Pix8); i += 4 {
 				bg.Pix8[i], bg.Pix8[i+1], bg.Pix8[i+2], bg.Pix8[i+3] = 200, 120, 40, 255
 			}
@@ -174,7 +174,7 @@ func TestLayerMaskDensityAndOutsideValue(t *testing.T) {
 }
 
 func solidPixmap(w, h int, c color.NRGBA) *Pixmap {
-	pm := NewPixmap(image.Rect(0, 0, w, h), RGBA8)
+	pm := NewPixmap(image.Rect(0, 0, w, h), NRGBA8)
 	for i := 0; i < len(pm.Pix8); i += 4 {
 		pm.Pix8[i], pm.Pix8[i+1], pm.Pix8[i+2], pm.Pix8[i+3] = c.R, c.G, c.B, c.A
 	}
@@ -353,7 +353,7 @@ func TestLayerModelLimitsAndErrors(t *testing.T) {
 }
 
 func TestLayerFormats(t *testing.T) {
-	for _, f := range []PixelFormat{RGBA16, RGBAF32} {
+	for _, f := range []PixelFormat{NRGBA16, NRGBAF32} {
 		d := layerTestDoc(t, 6, 2, DocumentOptions{Format: f, Background: color.NRGBA{10, 20, 30, 255}})
 		d.Root().Add(mustLayer(d.NewSolidFillLayer("f", color.NRGBA{255, 255, 255, 255})))
 		l, _ := d.Root().Layers()[0], 0

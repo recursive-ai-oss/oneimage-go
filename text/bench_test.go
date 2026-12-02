@@ -56,7 +56,7 @@ func BenchmarkDrawParagraph(b *testing.B) {
 	f := loadTestFont(b, benchFont, 16)
 	o := &Options{Font: f, WrappingLength: 600, Origin: Point{20, 20}}
 	s := benchText(600)
-	img := oneimage.NewPixmap(image.Rect(0, 0, 640, 400), oneimage.RGBA8)
+	img := oneimage.NewPixmap(image.Rect(0, 0, 640, 400), oneimage.NRGBA8)
 	br := oneimage.SolidBrush(color.NRGBA{0, 0, 0, 255})
 	b.ReportAllocs()
 	for b.Loop() {
@@ -70,7 +70,7 @@ func BenchmarkDrawParagraphHinted(b *testing.B) {
 	f := loadTestFont(b, "testdata/fonts/noto/NotoSans-Hinted-Subset.ttf", 13)
 	o := &Options{Font: f, WrappingLength: 600, Origin: Point{20, 20}, Hinting: HintingStandard}
 	s := benchText(600)
-	img := oneimage.NewPixmap(image.Rect(0, 0, 640, 400), oneimage.RGBA8)
+	img := oneimage.NewPixmap(image.Rect(0, 0, 640, 400), oneimage.NRGBA8)
 	br := oneimage.SolidBrush(color.NRGBA{0, 0, 0, 255})
 	b.ReportAllocs()
 	for b.Loop() {
@@ -83,7 +83,7 @@ func BenchmarkDrawParagraphHinted(b *testing.B) {
 func BenchmarkColourGlyph(b *testing.B) {
 	f := loadTestFont(b, fontColrV1, 64)
 	o := &Options{Font: f, Origin: Point{10, 10}}
-	img := oneimage.NewPixmap(image.Rect(0, 0, 200, 150), oneimage.RGBA8)
+	img := oneimage.NewPixmap(image.Rect(0, 0, 200, 150), oneimage.NRGBA8)
 	br := oneimage.SolidBrush(color.NRGBA{0, 0, 0, 255})
 	b.ReportAllocs()
 	for b.Loop() {

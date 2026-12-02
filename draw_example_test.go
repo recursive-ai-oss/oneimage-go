@@ -81,7 +81,7 @@ func ExamplePath_Resolve() {
 }
 
 func ExamplePixmap_FillPath() {
-	pm := oneimage.NewPixmap(image.Rect(0, 0, 4, 4), oneimage.RGBA8)
+	pm := oneimage.NewPixmap(image.Rect(0, 0, 4, 4), oneimage.NRGBA8)
 	// pixel (0,0) is a quarter covered, the interior is fully covered
 	p := must(oneimage.PolygonPath([]oneimage.Vec2{{0.5, 0.5}, {3.5, 0.5}, {3.5, 3.5}, {0.5, 3.5}}))
 	if err := pm.FillPath(oneimage.SolidBrush(color.NRGBA{255, 0, 0, 255}), p); err != nil {
@@ -116,7 +116,7 @@ func ExamplePixmap_DrawPolyline() {
 }
 
 func ExampleLinearGradientBrush() {
-	pm := oneimage.NewPixmap(image.Rect(0, 0, 4, 1), oneimage.RGBA8)
+	pm := oneimage.NewPixmap(image.Rect(0, 0, 4, 1), oneimage.NRGBA8)
 	b := must(oneimage.LinearGradientBrush(oneimage.Vec2{0, 0}, oneimage.Vec2{4, 0}, []oneimage.Stop{
 		{Position: 0, Color: color.NRGBA{0, 0, 0, 255}},
 		{Position: 1, Color: color.NRGBA{255, 255, 255, 255}},
@@ -144,7 +144,7 @@ func ExampleHatchBrush() {
 }
 
 func ExampleRecolorBrush() {
-	pm := oneimage.NewPixmap(image.Rect(0, 0, 2, 1), oneimage.RGBA8)
+	pm := oneimage.NewPixmap(image.Rect(0, 0, 2, 1), oneimage.NRGBA8)
 	pm.Set(0, 0, color.NRGBA{200, 40, 40, 255})
 	pm.Set(1, 0, color.NRGBA{40, 40, 200, 255})
 	b := must(oneimage.RecolorBrush(color.NRGBA{200, 40, 40, 255}, color.NRGBA{0, 255, 0, 255}, 0))
@@ -157,7 +157,7 @@ func ExampleRecolorBrush() {
 }
 
 func ExampleWithDrawBlend() {
-	pm := oneimage.NewPixmap(image.Rect(0, 0, 1, 1), oneimage.RGBA8)
+	pm := oneimage.NewPixmap(image.Rect(0, 0, 1, 1), oneimage.NRGBA8)
 	pm.Set(0, 0, color.NRGBA{128, 128, 128, 255})
 	if err := pm.FillColor(color.NRGBA{255, 0, 0, 255}, oneimage.WithDrawBlend(oneimage.BlendMultiply)); err != nil {
 		panic(err)
@@ -168,7 +168,7 @@ func ExampleWithDrawBlend() {
 }
 
 func ExampleWithLinearLight() {
-	pm := oneimage.NewPixmap(image.Rect(0, 0, 1, 1), oneimage.RGBA8)
+	pm := oneimage.NewPixmap(image.Rect(0, 0, 1, 1), oneimage.NRGBA8)
 	pm.Set(0, 0, color.NRGBA{0, 0, 0, 255})
 	white := color.NRGBA{255, 255, 255, 255}
 	if err := pm.FillColor(white, oneimage.WithDrawOpacity(0.5), oneimage.WithLinearLight()); err != nil {
@@ -211,7 +211,7 @@ func ExamplePixmap_ClipPath() {
 }
 
 func ExampleImage_Edit() {
-	img := oneimage.NewImage(oneimage.NewPixmap(image.Rect(0, 0, 2, 2), oneimage.RGBA8))
+	img := oneimage.NewImage(oneimage.NewPixmap(image.Rect(0, 0, 2, 2), oneimage.NRGBA8))
 	out, err := img.Edit(func(p *oneimage.Pixmap) error {
 		return p.FillPath(oneimage.SolidBrush(color.NRGBA{0, 0, 255, 255}), must(oneimage.RectPath(0, 0, 1, 2)))
 	})

@@ -18,7 +18,7 @@ func FuzzDecodeRows(f *testing.F) {
 			}
 		}
 	}
-	if data, err := EncodeBytes(streamTestPixmap(19, 23, RGBA16, 32), "png", nil); err == nil {
+	if data, err := EncodeBytes(streamTestPixmap(19, 23, NRGBA16, 32), "png", nil); err == nil {
 		f.Add(data)
 	}
 	if data, err := EncodeBytes(streamTestPixmap(19, 23, Gray8, 33), "jpeg", &JPEGOptions{RestartInterval: 2}); err == nil {

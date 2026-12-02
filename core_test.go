@@ -344,7 +344,7 @@ func TestMetadataValues(t *testing.T) {
 func TestRegistryOrderAndLookup(t *testing.T) {
 	png, _ := LookupFormat("PNG")
 	all := Format{Name: "all", Sniff: func([]byte) bool { return true }}
-	sig, _ := EncodeBytes(NewPixmap(image.Rect(0, 0, 1, 1), RGBA8), "png", nil)
+	sig, _ := EncodeBytes(NewPixmap(image.Rect(0, 0, 1, 1), NRGBA8), "png", nil)
 	r := NewRegistry(all, png)
 	if f, ok := r.Detect(sig); !ok || f.Name != "all" {
 		t.Errorf("earlier registration should win: %v %v", f.Name, ok)
@@ -378,7 +378,7 @@ func TestRegistryOrderAndLookup(t *testing.T) {
 }
 
 func TestRegistryLimits(t *testing.T) {
-	data, _ := EncodeBytes(NewPixmap(image.Rect(0, 0, 20, 2), RGBA8), "png", nil)
+	data, _ := EncodeBytes(NewPixmap(image.Rect(0, 0, 20, 2), NRGBA8), "png", nil)
 	reg := NewRegistry()
 	png, _ := LookupFormat("png")
 	reg.Add(png)
@@ -399,7 +399,7 @@ func TestRegistryLimits(t *testing.T) {
 // the stored pixels need orientation o.
 func pngWithOrientation(t *testing.T, w, h, o int) []byte {
 	t.Helper()
-	pm := NewPixmap(image.Rect(0, 0, w, h), RGBA8)
+	pm := NewPixmap(image.Rect(0, 0, w, h), NRGBA8)
 	for i := range pm.Pix8 {
 		pm.Pix8[i] = byte(i * 7)
 	}
@@ -458,7 +458,7 @@ func TestOpenAppliesOrientation(t *testing.T) {
 }
 
 func TestSourceRegionEqualsCrop(t *testing.T) {
-	pm := NewPixmap(image.Rect(0, 0, 37, 29), RGBA8)
+	pm := NewPixmap(image.Rect(0, 0, 37, 29), NRGBA8)
 	for i := range pm.Pix8 {
 		pm.Pix8[i] = byte(i*31 + i/7)
 	}
@@ -500,7 +500,7 @@ func TestSourceRegionEqualsCrop(t *testing.T) {
 // checksum made right again so only the pixel stream is wrong.
 func damagedPNG(t *testing.T) []byte {
 	t.Helper()
-	pm := NewPixmap(image.Rect(0, 0, 4, 4), RGBA8)
+	pm := NewPixmap(image.Rect(0, 0, 4, 4), NRGBA8)
 	data, err := EncodeBytes(pm, "png", nil)
 	if err != nil {
 		t.Fatal(err)
@@ -532,7 +532,7 @@ func TestOpenIsLazyUnlessValidated(t *testing.T) {
 }
 
 func TestSourceCheck(t *testing.T) {
-	data, _ := EncodeBytes(NewPixmap(image.Rect(0, 0, 2, 2), RGBA8), "png", nil)
+	data, _ := EncodeBytes(NewPixmap(image.Rect(0, 0, 2, 2), NRGBA8), "png", nil)
 	changed := false
 	s, err := Open(data, WithSourceCheck(func() error {
 		if changed {
@@ -553,7 +553,7 @@ func TestSourceCheck(t *testing.T) {
 
 func TestSourceFrameLimitStopsEarly(t *testing.T) {
 	// An animation whose later frames are damaged still gives its first frame.
-	pm := NewPixmap(image.Rect(0, 0, 4, 4), RGBA8)
+	pm := NewPixmap(image.Rect(0, 0, 4, 4), NRGBA8)
 	img := &Image{Frames: []Frame{{Image: pm}, {Image: pm.Clone()}, {Image: pm.Clone()}}}
 	img.Frames[1].Image.(*Pixmap).Pix8[0] = 200
 	img.Frames[2].Image.(*Pixmap).Pix8[0] = 100
@@ -582,7 +582,7 @@ func TestSourceFrameLimitStopsEarly(t *testing.T) {
 }
 
 func TestEncodeCorrectsExifAndDropsBadExif(t *testing.T) {
-	pm := NewPixmap(image.Rect(0, 0, 6, 4), RGBA8)
+	pm := NewPixmap(image.Rect(0, 0, 6, 4), NRGBA8)
 	img := NewImage(pm)
 	img.Metadata.Exif = (&exifBuilder{ifd0: []exifTestEntry{short(0x0112, 6), long(0x8769, 0)},
 		exif: []exifTestEntry{short(0xA002, 99), short(0xA003, 99)}}).build()
@@ -616,7 +616,7 @@ func TestEncodeCorrectsExifAndDropsBadExif(t *testing.T) {
 }
 
 func TestEncodeLimits(t *testing.T) {
-	img := NewPixmap(image.Rect(0, 0, 50, 2), RGBA8)
+	img := NewPixmap(image.Rect(0, 0, 50, 2), NRGBA8)
 	if err := Encode(&bytes.Buffer{}, img, "png", nil, WithEncodeLimits(Limits{MaxDimension: 40})); !errors.Is(err, ErrLimit) {
 		t.Errorf("wide: %v", err)
 	}
@@ -649,15 +649,15 @@ func (e *plugEncoder) EncodeLimited(w io.Writer, img *Image, opts any, lim Limit
 }
 
 func TestPluginEncoderNegotiation(t *testing.T) {
-	enc := &plugEncoder{formats: []PixelFormat{RGBA16, RGBA8}, single: true}
+	enc := &plugEncoder{formats: []PixelFormat{NRGBA16, NRGBA8}, single: true}
 	reg := NewRegistry(Format{Name: "plug", Sniff: func([]byte) bool { return false }, Encoder: enc})
-	a := NewPixmap(image.Rect(0, 0, 2, 2), RGBA8)
-	b := NewPixmap(image.Rect(0, 0, 2, 2), RGBA8)
+	a := NewPixmap(image.Rect(0, 0, 2, 2), NRGBA8)
+	b := NewPixmap(image.Rect(0, 0, 2, 2), NRGBA8)
 	img := &Image{Frames: []Frame{{Image: a}, {Image: b}}, LoopCount: 3}
 	if err := Encode(&bytes.Buffer{}, img, "plug", nil, WithEncodeRegistry(reg), WithEncodeLimits(Limits{MaxDimension: 77})); err != nil {
 		t.Fatal(err)
 	}
-	if len(enc.got.Frames) != 1 || enc.got.LoopCount != 0 || FromImage(enc.got.Frames[0].Image).Format != RGBA8 || enc.lim.MaxDimension != 77 {
+	if len(enc.got.Frames) != 1 || enc.got.LoopCount != 0 || FromImage(enc.got.Frames[0].Image).Format != NRGBA8 || enc.lim.MaxDimension != 77 {
 		t.Errorf("got %d frames, loops %d, limits %+v", len(enc.got.Frames), enc.got.LoopCount, enc.lim)
 	}
 	cases := []struct {
@@ -665,11 +665,11 @@ func TestPluginEncoderNegotiation(t *testing.T) {
 		supported []PixelFormat
 		want      PixelFormat
 	}{
-		{RGBA8, []PixelFormat{RGBA16, RGBA8}, RGBA8},
-		{Gray8, []PixelFormat{RGB8, Gray8, RGBA8}, Gray8},
-		{RGBA16, []PixelFormat{RGBA8, RGBA16}, RGBA16},
+		{NRGBA8, []PixelFormat{NRGBA16, NRGBA8}, NRGBA8},
+		{Gray8, []PixelFormat{RGB8, Gray8, NRGBA8}, Gray8},
+		{NRGBA16, []PixelFormat{NRGBA8, NRGBA16}, NRGBA16},
 		{RGB8, []PixelFormat{Gray8, RGB8}, RGB8},
-		{RGBA8, []PixelFormat{RGB8, Gray8}, RGB8},
+		{NRGBA8, []PixelFormat{RGB8, Gray8}, RGB8},
 		{Gray8, []PixelFormat{RGB8}, RGB8},
 		{RGB16, []PixelFormat{RGB8}, RGB8},
 	}
@@ -684,7 +684,7 @@ func TestPluginEncoderNegotiation(t *testing.T) {
 }
 
 func TestCopyRegion(t *testing.T) {
-	p := NewPixmap(image.Rect(2, 3, 7, 8), RGBA16)
+	p := NewPixmap(image.Rect(2, 3, 7, 8), NRGBA16)
 	for i := range p.Pix16 {
 		p.Pix16[i] = uint16(i * 257)
 	}
@@ -771,7 +771,7 @@ func TestIdentifyFillsFrameFacts(t *testing.T) {
 }
 
 func TestUnrestrictedReaderIsRead(t *testing.T) {
-	data, _ := EncodeBytes(NewPixmap(image.Rect(0, 0, 3, 3), RGBA8), "png", nil)
+	data, _ := EncodeBytes(NewPixmap(image.Rect(0, 0, 3, 3), NRGBA8), "png", nil)
 	if _, err := Decode(bytes.NewReader(data), WithLimits(UnrestrictedLimits())); err != nil {
 		t.Fatalf("unrestricted limits must not stop the reader: %v", err)
 	}

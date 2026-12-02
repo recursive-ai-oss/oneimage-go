@@ -160,7 +160,7 @@ func opMaxPremulDiff(got *Pixmap, want [][]float64) float64 {
 }
 
 func TestResizeAgainstReference(t *testing.T) {
-	formats := []PixelFormat{Gray8, GrayAlpha8, RGB8, RGBA8, RGBA16, Gray16}
+	formats := []PixelFormat{Gray8, GrayAlpha8, RGB8, NRGBA8, NRGBA16, Gray16}
 	filters := []struct {
 		f Filter
 		r resample.Filter
@@ -194,7 +194,7 @@ func TestResizeAgainstReference(t *testing.T) {
 // single-step resample, also for sizes that are not whole blocks.
 func TestResizeBoxPreReduce(t *testing.T) {
 	for _, sz := range [][2]int{{15, 11}, {16, 12}, {17, 9}} {
-		src := opNoisyPixmap(131, 97, RGBA8, 2, 0, 0.04)
+		src := opNoisyPixmap(131, 97, NRGBA8, 2, 0, 0.04)
 		got, err := resizePixmap(0, src, sz[0], sz[1], FilterLanczos3, true)
 		if err != nil {
 			t.Fatal(err)
@@ -207,7 +207,7 @@ func TestResizeBoxPreReduce(t *testing.T) {
 }
 
 func TestResizeIdentityAndAnimation(t *testing.T) {
-	a, b := opTestPixmap(20, 10, RGBA8, 3), opTestPixmap(20, 10, RGBA8, 4)
+	a, b := opTestPixmap(20, 10, NRGBA8, 3), opTestPixmap(20, 10, NRGBA8, 4)
 	img := &Image{Format: "x", Frames: []Frame{{Image: a, Delay: 40 * time.Millisecond}, {Image: b, Delay: 70 * time.Millisecond}},
 		LoopCount: 3, Metadata: Metadata{ICC: []byte{1, 2, 3}}}
 	for _, op := range []Op{Resize(20, 10, WithFit(FitStretch)), Crop(image.Rect(0, 0, 20, 10)), Rotate(360), Rotate(0), Pad(0, 0, 0, 0), Reorient(1), AutoOrient()} {
@@ -273,7 +273,7 @@ func TestResizePlans(t *testing.T) {
 }
 
 func TestOpLimits(t *testing.T) {
-	img := NewImage(opTestPixmap(8, 8, RGBA8, 5))
+	img := NewImage(opTestPixmap(8, 8, NRGBA8, 5))
 	for _, op := range []Op{Resize(1<<20, 1<<20, WithFit(FitStretch)), Pad(1<<30, 0, 1<<30, 0), Rotate(33, WithOpLimits(Limits{MaxPixels: 10})),
 		ResizeInto(1<<17, 1<<17, 0, 0, 4, 4)} {
 		if _, err := op.Apply(img); !errors.Is(err, ErrLimit) {
@@ -283,7 +283,7 @@ func TestOpLimits(t *testing.T) {
 }
 
 func TestGeometryExact(t *testing.T) {
-	src := opTestPixmap(7, 5, RGBA16, 6)
+	src := opTestPixmap(7, 5, NRGBA16, 6)
 	img := NewImage(src)
 	// Four quarter turns are the identity; Rotate(90) is orientation 6.
 	cur := img
@@ -346,7 +346,7 @@ func u16bytes(s []uint16) []byte {
 }
 
 func TestTransforms(t *testing.T) {
-	src := opTestPixmap(12, 9, RGBA8, 7)
+	src := opTestPixmap(12, 9, NRGBA8, 7)
 	img := NewImage(src)
 	// A whole-pixel translation with nearest sampling and no expansion is a
 	// shifted copy over the background.
@@ -373,7 +373,7 @@ func TestTransforms(t *testing.T) {
 		t.Errorf("singular matrix: %v", err)
 	}
 	horizon := Matrix{1, 0, 0, 0, 1, 0, -0.05, 0, 1}
-	big := NewImage(opTestPixmap(40, 30, RGBA8, 8))
+	big := NewImage(opTestPixmap(40, 30, NRGBA8, 8))
 	if _, err := big.Apply(Perspective(horizon)); !errors.Is(err, ErrUnsupported) {
 		t.Errorf("horizon: %v", err)
 	}
@@ -407,10 +407,10 @@ func TestTransforms(t *testing.T) {
 }
 
 func TestTransformPixelFormats(t *testing.T) {
-	for _, f := range []PixelFormat{Gray8, GrayAlpha8, RGB8, RGBA16, RGBA8Premul, RGBAF32} {
+	for _, f := range []PixelFormat{Gray8, GrayAlpha8, RGB8, NRGBA16, RGBA8, NRGBAF32} {
 		src := opTestPixmap(16, 12, f, 9)
 		if f.Sample == Float32 || f.Alpha == AlphaPremultiplied {
-			s8, _ := opTestPixmap(16, 12, RGBA8, 9).Convert(f)
+			s8, _ := opTestPixmap(16, 12, NRGBA8, 9).Convert(f)
 			src = s8
 		}
 		out, err := NewImage(src).Apply(Rotate(25, WithBackground(color.NRGBA{255, 0, 0, 255})))
@@ -430,7 +430,7 @@ func opExifTIFF(orientation int) []byte {
 }
 
 func TestAutoOrient(t *testing.T) {
-	src := opTestPixmap(6, 4, RGBA8, 10)
+	src := opTestPixmap(6, 4, NRGBA8, 10)
 	img := NewImage(src)
 	img.Metadata.Exif = opExifTIFF(6)
 	out, err := img.Apply(AutoOrient())
@@ -454,7 +454,7 @@ func TestAutoOrient(t *testing.T) {
 }
 
 func TestDescribe(t *testing.T) {
-	img := NewImage(opTestPixmap(40, 30, RGBA8, 11))
+	img := NewImage(opTestPixmap(40, 30, NRGBA8, 11))
 	lines, err := Describe(img, Crop(image.Rect(0, 0, 20, 20)), Crop(image.Rect(1, 1, 6, 6)))
 	if err != nil {
 		t.Fatal(err)
@@ -476,7 +476,7 @@ func TestDescribe(t *testing.T) {
 
 // Results must not depend on how many goroutines did the work.
 func TestOpsDeterministicAcrossWorkers(t *testing.T) {
-	src := NewImage(opTestPixmap(300, 220, RGBA8, 12))
+	src := NewImage(opTestPixmap(300, 220, NRGBA8, 12))
 	run := func() [][]byte {
 		var out [][]byte
 		for _, op := range []Op{Resize(97, 61, WithFit(FitStretch)), Rotate(17), Resize(300, 100, WithFilter(FilterLanczos3), WithFit(FitStretch))} {

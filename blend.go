@@ -90,7 +90,7 @@ func (a AlphaComposition) keepsOpaque() bool {
 }
 
 // BlendRow blends the source row onto the destination row in place with the
-// blend mode, then the Porter–Duff operator. Both rows hold straight RGBA
+// blend mode, then the Porter–Duff operator. Both rows hold NRGBA
 // float32 pixels (four values per pixel, 0..1) in the same colour space and
 // must have equal length; opacity in 0..1 scales the source alpha. The
 // result keeps straight alpha; colour under zero alpha is 0. The same

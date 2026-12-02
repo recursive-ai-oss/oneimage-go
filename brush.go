@@ -17,7 +17,7 @@ import (
 // called for different rows concurrently in later versions and must give the
 // same numbers for the same pixel every time.
 type Brush interface {
-	// FillRow writes straight (not premultiplied) RGBA floats in 0..1, in the
+	// FillRow writes straight (not premultiplied) float RGBA in 0..1, in the
 	// image's own encoded values, for the run of len(rgba)/4 pixels that starts
 	// at column x of row y. Rows are asked for at any coordinate; a brush must
 	// not panic or produce NaN for any of them.
@@ -28,7 +28,7 @@ type Brush interface {
 // does.
 type BackdropBrush interface {
 	Brush
-	// FillRowOver is FillRow with the backdrop of the same run (straight RGBA
+	// FillRowOver is FillRow with the backdrop of the same run (NRGBA
 	// floats in the image's encoded values) passed in.
 	FillRowOver(x, y int, backdrop, rgba []float32)
 }
@@ -37,7 +37,7 @@ type BackdropBrush interface {
 // the per-row call.
 type SolidColorBrush interface {
 	Brush
-	// SolidColor returns the colour (straight RGBA, 0..1) and true.
+	// SolidColor returns the colour (NRGBA, 0..1) and true.
 	SolidColor() ([4]float32, bool)
 }
 
@@ -444,7 +444,7 @@ func ImageBrush(src image.Image, opts ...BrushOption) (Brush, error) {
 	if pm == nil {
 		return nil, errNoPixels()
 	}
-	q, err := pm.Convert(RGBA8)
+	q, err := pm.Convert(NRGBA8)
 	if err != nil {
 		return nil, err
 	}

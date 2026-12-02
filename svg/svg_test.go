@@ -15,7 +15,7 @@ import (
 	"recursiveai.org/go/oneimage/internal/geom"
 )
 
-// px returns the straight-alpha RGBA of the pixel at (x, y).
+// px returns the NRGBA of the pixel at (x, y).
 func px(t testing.TB, pm *oneimage.Pixmap, x, y int) [4]uint8 {
 	t.Helper()
 	i := y*pm.Stride + x*4

@@ -269,7 +269,7 @@ func resizeSmartOffset(p *Pixmap, bw, bh int) (int, int) {
 		k++
 	}
 	aw, ah := w/k, h/k
-	q, err := p.Convert(RGBA8)
+	q, err := p.Convert(NRGBA8)
 	if err != nil {
 		return resizeAnchorOffset(AnchorCenter, w-bw, h-bh)
 	}

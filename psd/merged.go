@@ -259,7 +259,7 @@ func interleave(planes [][]byte, w, h, depth int, f oneimage.PixelFormat, fill [
 	return pm
 }
 
-// pixmap builds the raster. With rgba set the result is always RGBA at the
+// pixmap builds the raster. With rgba set the result is always NRGBA at the
 // sample depth (the layer model's formats); otherwise it is the smallest
 // gray or RGB format that holds the content. unmatte removes the white
 // matte Photoshop blends a merged image's transparency with.
@@ -300,7 +300,7 @@ func (s *samples) pixmap(rgba, unmatte bool) (*oneimage.Pixmap, error) {
 	case !hasAlpha:
 		f = map[int]oneimage.PixelFormat{8: oneimage.RGB8, 16: oneimage.RGB16, 32: oneimage.RGBF32}[d]
 	default:
-		f = map[int]oneimage.PixelFormat{8: oneimage.RGBA8, 16: oneimage.RGBA16, 32: oneimage.RGBAF32}[d]
+		f = map[int]oneimage.PixelFormat{8: oneimage.NRGBA8, 16: oneimage.NRGBA16, 32: oneimage.NRGBAF32}[d]
 	}
 	fill := []float32{0, 0, 0, 1}
 	if len(all) <= 2 {

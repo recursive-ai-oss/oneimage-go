@@ -98,7 +98,7 @@ func vectorRaster(data []byte, area image.Rectangle, docW, docH int) (*image.Gra
 		if !ok || !s.closed {
 			continue
 		}
-		pm := oneimage.NewPixmap(image.Rect(0, 0, w, h), oneimage.RGBA8)
+		pm := oneimage.NewPixmap(image.Rect(0, 0, w, h), oneimage.NRGBA8)
 		if err := pm.FillPath(oneimage.SolidBrush(color.NRGBA{255, 255, 255, 255}), p.Translate(float64(-area.Min.X), float64(-area.Min.Y))); err != nil {
 			continue
 		}

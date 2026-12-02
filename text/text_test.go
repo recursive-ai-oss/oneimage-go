@@ -27,7 +27,7 @@ var (
 
 func canvas(t testing.TB, w, h int) *oneimage.Pixmap {
 	t.Helper()
-	p := oneimage.NewPixmap(image.Rect(0, 0, w, h), oneimage.RGBA8)
+	p := oneimage.NewPixmap(image.Rect(0, 0, w, h), oneimage.NRGBA8)
 	if err := p.ClearColor(white); err != nil {
 		t.Fatal(err)
 	}

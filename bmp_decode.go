@@ -448,7 +448,7 @@ func decodeDIB(hdr []byte, d *dibHeader, pixOff int, lim Limits, ico, keepIndexe
 	icoAlpha := ico && d.bpp == 32 && !d.bitfields
 	f := RGB8
 	if hasAlpha || icoAlpha {
-		f = RGBA8
+		f = NRGBA8
 	}
 	pm := NewPixmap(image.Rect(0, 0, w, h), f)
 	ch := f.Channels()
@@ -512,7 +512,7 @@ func bmpIcoMask(res *dibResult, pm *Pixmap, hdr []byte, pixOff int, stride int64
 	mask := hdr[start:]
 	rgba := pm
 	if !pm.Format.HasAlpha() {
-		rgba = NewPixmap(pm.Rect, RGBA8)
+		rgba = NewPixmap(pm.Rect, NRGBA8)
 		for i := 0; i < w*h; i++ {
 			rgba.Pix8[4*i], rgba.Pix8[4*i+1], rgba.Pix8[4*i+2], rgba.Pix8[4*i+3] = pm.Pix8[3*i], pm.Pix8[3*i+1], pm.Pix8[3*i+2], 255
 		}

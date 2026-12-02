@@ -12,7 +12,7 @@ func FuzzOps(f *testing.F) {
 	f.Add(10, 7, 3, 2, 1.5, 0.2, uint8(1), uint8(3), uint8(2))
 	f.Add(-1, 1<<30, 0, 0, 1e300, -1e-300, uint8(9), uint8(14), uint8(0))
 	f.Add(1<<62, 1<<62, -1<<62, 5, 0.0, 0.0, uint8(0), uint8(0), uint8(7))
-	src := NewImage(opTestPixmap(9, 6, RGBA8, 13))
+	src := NewImage(opTestPixmap(9, 6, NRGBA8, 13))
 	lim := WithOpLimits(Limits{MaxDimension: 512, MaxPixels: 1 << 18, MaxFrames: 4, MaxTotalPixels: 1 << 20})
 	f.Fuzz(func(t *testing.T, a, b, c, d int, x, y float64, filter, fit, edge uint8) {
 		opts := []OpOption{lim, WithFilter(Filter(filter % 16)), WithFit(Fit(fit % 8)), WithEdge(Edge(edge % 5)), WithBackground(color.NRGBA{1, 2, 3, 4}),

@@ -31,7 +31,7 @@ func drawBenchCircles(n int) []Path {
 	return out
 }
 
-func drawBenchCanvas() *Pixmap { return NewPixmap(image.Rect(0, 0, 2000, 2000), RGBA8) }
+func drawBenchCanvas() *Pixmap { return NewPixmap(image.Rect(0, 0, 2000, 2000), NRGBA8) }
 
 // Each benchmark fills or strokes first once and checks the result has
 // pixels before timing.

@@ -8,10 +8,10 @@ var (
 	LabF32 = PixelFormat{Lab, Float32, AlphaNone}
 	// RGBF32 is RGB as float32 without alpha.
 	RGBF32 = PixelFormat{RGB, Float32, AlphaNone}
-	// RGBAF16 is RGB with straight alpha as half floats.
-	RGBAF16 = PixelFormat{RGB, Float16, AlphaStraight}
-	// RGBAF32Premul is RGB with premultiplied alpha as float32.
-	RGBAF32Premul = PixelFormat{RGB, Float32, AlphaPremultiplied}
+	// NRGBAF16 is RGB with straight alpha as half floats.
+	NRGBAF16 = PixelFormat{RGB, Float16, AlphaStraight}
+	// RGBAF32 is RGB with premultiplied alpha as float32.
+	RGBAF32 = PixelFormat{RGB, Float32, AlphaPremultiplied}
 )
 
 // ColorChannels returns the number of colour channels, alpha excluded.

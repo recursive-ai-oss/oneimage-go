@@ -301,7 +301,7 @@ type lctx struct {
 	err  error
 }
 
-// surf is a tile-sized straight RGBA float surface.
+// surf is a tile-sized NRGBA float surface.
 type surf struct{ px []float32 }
 
 func (c *lctx) getSurf() *surf {
@@ -613,7 +613,7 @@ func (c *lctx) drawClipped(l *rnode, t *surf, depth int) {
 	}
 }
 
-// content returns the layer's straight RGBA pixels over r (nil when the
+// content returns the layer's NRGBA pixels over r (nil when the
 // layer is empty there). The slice belongs to the context and is valid until
 // the next call.
 func (c *lctx) content(n *rnode, r image.Rectangle) []float32 {
@@ -669,7 +669,7 @@ func (c *lctx) content(n *rnode, r image.Rectangle) []float32 {
 	return out
 }
 
-// blendOnto composites the straight RGBA tile src onto dst with mode and
+// blendOnto composites the NRGBA tile src onto dst with mode and
 // operator. cov (nil for none) scales the source alpha and op scales it
 // again. Each result is rounded to the document's depth.
 func (c *lctx) blendOnto(dst, src, cov []float32, mode BlendMode, comp AlphaComposition, op float32) {

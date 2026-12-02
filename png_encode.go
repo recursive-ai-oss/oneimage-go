@@ -19,11 +19,11 @@ type PNGColor uint8
 
 const (
 	// PNGColorAuto writes truecolour or gray as supplied, except that an 8-bit
-	// RGB or RGBA image of at most 256 distinct colours becomes a palette
+	// RGB or NRGBA image of at most 256 distinct colours becomes a palette
 	// image. The pixels read back are identical either way.
 	PNGColorAuto PNGColor = iota
 	// PNGColorTruecolor never writes a palette: the colour type follows the
-	// pixel format (gray, gray+alpha, RGB or RGBA).
+	// pixel format (gray, gray+alpha, RGB or NRGBA).
 	PNGColorTruecolor
 	// PNGColorIndexed always writes a palette. An image of more than
 	// MaxColors colours is reduced with a median-cut quantizer (16-bit samples
@@ -266,7 +266,7 @@ func (e *pngEnc) tryPalette() error {
 	}
 	rgba := make([][]uint8, len(e.frames))
 	for i, pm := range e.frames {
-		c, err := pm.Convert(RGBA8)
+		c, err := pm.Convert(NRGBA8)
 		if err != nil {
 			return err
 		}

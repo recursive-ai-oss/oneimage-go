@@ -394,7 +394,7 @@ func srcOver(d, s []float32) {
 
 type rampStop struct {
 	off float64
-	c   [4]float32 // straight RGBA
+	c   [4]float32 // NRGBA
 }
 
 // colour resolves a palette entry and alpha: 0xFFFF is the text colour.
@@ -543,7 +543,7 @@ func invertAffine(m affine64) (affine64, bool) {
 }
 
 // rampAt evaluates a colour line at t. The stops' span is the unit interval of
-// the extend mode (pad, repeat, reflect); colours blend as straight RGBA.
+// the extend mode (pad, repeat, reflect); colours blend as NRGBA.
 func rampAt(s []rampStop, t float64, ext uint8) [4]float32 {
 	first, last := s[0], s[len(s)-1]
 	span := last.off - first.off

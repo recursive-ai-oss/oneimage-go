@@ -441,10 +441,10 @@ type DrawGlyphs struct {
 	Transform      *Matrix
 }
 
-// Image is a decoded picture: straight-alpha RGBA, top row first.
+// Image is a decoded picture: NRGBA, top row first.
 type Image struct {
 	Width, Height int
-	// Pixels holds Width*Height*4 bytes of straight RGBA.
+	// Pixels holds Width*Height*4 bytes of NRGBA.
 	Pixels []byte
 }
 

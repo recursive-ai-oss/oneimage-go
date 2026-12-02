@@ -86,7 +86,7 @@ func toneWorking(p *Pixmap) (*Pixmap, func(*Pixmap) (*Pixmap, error), error) {
 	}, nil
 }
 
-// toneLoad reads row y (local index) of a working pixmap as straight RGBA in
+// toneLoad reads row y (local index) of a working pixmap as NRGBA in
 // 0..1 (float samples are not clamped); gray repeats its value, a missing
 // alpha is 1.
 func toneLoad(p *Pixmap, y int, buf [][4]float64) {
@@ -147,7 +147,7 @@ func toneLoad(p *Pixmap, y int, buf [][4]float64) {
 	}
 }
 
-// toneStore writes straight RGBA values (clamped to 0..1) into row y of a
+// toneStore writes NRGBA values (clamped to 0..1) into row y of a
 // working pixmap, rounding half up for integer samples. Gray takes the first
 // channel.
 func toneStore(p *Pixmap, y int, buf [][4]float64) {
@@ -214,7 +214,7 @@ func toneFormat(f PixelFormat, model ColorModel, alpha bool) PixelFormat {
 }
 
 // toneMapPixels builds a dstF pixmap from src by calling fn on every pixel's
-// straight RGBA values. Rows are processed in parallel; fn must not share
+// NRGBA values. Rows are processed in parallel; fn must not share
 // state between pixels.
 func toneMapPixels(par int, src *Pixmap, dstF PixelFormat, fn func(px *[4]float64)) *Pixmap {
 	w, h := src.Rect.Dx(), src.Rect.Dy()

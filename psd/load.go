@@ -173,11 +173,11 @@ type layerState struct {
 func docFormat(depth int) oneimage.PixelFormat {
 	switch depth {
 	case 16:
-		return oneimage.RGBA16
+		return oneimage.NRGBA16
 	case 32:
-		return oneimage.RGBAF32
+		return oneimage.NRGBAF32
 	}
-	return oneimage.RGBA8
+	return oneimage.NRGBA8
 }
 
 var blendKeys = map[string]oneimage.BlendMode{

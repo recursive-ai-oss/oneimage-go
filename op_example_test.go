@@ -10,7 +10,7 @@ import (
 )
 
 func opExampleImage(w, h int) *oneimage.Image {
-	p := oneimage.NewPixmap(image.Rect(0, 0, w, h), oneimage.RGBA8)
+	p := oneimage.NewPixmap(image.Rect(0, 0, w, h), oneimage.NRGBA8)
 	for y := 0; y < h; y++ {
 		for x := 0; x < w; x++ {
 			p.Set(x, y, color.NRGBA{R: uint8(x * 255 / w), G: uint8(y * 255 / h), B: 128, A: 255})

@@ -149,7 +149,7 @@ func (b flatBrush) FillRow(x, y int, rgba []float32) {
 // The colours of a stored raster win over the drawn fill, which keeps its
 // own alpha; outside the raster the drawn colours stand.
 func TestStoredColoursWin(t *testing.T) {
-	pm := oneimage.NewPixmap(image.Rect(0, 0, 2, 1), oneimage.RGBA8)
+	pm := oneimage.NewPixmap(image.Rect(0, 0, 2, 1), oneimage.NRGBA8)
 	copy(pm.Pix8, []byte{10, 20, 30, 255, 40, 50, 60, 255})
 	b := &storedColourBrush{inner: flatBrush{a: 0.5}, pm: pm, at: image.Pt(3, 0)}
 	row := make([]float32, 4*4)

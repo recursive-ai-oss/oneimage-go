@@ -16,7 +16,7 @@ func TestStrokeFarOutlineDrawsCrossing(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	p := NewPixmap(image.Rect(0, 0, 8, 8), RGBA8)
+	p := NewPixmap(image.Rect(0, 0, 8, 8), NRGBA8)
 	if err := p.StrokePath(SolidPen(color.NRGBA{255, 0, 0, 255}, 2), path); err != nil {
 		t.Fatal(err)
 	}

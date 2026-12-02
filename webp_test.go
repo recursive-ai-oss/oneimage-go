@@ -15,7 +15,7 @@ import (
 // with alpha it has opaque, transparent and partly transparent regions.
 func webpTestImage(w, h int, alpha bool, seed int64) *Pixmap {
 	rng := rand.New(rand.NewSource(seed))
-	pm := NewPixmap(image.Rect(0, 0, w, h), RGBA8)
+	pm := NewPixmap(image.Rect(0, 0, w, h), NRGBA8)
 	for y := 0; y < h; y++ {
 		for x := 0; x < w; x++ {
 			o := y*pm.Stride + 4*x
@@ -39,11 +39,11 @@ func webpTestImage(w, h int, alpha bool, seed int64) *Pixmap {
 
 func webpPSNR(t *testing.T, a, b image.Image) (rgb, alpha float64) {
 	t.Helper()
-	qa, err := FromImage(a).Convert(RGBA8)
+	qa, err := FromImage(a).Convert(NRGBA8)
 	if err != nil {
 		t.Fatal(err)
 	}
-	qb, err := FromImage(b).Convert(RGBA8)
+	qb, err := FromImage(b).Convert(NRGBA8)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -99,7 +99,7 @@ func TestWebPLosslessExact(t *testing.T) {
 				if err != nil {
 					t.Fatalf("alpha=%v %v effort %d: %v", alpha, sz, effort, err)
 				}
-				gp, _ := FromImage(got.Frames[0].Image).Convert(RGBA8)
+				gp, _ := FromImage(got.Frames[0].Image).Convert(NRGBA8)
 				if !bytes.Equal(gp.Pix8, src.Pix8) {
 					t.Fatalf("alpha=%v %v effort %d: pixels differ", alpha, sz, effort)
 				}
@@ -215,7 +215,7 @@ func TestWebPMetadata(t *testing.T) {
 }
 
 func TestWebPExactTransparent(t *testing.T) {
-	src := NewPixmap(image.Rect(0, 0, 8, 8), RGBA8)
+	src := NewPixmap(image.Rect(0, 0, 8, 8), NRGBA8)
 	for i := 0; i < 64; i++ {
 		copy(src.Pix8[4*i:], []byte{byte(i * 3), 77, 200, 0})
 	}
@@ -228,7 +228,7 @@ func TestWebPExactTransparent(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		gp, _ := FromImage(got.Frames[0].Image).Convert(RGBA8)
+		gp, _ := FromImage(got.Frames[0].Image).Convert(NRGBA8)
 		if same := bytes.Equal(gp.Pix8, src.Pix8); same != c.keeps {
 			t.Errorf("exact=%d: colour kept=%v, want %v", c.exact, same, c.keeps)
 		}

@@ -125,7 +125,7 @@ func toImgBuf(img image.Image) *imgBuf {
 	b := img.Bounds()
 	w, h := b.Dx(), b.Dy()
 	out := &imgBuf{w: w, h: h, pix: make([]float32, 4*w*h)}
-	if pm, ok := img.(*oneimage.Pixmap); ok && pm.Format == oneimage.RGBA8 {
+	if pm, ok := img.(*oneimage.Pixmap); ok && pm.Format == oneimage.NRGBA8 {
 		for y := 0; y < h; y++ {
 			row := pm.Row8(b.Min.Y + y)
 			for x := 0; x < w; x++ {

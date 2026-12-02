@@ -59,9 +59,9 @@ func ExampleSource_Region() {
 }
 
 func ExampleNewAnimation() {
-	red := oneimage.NewPixmap(image.Rect(0, 0, 4, 4), oneimage.RGBA8)
+	red := oneimage.NewPixmap(image.Rect(0, 0, 4, 4), oneimage.NRGBA8)
 	red.FillColor(color.NRGBA{R: 255, A: 255})
-	blue := oneimage.NewPixmap(image.Rect(0, 0, 4, 4), oneimage.RGBA8)
+	blue := oneimage.NewPixmap(image.Rect(0, 0, 4, 4), oneimage.NRGBA8)
 	blue.FillColor(color.NRGBA{B: 255, A: 255})
 	anim, _ := oneimage.NewAnimation(2,
 		oneimage.Frame{Image: red, Delay: 100 * time.Millisecond},
@@ -73,12 +73,12 @@ func ExampleNewAnimation() {
 }
 
 func ExampleImage_Frame() {
-	a := oneimage.NewPixmap(image.Rect(0, 0, 8, 8), oneimage.RGBA8)
-	b := oneimage.NewPixmap(image.Rect(0, 0, 8, 8), oneimage.RGBA8)
+	a := oneimage.NewPixmap(image.Rect(0, 0, 8, 8), oneimage.NRGBA8)
+	b := oneimage.NewPixmap(image.Rect(0, 0, 8, 8), oneimage.NRGBA8)
 	anim, _ := oneimage.NewAnimation(0, oneimage.Frame{Image: a, Delay: time.Second}, oneimage.Frame{Image: b, Delay: time.Second})
 	second, _ := anim.Frame(1)
 	small, _ := oneimage.Apply(second, oneimage.Resize(4, 4))
-	edited, _ := anim.WithFrames(anim.Frames[0], oneimage.Frame{Image: oneimage.NewPixmap(image.Rect(0, 0, 8, 8), oneimage.RGBA8), Delay: 2 * time.Second})
+	edited, _ := anim.WithFrames(anim.Frames[0], oneimage.Frame{Image: oneimage.NewPixmap(image.Rect(0, 0, 8, 8), oneimage.NRGBA8), Delay: 2 * time.Second})
 	fmt.Println(small.Bounds().Size(), edited.Duration())
 	// Output: (4,4) 3s
 }
@@ -86,7 +86,7 @@ func ExampleImage_Frame() {
 func ExampleApplyContext() {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	img := oneimage.NewImage(oneimage.NewPixmap(image.Rect(0, 0, 8, 8), oneimage.RGBA8))
+	img := oneimage.NewImage(oneimage.NewPixmap(image.Rect(0, 0, 8, 8), oneimage.NRGBA8))
 	_, err := oneimage.ApplyContext(ctx, img, oneimage.Invert())
 	fmt.Println(err)
 	// Output: context canceled
@@ -128,7 +128,7 @@ func ExampleMetadata_ReadExif() {
 // Pixmap; CopyRegion goes the other way.
 func ExampleNewPixmapFromBytes() {
 	raw := []byte{255, 0, 0, 255, 0, 255, 0, 255} // two RGBA pixels
-	pm, _ := oneimage.NewPixmapFromBytes(2, 1, oneimage.RGBA8, raw, 0)
+	pm, _ := oneimage.NewPixmapFromBytes(2, 1, oneimage.NRGBA8, raw, 0)
 	fmt.Println(pm.At(0, 0), pm.At(1, 0))
 	// Output: {255 0 0 255} {0 255 0 255}
 }

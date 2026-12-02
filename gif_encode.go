@@ -154,7 +154,7 @@ type gifEnc struct {
 	opts   GIFOptions
 	img    *Image
 	w, h   int
-	pix    [][]uint8 // tight straight RGBA per frame
+	pix    [][]uint8 // tight NRGBA per frame
 	frames []gifOutFrame
 	global *gifPal
 }

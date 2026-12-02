@@ -122,22 +122,38 @@ type PixelFormat struct {
 	Alpha  AlphaMode
 }
 
-// Common pixel formats. "RGBA" formats hold straight (unassociated) alpha, as
-// PNG does; the Premul variants hold premultiplied colour.
+// Common pixel formats. Alpha follows the standard library's naming: NRGBA
+// formats hold straight (non-premultiplied) alpha, as PNG does, and RGBA
+// formats hold premultiplied colour, as image.RGBA does. Gray has no such
+// ambiguity in package image, so GrayAlpha formats keep one name and are
+// straight.
 var (
-	Gray8        = PixelFormat{Gray, Uint8, AlphaNone}
-	GrayAlpha8   = PixelFormat{Gray, Uint8, AlphaStraight}
-	RGB8         = PixelFormat{RGB, Uint8, AlphaNone}
-	RGBA8        = PixelFormat{RGB, Uint8, AlphaStraight}
-	RGBA8Premul  = PixelFormat{RGB, Uint8, AlphaPremultiplied}
-	Gray16       = PixelFormat{Gray, Uint16, AlphaNone}
-	GrayAlpha16  = PixelFormat{Gray, Uint16, AlphaStraight}
-	RGB16        = PixelFormat{RGB, Uint16, AlphaNone}
-	RGBA16       = PixelFormat{RGB, Uint16, AlphaStraight}
-	RGBA16Premul = PixelFormat{RGB, Uint16, AlphaPremultiplied}
-	CMYK8        = PixelFormat{CMYK, Uint8, AlphaNone}
-	RGBAF32      = PixelFormat{RGB, Float32, AlphaStraight}
-	GrayF32      = PixelFormat{Gray, Float32, AlphaNone}
+	// Gray8 is 8-bit gray without alpha.
+	Gray8 = PixelFormat{Gray, Uint8, AlphaNone}
+	// GrayAlpha8 is 8-bit gray with straight alpha.
+	GrayAlpha8 = PixelFormat{Gray, Uint8, AlphaStraight}
+	// RGB8 is 8-bit RGB without alpha.
+	RGB8 = PixelFormat{RGB, Uint8, AlphaNone}
+	// NRGBA8 is 8-bit RGB with straight alpha (image.NRGBA).
+	NRGBA8 = PixelFormat{RGB, Uint8, AlphaStraight}
+	// RGBA8 is 8-bit RGB with premultiplied alpha (image.RGBA).
+	RGBA8 = PixelFormat{RGB, Uint8, AlphaPremultiplied}
+	// Gray16 is 16-bit gray without alpha.
+	Gray16 = PixelFormat{Gray, Uint16, AlphaNone}
+	// GrayAlpha16 is 16-bit gray with straight alpha.
+	GrayAlpha16 = PixelFormat{Gray, Uint16, AlphaStraight}
+	// RGB16 is 16-bit RGB without alpha.
+	RGB16 = PixelFormat{RGB, Uint16, AlphaNone}
+	// NRGBA16 is 16-bit RGB with straight alpha (image.NRGBA64).
+	NRGBA16 = PixelFormat{RGB, Uint16, AlphaStraight}
+	// RGBA16 is 16-bit RGB with premultiplied alpha (image.RGBA64).
+	RGBA16 = PixelFormat{RGB, Uint16, AlphaPremultiplied}
+	// CMYK8 is 8-bit CMYK without alpha.
+	CMYK8 = PixelFormat{CMYK, Uint8, AlphaNone}
+	// NRGBAF32 is float32 RGB with straight alpha.
+	NRGBAF32 = PixelFormat{RGB, Float32, AlphaStraight}
+	// GrayF32 is float32 gray without alpha.
+	GrayF32 = PixelFormat{Gray, Float32, AlphaNone}
 )
 
 // Channels returns the number of interleaved channels, alpha included.

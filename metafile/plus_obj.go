@@ -527,7 +527,7 @@ var plusPixelFormats = map[uint32]string{
 }
 
 // plusBitmap reads an EmfPlusBitmap ([MS-EMFPLUS] 2.2.2.2) at o (the image
-// header's version and type come first) and returns straight RGBA, top row
+// header's version and type come first) and returns NRGBA, top row
 // first.
 func (e *emfInterp) plusBitmap(r *plusBuf, o int) (*plusImage, int) {
 	w, h, stride, fmtID, ctype := int(r.i32(o+8)), int(r.i32(o+12)), int(r.i32(o+16)), r.u32(o+20), r.u32(o+24)

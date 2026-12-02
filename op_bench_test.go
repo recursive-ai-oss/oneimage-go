@@ -36,7 +36,7 @@ func opBenchMean(img *Image) float64 {
 // BenchmarkResize24MP scales a 24 MP picture to 400 px wide with Lanczos3 in
 // linear light, the thumbnail case.
 func BenchmarkResize24MP(b *testing.B) {
-	for _, f := range []PixelFormat{RGB8, RGBA8} {
+	for _, f := range []PixelFormat{RGB8, NRGBA8} {
 		b.Run(f.String(), func(b *testing.B) {
 			src := opBenchImage(6000, 4000, f)
 			op := Resize(400, 0, WithFilter(FilterLanczos3))
@@ -60,7 +60,7 @@ func BenchmarkResize24MP(b *testing.B) {
 
 // BenchmarkResizeHalf is a moderate reduction without the block pre-reduce.
 func BenchmarkResizeHalf(b *testing.B) {
-	src := opBenchImage(3000, 2000, RGBA8)
+	src := opBenchImage(3000, 2000, NRGBA8)
 	op := Resize(2000, 0, WithFilter(FilterLanczos3))
 	b.ReportAllocs()
 	b.SetBytes(3000 * 2000 * 4)
@@ -74,7 +74,7 @@ func BenchmarkResizeHalf(b *testing.B) {
 // BenchmarkRotate turns a 6 MP picture: an exact quarter turn and a free
 // angle with the default Catmull-Rom filter.
 func BenchmarkRotate(b *testing.B) {
-	src := opBenchImage(3000, 2000, RGBA8)
+	src := opBenchImage(3000, 2000, NRGBA8)
 	for _, c := range []struct {
 		name string
 		deg  float64

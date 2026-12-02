@@ -237,7 +237,7 @@ func blendFactors(op uint8, a, b float64) (fa, fb float64) {
 	return 1, 1 - a // src-over
 }
 
-// Pixel composites the straight RGBA pixel src (alpha scaled by opacity)
+// Pixel composites the NRGBA pixel src (alpha scaled by opacity)
 // onto dst in place. Colours are in whatever space the caller works in.
 func Pixel(dst, src *[4]float64, mode, comp uint8, opacity float64) {
 	ab, as := dst[3], src[3]*opacity

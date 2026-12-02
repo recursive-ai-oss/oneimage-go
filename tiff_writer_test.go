@@ -76,7 +76,7 @@ func writeTIFFInBands(t *testing.T, ws io.WriteSeeker, pages []*Pixmap, opts *TI
 // The writer's bytes are the whole-image encoder's, for every sample layout,
 // compression, container and strip size, in one page or several.
 func TestTIFFWriterEqualsEncoder(t *testing.T) {
-	formats := []PixelFormat{Gray8, RGB8, RGBA8, RGBA8Premul, Gray16, RGB16, RGBA16, GrayF32, RGBF32, CMYK8}
+	formats := []PixelFormat{Gray8, RGB8, NRGBA8, RGBA8, Gray16, RGB16, NRGBA16, GrayF32, RGBF32, CMYK8}
 	opts := []*TIFFOptions{
 		nil,
 		{RowsPerStrip: 5},
@@ -175,10 +175,10 @@ func TestTIFFWriterBoundedMemory(t *testing.T) {
 	}
 	const w, h, band = 2000, 10000, 50 // 80 MB of RGBA
 	for _, o := range []*TIFFOptions{nil, {Compression: TIFFCompressionLZW}, {Compression: TIFFCompressionDeflate, Predictor: true}} {
-		src := streamTestPixmap(w, band, RGBA8, 3)
+		src := streamTestPixmap(w, band, NRGBA8, 3)
 		sink := &countSeeker{}
 		peak := heapPeak(func() {
-			tw, err := NewTIFFWriter(sink, w, h, RGBA8, o, Metadata{})
+			tw, err := NewTIFFWriter(sink, w, h, NRGBA8, o, Metadata{})
 			if err != nil {
 				t.Error(err)
 				return
