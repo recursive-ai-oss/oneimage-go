@@ -174,8 +174,11 @@ type GradientFill struct {
 	OffsetY        float64
 }
 
-// EffectPattern is an RGBA tile (straight alpha, up to 2^24 pixels).
+// EffectPattern is an RGBA tile (straight alpha, up to 2^24 pixels). ID names
+// the pattern in file formats that identify patterns (a PSD writes it as the
+// pattern's identifier); empty, the writer derives one from the pixels.
 type EffectPattern struct {
+	ID            string
 	Width, Height int
 	RGBA          []uint8
 }
@@ -275,7 +278,7 @@ func (e *DropShadow) validate() error {
 	}
 	return effectCheck(&e.EffectCommon, [3]float64{e.Size, 0, 250}, [3]float64{e.Distance, 0, 30000}, [3]float64{e.Spread, 0, 1})
 }
-func (e *DropShadow) reach() int { return int(e.Distance+e.Size*1.5) + 3 }
+func (e *DropShadow) reach() int { return int(e.Distance+e.Size*(1.5+e.Spread)) + 3 }
 func (e *DropShadow) effectParams() []Param {
 	return append(commonParams(&e.EffectCommon, e.EffectKind()), Param{"angle", e.Angle}, Param{"distance", e.Distance},
 		Param{"size", e.Size}, Param{"spread", e.Spread}, Param{"knocked-out", e.KnockedOut})
@@ -340,7 +343,7 @@ func (e *OuterGlow) validate() error {
 	}
 	return effectCheck(&e.EffectCommon, [3]float64{e.Size, 0, 250}, [3]float64{e.Spread, 0, 1}, [3]float64{e.Range, 0, 1})
 }
-func (e *OuterGlow) reach() int { return int(e.Size*1.5) + 3 }
+func (e *OuterGlow) reach() int { return int(e.Size*(1.5+e.Spread)) + 3 }
 func (e *OuterGlow) effectParams() []Param {
 	return append(commonParams(&e.EffectCommon, e.EffectKind()), Param{"size", e.Size}, Param{"spread", e.Spread}, Param{"range", e.Range})
 }
@@ -452,9 +455,10 @@ func NewGradientOverlay(fill GradientFill) *GradientOverlay {
 	return &GradientOverlay{EffectCommon{Opacity: 1, Color: color.NRGBA{A: 255}}, fill}
 }
 
-// NewGradientFill returns a linear, unreversed fill of g at scale 1.
+// NewGradientFill returns a linear, unreversed fill of g at scale 1, laid
+// on the layer (AlignWithLayer is set, as Photoshop's default is).
 func NewGradientFill(g EffectGradient) GradientFill {
-	return GradientFill{Gradient: g, Style: GradientLinear, Scale: 1}
+	return GradientFill{Gradient: g, Style: GradientLinear, Scale: 1, AlignWithLayer: true}
 }
 func (*GradientOverlay) EffectKind() string { return "gradient-overlay" }
 func (e *GradientOverlay) validate() error {
