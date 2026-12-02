@@ -290,7 +290,3 @@ func (f *tiffFile) rational(e *tiffEntry) float64 {
 	}
 	return 0
 }
-
-func isTIFFLabeled(photometric int) bool {
-	return photometric == 8 || photometric == 9 || photometric == 10
-}

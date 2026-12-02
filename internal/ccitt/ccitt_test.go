@@ -40,7 +40,6 @@ func TestTablesPrefixFree(t *testing.T) {
 // encoder for tests: one bit string per call.
 type bitw struct {
 	out  []byte
-	n    int
 	nbit int
 }
 
@@ -174,4 +173,119 @@ func FuzzDecode(f *testing.F) {
 		dst := make([]byte, rs*RowBytes(wd))
 		_ = Decode(dst, data, wd, rs, Mode(mode%4))
 	})
+}
+
+// pix returns the colour of pixel x of a row, with the pixel before the row
+// white (T.6 section 2.1).
+func pix(row []bool, x int) bool {
+	if x < 0 {
+		return false
+	}
+	return row[x]
+}
+
+// encodeG4Row appends row coded against ref with the rules of T.6 section
+// 2.2, written from the recommendation's definitions of a0, a1, a2, b1, b2.
+func encodeG4Row(b *bitw, row, ref []bool) {
+	w := len(row)
+	a0, color := -1, false
+	for a0 < w {
+		a1 := w
+		for x := a0 + 1; x < w; x++ {
+			if row[x] != color {
+				a1 = x
+				break
+			}
+		}
+		a2 := w
+		for x := a1 + 1; x < w; x++ {
+			if row[x] == color {
+				a2 = x
+				break
+			}
+		}
+		// b1: first changing element of ref right of a0 whose colour is
+		// opposite to a0's.
+		b1 := w
+		for x := a0 + 1; x < w; x++ {
+			if ref[x] != pix(ref, x-1) && ref[x] != color {
+				b1 = x
+				break
+			}
+		}
+		b2 := w
+		for x := b1 + 1; x < w; x++ {
+			if ref[x] != pix(ref, x-1) {
+				b2 = x
+				break
+			}
+		}
+		switch d := a1 - b1; {
+		case b2 < a1:
+			b.put("0001")
+			a0 = b2
+		case d >= -3 && d <= 3:
+			b.put(map[int]string{0: "1", 1: "011", 2: "000011", 3: "0000011", -1: "010", -2: "000010", -3: "0000010"}[d])
+			a0 = a1
+			color = !color
+		default:
+			start := max(a0, 0)
+			b.put("001")
+			c := 0
+			if color {
+				c = 1
+			}
+			putRun(b, c, a1-start)
+			putRun(b, 1-c, a2-a1)
+			a0 = a2
+		}
+	}
+}
+
+func TestGroup4RoundTrip(t *testing.T) {
+	rng := rand.New(rand.NewSource(3))
+	for iter := 0; iter < 200; iter++ {
+		w, rows := 1+rng.Intn(120), 1+rng.Intn(12)
+		if iter%20 == 0 {
+			w = 1700 + rng.Intn(1200)
+		}
+		img := make([][]bool, rows)
+		for y := range img {
+			img[y] = make([]bool, w)
+			switch {
+			case y > 0 && rng.Intn(3) > 0: // a near copy of the row above
+				copy(img[y], img[y-1])
+				for k := rng.Intn(4); k > 0; k-- {
+					img[y][rng.Intn(w)] = rng.Intn(2) == 0
+				}
+			default:
+				v := rng.Intn(2) == 0
+				for x := 0; x < w; {
+					n := 1 + rng.Intn(1+rng.Intn(w))
+					for i := 0; i < n && x < w; i++ {
+						img[y][x] = v
+						x++
+					}
+					v = !v
+				}
+			}
+		}
+		var b bitw
+		ref := make([]bool, w)
+		for _, row := range img {
+			encodeG4Row(&b, row, ref)
+			ref = row
+		}
+		dst := make([]byte, rows*RowBytes(w))
+		if err := Decode(dst, b.out, w, rows, Group4); err != nil {
+			t.Fatalf("iteration %d (w=%d rows=%d): %v", iter, w, rows, err)
+		}
+		for y := range img {
+			for x := range img[y] {
+				if got := dst[y*RowBytes(w)+x/8]>>uint(7-x%8)&1 == 1; got != img[y][x] {
+					t.Fatalf("iteration %d (w=%d): pixel (%d,%d) is %v, want %v", iter, w, x, y, got, img[y][x])
+				}
+			}
+		}
+	}
 }
