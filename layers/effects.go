@@ -1,10 +1,12 @@
-package oneimage
+package layers
 
 import (
 	"image"
 	"image/color"
 	"math"
 	"sort"
+
+	"recursiveai.org/go/oneimage"
 )
 
 // ---------------------------------------------------------------- helpers
@@ -275,8 +277,8 @@ func (c *lctx) drawStyled(n *rnode, s *surf) {
 			fx = append(fx, e)
 		}
 	}
-	paintOut := func(px []float32, blendMode BlendMode, op float64) {
-		c.blendOnto(s.px, px, nil, blendMode, CompSrcOver, float32(op)*lop)
+	paintOut := func(px []float32, blendMode oneimage.BlendMode, op float64) {
+		c.blendOnto(s.px, px, nil, blendMode, oneimage.CompSrcOver, float32(op)*lop)
 	}
 	for _, e := range fx {
 		if d, ok := e.(*DropShadow); ok {
@@ -312,8 +314,8 @@ func (c *lctx) drawStyled(n *rnode, s *surf) {
 			L.px[4*i+3] = al
 		}
 	}
-	atop := func(px []float32, blendMode BlendMode, op float64) {
-		c.blendOnto(L.px, px, nil, blendMode, CompSrcAtop, float32(op))
+	atop := func(px []float32, blendMode oneimage.BlendMode, op float64) {
+		c.blendOnto(L.px, px, nil, blendMode, oneimage.CompSrcAtop, float32(op))
 	}
 	for _, e := range fx {
 		switch t := e.(type) {
@@ -352,10 +354,10 @@ func (c *lctx) drawStyled(n *rnode, s *surf) {
 	}
 	for _, e := range fx {
 		if t, ok := e.(*Stroke); ok {
-			c.blendOnto(L.px, c.stroke(n, t, shape), nil, t.Blend, CompSrcOver, float32(t.Opacity))
+			c.blendOnto(L.px, c.stroke(n, t, shape), nil, t.Blend, oneimage.CompSrcOver, float32(t.Opacity))
 		}
 	}
-	c.blendOnto(s.px, L.px, nil, n.blend, CompSrcOver, lop)
+	c.blendOnto(s.px, L.px, nil, n.blend, oneimage.CompSrcOver, lop)
 }
 
 func maxf(a, b float32) float32 {

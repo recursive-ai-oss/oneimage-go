@@ -120,7 +120,9 @@ func (r *Registry) Detect(head []byte) (Format, bool) {
 
 // WithRegistry makes a call use the formats and default limits of r instead
 // of the process-wide registry.
-func WithRegistry(r *Registry) DecodeOption { return func(c *decodeConfig) { c.reg = r } }
+func WithRegistry(r *Registry) DecodeOption {
+	return decodeOptFunc(func(c *decodeConfig) { c.reg = r })
+}
 
 func lookupIn(list []Format, name string) (Format, bool) {
 	n := asciiLower(name)
@@ -284,7 +286,7 @@ func (e *SourceChangedError) Is(target error) bool {
 }
 
 // EncodeOption configures [Encode] and [EncodeBytes].
-type EncodeOption func(*encodeConfig)
+type EncodeOption interface{ applyEncode(*encodeConfig) }
 
 type encodeConfig struct {
 	par    int
@@ -293,31 +295,18 @@ type encodeConfig struct {
 	reg    *Registry
 }
 
-// WithEncodeLimits sets the limits the image is checked against before
-// encoding (frame count, size, total pixels, metadata) and, for an encoder
-// that implements [LimitedEncoder], hands them to it. The default is
-// [DefaultLimits].
-func WithEncodeLimits(l Limits) EncodeOption { return func(c *encodeConfig) { c.limits = l } }
-
-// resolvedLimits is the call's limits with defaults filled in and the
-// parallelism option applied.
+// resolvedLimits is the call's limits with defaults filled in.
 func (c *encodeConfig) resolvedLimits() Limits {
-	l := c.limits
-	if c.par != 0 {
-		l.Parallelism = c.par
-	}
-	return l.Resolved()
+	l := c.limits.Resolved()
+	l.par = workersFor(c.par)
+	return l
 }
-
-// WithEncodeParallelism caps the goroutines this one encode uses at n (0 keeps
-// the process-wide setting, see [SetParallelism]). It overrides
-// [Limits.Parallelism] and changes speed only: the bytes written are identical
-// for every n.
-func WithEncodeParallelism(n int) EncodeOption { return func(c *encodeConfig) { c.par = n } }
 
 // WithEncodeRegistry looks the format up in r instead of the process-wide
 // registry.
-func WithEncodeRegistry(r *Registry) EncodeOption { return func(c *encodeConfig) { c.reg = r } }
+func WithEncodeRegistry(r *Registry) EncodeOption {
+	return encodeOptFunc(func(c *encodeConfig) { c.reg = r })
+}
 
 // FormatEncoder is implemented by encoders that take only some pixel formats.
 // [Encode] converts each frame to the best of the listed formats (see
@@ -329,11 +318,25 @@ type FormatEncoder interface {
 	PixelFormats() []PixelFormat
 }
 
-// LimitedEncoder is implemented by encoders that want the limits in force. It
-// is called instead of Encode, with the limits resolved.
+// EncodeRequest is what an encoder is told about the call it serves.
+type EncodeRequest struct {
+	// Limits are the call's limits with defaults filled in; the image has
+	// already been checked against them.
+	Limits Limits
+	// Parallelism is the most goroutines this encode may use (the call's
+	// [WithParallelism], resolved: at least 1). It changes speed only.
+	Parallelism int
+	// Context is the call's context ([EncodeContext]); never nil. Writes to
+	// the destination already stop when it is cancelled; an encoder with long
+	// stretches between writes checks it as well.
+	Context context.Context
+}
+
+// LimitedEncoder is implemented by encoders that want the limits and the
+// per-call settings in force. It is called instead of Encode.
 type LimitedEncoder interface {
 	Encoder
-	EncodeLimited(w io.Writer, img *Image, opts any, lim Limits) error
+	EncodeLimited(w io.Writer, img *Image, opts any, req *EncodeRequest) error
 }
 
 // BestFormat picks, from the formats an encoder takes, the one that keeps the
@@ -399,7 +402,7 @@ func prepareEncode(img *Image, enc Encoder, c *encodeConfig) (*Image, error) {
 		return nil, err
 	}
 	out := *img
-	out.par = lim.Parallelism
+	out.par = lim.par
 	if se, ok := enc.(SingleFrameEncoder); ok && se.SingleFrame() && len(out.Frames) > 1 {
 		out.Frames, out.LoopCount = out.Frames[:1], 0
 	}

@@ -179,7 +179,7 @@ func (bmpEncoder) Encode(w io.Writer, img *Image, opts any) error {
 	return err
 }
 
-// bmpPackRow writes one row of straight RGBA pixels as BGR (24 bits) or BGRA
+// bmpPackRow writes one row of NRGBA pixels as BGR (24 bits) or BGRA
 // (32 bits) into out, which is a whole stride long, and zeroes the padding.
 func bmpPackRow(out, row []byte, width, bpp, pad int) {
 	if bpp == 24 {

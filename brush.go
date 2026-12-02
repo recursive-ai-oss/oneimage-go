@@ -17,7 +17,7 @@ import (
 // called for different rows concurrently in later versions and must give the
 // same numbers for the same pixel every time.
 type Brush interface {
-	// FillRow writes straight (not premultiplied) RGBA floats in 0..1, in the
+	// FillRow writes straight (not premultiplied) float RGBA in 0..1, in the
 	// image's own encoded values, for the run of len(rgba)/4 pixels that starts
 	// at column x of row y. Rows are asked for at any coordinate; a brush must
 	// not panic or produce NaN for any of them.
@@ -28,7 +28,7 @@ type Brush interface {
 // does.
 type BackdropBrush interface {
 	Brush
-	// FillRowOver is FillRow with the backdrop of the same run (straight RGBA
+	// FillRowOver is FillRow with the backdrop of the same run (NRGBA
 	// floats in the image's encoded values) passed in.
 	FillRowOver(x, y int, backdrop, rgba []float32)
 }
@@ -37,7 +37,7 @@ type BackdropBrush interface {
 // the per-row call.
 type SolidColorBrush interface {
 	Brush
-	// SolidColor returns the colour (straight RGBA, 0..1) and true.
+	// SolidColor returns the colour (NRGBA, 0..1) and true.
 	SolidColor() ([4]float32, bool)
 }
 
@@ -46,69 +46,6 @@ type SolidColorBrush interface {
 // same space.
 type brushPainter interface {
 	paintRow(x, y int, backdrop []float32, out []float32, linear bool)
-}
-
-// Vec2 is a point or vector in pixel coordinates.
-type Vec2 struct{ X, Y float64 }
-
-// Matrix3x2 is a row-vector affine map: a point (x, y) goes to
-// (x*M[0] + y*M[2] + M[4], x*M[1] + y*M[3] + M[5]).
-type Matrix3x2 [6]float64
-
-// IdentityMatrix is the map that changes nothing.
-var IdentityMatrix = Matrix3x2{1, 0, 0, 1, 0, 0}
-
-// TranslationMatrix moves points by (dx, dy).
-func TranslationMatrix(dx, dy float64) Matrix3x2 { return Matrix3x2{1, 0, 0, 1, dx, dy} }
-
-// ScaleMatrix scales about the origin.
-func ScaleMatrix(sx, sy float64) Matrix3x2 { return Matrix3x2{sx, 0, 0, sy, 0, 0} }
-
-// RotationMatrix turns points clockwise on screen (y down) by degrees about
-// (cx, cy).
-func RotationMatrix(degrees, cx, cy float64) Matrix3x2 {
-	a := degrees * math.Pi / 180
-	c, s := math.Cos(a), math.Sin(a)
-	return Matrix3x2{c, s, -s, c, cx - cx*c + cy*s, cy - cx*s - cy*c}
-}
-
-// Mul returns the map that applies m first and then n.
-func (m Matrix3x2) Mul(n Matrix3x2) Matrix3x2 {
-	return Matrix3x2{
-		m[0]*n[0] + m[1]*n[2], m[0]*n[1] + m[1]*n[3],
-		m[2]*n[0] + m[3]*n[2], m[2]*n[1] + m[3]*n[3],
-		m[4]*n[0] + m[5]*n[2] + n[4], m[4]*n[1] + m[5]*n[3] + n[5],
-	}
-}
-
-// Apply maps a point.
-func (m Matrix3x2) Apply(p Vec2) Vec2 {
-	return Vec2{p.X*m[0] + p.Y*m[2] + m[4], p.X*m[1] + p.Y*m[3] + m[5]}
-}
-
-// Invert returns the inverse map and false when m is singular or not finite.
-func (m Matrix3x2) Invert() (Matrix3x2, bool) {
-	det := m[0]*m[3] - m[1]*m[2]
-	if det == 0 || math.IsNaN(det) || math.IsInf(det, 0) {
-		return Matrix3x2{}, false
-	}
-	i0, i1, i2, i3 := m[3]/det, -m[1]/det, -m[2]/det, m[0]/det
-	r := Matrix3x2{i0, i1, i2, i3, -(m[4]*i0 + m[5]*i2), -(m[4]*i1 + m[5]*i3)}
-	for _, v := range r {
-		if math.IsNaN(v) || math.IsInf(v, 0) {
-			return Matrix3x2{}, false
-		}
-	}
-	return r, true
-}
-
-func (m Matrix3x2) finite() bool {
-	for _, v := range m {
-		if math.IsNaN(v) || math.IsInf(v, 0) {
-			return false
-		}
-	}
-	return true
 }
 
 // Repetition says what a gradient does for positions outside 0..1.
@@ -444,7 +381,7 @@ func ImageBrush(src image.Image, opts ...BrushOption) (Brush, error) {
 	if pm == nil {
 		return nil, errNoPixels()
 	}
-	q, err := pm.Convert(RGBA8)
+	q, err := pm.Convert(NRGBA8)
 	if err != nil {
 		return nil, err
 	}

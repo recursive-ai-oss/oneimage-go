@@ -17,7 +17,7 @@ func toneTestImage(w, h int, f PixelFormat) *Image {
 // Fused curve operations must equal running them one by one: each table is
 // rounded to the sample type between steps.
 func TestToneFusionEqualsSequential(t *testing.T) {
-	for _, f := range []PixelFormat{RGBA8, RGB8, GrayAlpha8, RGBA16, RGBF32Test()} {
+	for _, f := range []PixelFormat{NRGBA8, RGB8, GrayAlpha8, NRGBA16, RGBF32Test()} {
 		img := toneTestImage(37, 23, f)
 		ops := []Op{BrightnessContrast(0.2, 0.3), Gamma(1.7, WithLinear(true)), Invert(), Levels(0.1, 0.9, 1.2, 0.05, 0.95), Exposure(0.5)}
 		fused, err := Apply(img, ops...)
@@ -37,7 +37,7 @@ func TestToneFusionEqualsSequential(t *testing.T) {
 	}
 }
 
-func RGBF32Test() PixelFormat { return RGBAF32 }
+func RGBF32Test() PixelFormat { return NRGBAF32 }
 
 func pixBytes(p *Pixmap) []byte {
 	var b []byte
@@ -49,7 +49,7 @@ func pixBytes(p *Pixmap) []byte {
 }
 
 func TestToneIdentitiesAndErrors(t *testing.T) {
-	img := toneTestImage(8, 8, RGBA8)
+	img := toneTestImage(8, 8, NRGBA8)
 	if out, _ := Apply(img, ApplyColorMatrix(ColorMatrixIdentity())); out != img {
 		t.Error("identity matrix should return the input")
 	}
@@ -69,8 +69,8 @@ func TestToneIdentitiesAndErrors(t *testing.T) {
 
 // Premultiplied input gives the same colours as straight input.
 func TestTonePremultipliedInput(t *testing.T) {
-	p := opTestPixmap(16, 16, RGBA8, 3)
-	pre, err := p.Convert(RGBA8Premul)
+	p := opTestPixmap(16, 16, NRGBA8, 3)
+	pre, err := p.Convert(RGBA8)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -79,10 +79,10 @@ func TestTonePremultipliedInput(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if FromImage(b.Frames[0].Image).Format != RGBA8Premul {
+	if FromImage(b.Frames[0].Image).Format != RGBA8 {
 		t.Error("premultiplied format not restored")
 	}
-	bs, _ := FromImage(b.Frames[0].Image).Convert(RGBA8)
+	bs, _ := FromImage(b.Frames[0].Image).Convert(NRGBA8)
 	as := FromImage(a.Frames[0].Image)
 	for i := range as.Pix8 {
 		if i%4 != 3 && as.Pix8[i+(3-i%4)] != 0 && abs8(as.Pix8[i], bs.Pix8[i]) > 2 {
@@ -120,8 +120,8 @@ func TestBlendKernelPremulMatchesStraight(t *testing.T) {
 }
 
 func TestCompositeBoundsAndOperators(t *testing.T) {
-	base := toneTestImage(20, 20, RGBA8)
-	ov := toneTestImage(10, 10, RGBA8)
+	base := toneTestImage(20, 20, NRGBA8)
+	ov := toneTestImage(10, 10, NRGBA8)
 	for _, x := range []int{-30, -5, 15, 40} {
 		if _, err := Apply(base, Composite(ov, x, x)); err != nil {
 			t.Fatal(err)
@@ -145,7 +145,7 @@ func TestCompositeBoundsAndOperators(t *testing.T) {
 }
 
 func TestAnalysis(t *testing.T) {
-	img := toneTestImage(16, 16, RGBA8)
+	img := toneTestImage(16, 16, NRGBA8)
 	h, err := img.Histogram(16)
 	if err != nil {
 		t.Fatal(err)
@@ -167,7 +167,7 @@ func TestAnalysis(t *testing.T) {
 }
 
 func TestSplitCombineRoundTrip(t *testing.T) {
-	img := toneTestImage(9, 7, RGBA8)
+	img := toneTestImage(9, 7, NRGBA8)
 	parts, err := SplitChannels(img)
 	if err != nil || len(parts) != 4 {
 		t.Fatal(err, len(parts))
@@ -183,7 +183,7 @@ func TestSplitCombineRoundTrip(t *testing.T) {
 
 // Filters are deterministic and keep the image size; the wrap edge is refused.
 func TestFilters(t *testing.T) {
-	img := toneTestImage(33, 21, RGBA8)
+	img := toneTestImage(33, 21, NRGBA8)
 	for _, o := range []Op{GaussianBlur(2), BoxBlur(3), BokehBlur(4, 2, 2), Sharpen(1, 1, 0), GaussianSharpen(1.5),
 		Convolve([][]float64{{0, -1, 0}, {-1, 5, -1}, {0, -1, 0}}, 0, 0), Median(2), Sobel(1), DetectEdges(EdgeKirsch, false), Pixelate(5),
 		OilPaint(10, 7), Vignette(nil, 0, 0), Glow(nil, 0), HistogramEqualization(), HistogramEqualization(WithEqualizeMethod(EqualizeAdaptiveTile)),
@@ -219,7 +219,7 @@ func TestGaussianLimits(t *testing.T) {
 }
 
 func TestDescribeNames(t *testing.T) {
-	img := toneTestImage(8, 8, RGBA8)
+	img := toneTestImage(8, 8, NRGBA8)
 	lines, err := Describe(img, Quantize(8), DitherToPalette(nil, DitherNone), AutoLevel(), AdaptiveThreshold(0.5))
 	_ = lines
 	if err == nil {
@@ -239,8 +239,8 @@ func TestDescribeNames(t *testing.T) {
 }
 
 func BenchmarkToneChain5(b *testing.B) {
-	img := NewImage(NewPixmap(image.Rect(0, 0, 6000, 4000), RGBA8))
-	ops := []Op{BrightnessContrast(0.1, 0.2), Gamma(1.2), Levels(0.05, 0.95, 1, 0, 1), Invert(), Curves([]PointF{{0, 0}, {0.5, 0.6}, {1, 1}})}
+	img := NewImage(NewPixmap(image.Rect(0, 0, 6000, 4000), NRGBA8))
+	ops := []Op{BrightnessContrast(0.1, 0.2), Gamma(1.2), Levels(0.05, 0.95, 1, 0, 1), Invert(), Curves([]Vec2{{0, 0}, {0.5, 0.6}, {1, 1}})}
 	b.ReportAllocs()
 	for b.Loop() {
 		if _, err := Apply(img, ops...); err != nil {
@@ -250,7 +250,7 @@ func BenchmarkToneChain5(b *testing.B) {
 }
 
 func BenchmarkGaussianBlur4MP(b *testing.B) {
-	img := NewImage(opNoisyPixmap(2048, 2048, RGBA8, 1, 20, 0.05))
+	img := NewImage(opNoisyPixmap(2048, 2048, NRGBA8, 1, 20, 0.05))
 	b.ReportAllocs()
 	for b.Loop() {
 		if _, err := Apply(img, GaussianBlur(8)); err != nil {
@@ -260,8 +260,8 @@ func BenchmarkGaussianBlur4MP(b *testing.B) {
 }
 
 func BenchmarkCompositeWatermark(b *testing.B) {
-	base := NewImage(opTestPixmap(3000, 2000, RGBA8, 1))
-	mark := NewImage(opTestPixmap(400, 200, RGBA8, 2))
+	base := NewImage(opTestPixmap(3000, 2000, NRGBA8, 1))
+	mark := NewImage(opTestPixmap(400, 200, NRGBA8, 2))
 	b.ReportAllocs()
 	for b.Loop() {
 		if _, err := Apply(base, Composite(mark, 2400, 1700, WithOpacity(0.5))); err != nil {
@@ -271,7 +271,7 @@ func BenchmarkCompositeWatermark(b *testing.B) {
 }
 
 func BenchmarkDitherFloydSteinberg(b *testing.B) {
-	img := NewImage(opTestPixmap(1024, 1024, RGBA8, 1))
+	img := NewImage(opTestPixmap(1024, 1024, NRGBA8, 1))
 	op := Quantize(16, WithDither(DitherFloydSteinberg))
 	b.ReportAllocs()
 	for b.Loop() {
@@ -305,11 +305,5 @@ func TestBrightnessPhotoshopSmoothCurve(t *testing.T) {
 		if got := float64(out.Frames[0].Image.(*Pixmap).Pix8[i]); math.Abs(got-want) > 1 {
 			t.Fatalf("%d -> %v, want %.1f", v, got, want)
 		}
-	}
-}
-
-func TestGradientFillDefaultsToTheLayer(t *testing.T) {
-	if !NewGradientFill(EffectGradient{}).AlignWithLayer {
-		t.Fatal("a new gradient fill is not aligned with the layer")
 	}
 }

@@ -41,7 +41,7 @@ func gifFrames(n, w, h int, colours int, seed int64) *oneimage.Image {
 func normalised(t *testing.T, img image.Image) []uint8 {
 	t.Helper()
 	p := oneimage.FromImage(img)
-	q, err := p.Convert(oneimage.RGBA8)
+	q, err := p.Convert(oneimage.NRGBA8)
 	if err != nil {
 		t.Fatal(err)
 	}

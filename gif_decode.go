@@ -11,7 +11,7 @@ import (
 
 // gifDecoder reads GIF87a and GIF89a.
 //
-// Every frame is returned as a full-canvas RGBA picture (straight alpha): the
+// Every frame is returned as a full-canvas NRGBA picture: the
 // screen after the frame was drawn, following the frames before it and their
 // disposal methods. The screen starts fully transparent, and "restore to
 // background" clears to transparent too, whatever the background colour index
@@ -367,7 +367,7 @@ func (gifDecoder) Decode(data []byte, req *DecodeRequest) (*Image, error) {
 		lzwErr   error
 	}
 	// Batches bound how many decoded frames wait to be drawn.
-	batch := max(4, 4*lim.Parallelism)
+	batch := max(4, 4*lim.workers())
 	for base := 0; base < nf; base += batch {
 		end := min(base+batch, nf)
 		fd := make([]gifFrameData, end-base)
@@ -403,7 +403,7 @@ func (gifDecoder) Decode(data []byte, req *DecodeRequest) (*Image, error) {
 			fd[i-base].pal = pal
 			pending += int64(pixels)
 		}
-		parallelRows(lim.Parallelism, end-base, pending, func(lo, hi int) {
+		parallelRows(lim.workers(), end-base, pending, func(lo, hi int) {
 			var lz lzw.Decoder
 			var packed []byte
 			for i := lo; i < hi; i++ {
@@ -450,7 +450,7 @@ func (gifDecoder) Decode(data []byte, req *DecodeRequest) (*Image, error) {
 			gifDraw(canvas, cw, idx, fw, fh, b, vis, fr.info.Interlaced, pal, fr.info.TransparentIndex)
 			prevRect, prevDisposal = vis, fr.info.Disposal
 
-			pm := NewPixmap(screen, RGBA8)
+			pm := NewPixmap(screen, NRGBA8)
 			copy(pm.Pix8, canvas)
 			img.Frames = append(img.Frames, Frame{Image: pm, Delay: time.Duration(fr.delayCS) * 10 * time.Millisecond})
 		}

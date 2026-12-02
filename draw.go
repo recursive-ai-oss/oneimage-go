@@ -314,7 +314,7 @@ func (j *drawJob) row(y, x0 int, cov []float32) {
 	j.dp.store(y, x, n, bd, cov)
 }
 
-// rowFast is the common case: 8-bit straight RGBA, normal blend, source-over,
+// rowFast is the common case: 8-bit NRGBA, normal blend, source-over,
 // encoded values.
 func (j *drawJob) rowFast(y, x, n int, cov, pt []float32) {
 	p := j.dp.p

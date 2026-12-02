@@ -252,7 +252,7 @@ func TestMetadataRoundTrip(t *testing.T) {
 }
 
 func TestSixteenBitAndPremultiplied(t *testing.T) {
-	p := oneimage.NewPixmap(image.Rect(0, 0, 3, 1), oneimage.RGBA16Premul)
+	p := oneimage.NewPixmap(image.Rect(0, 0, 3, 1), oneimage.RGBA16)
 	copy(p.Pix16, []uint16{0x8000, 0, 0, 0x8000, 0, 0, 0, 0, 0xffff, 0xffff, 0xffff, 0xffff})
 	b, err := oneimage.EncodeBytes(p, "png", nil)
 	if err != nil {
@@ -263,7 +263,7 @@ func TestSixteenBitAndPremultiplied(t *testing.T) {
 		t.Fatal(err)
 	}
 	q := got.Frames[0].Image.(*oneimage.Pixmap)
-	if q.Format != oneimage.RGBA16 || q.Pix16[0] != 0xffff || q.Pix16[3] != 0x8000 || q.Pix16[11] != 0xffff {
+	if q.Format != oneimage.NRGBA16 || q.Pix16[0] != 0xffff || q.Pix16[3] != 0x8000 || q.Pix16[11] != 0xffff {
 		t.Fatalf("got %v %v", q.Format, q.Pix16)
 	}
 }
@@ -365,7 +365,7 @@ func TestPixmapStdlibInterop(t *testing.T) {
 	if &p.Pix8[0] != &src.Pix[0] {
 		t.Fatal("NRGBA should share samples")
 	}
-	for _, f := range []oneimage.PixelFormat{oneimage.RGBA16, oneimage.RGBA8Premul, oneimage.RGBAF32, oneimage.GrayAlpha8} {
+	for _, f := range []oneimage.PixelFormat{oneimage.NRGBA16, oneimage.RGBA8, oneimage.NRGBAF32, oneimage.GrayAlpha8} {
 		q, err := p.Convert(f)
 		if err != nil {
 			t.Fatal(err)
@@ -374,7 +374,7 @@ func TestPixmapStdlibInterop(t *testing.T) {
 			t.Fatal("format")
 		}
 	}
-	back, _ := mustConvert(t, p, oneimage.RGBA16).Convert(oneimage.RGBA8)
+	back, _ := mustConvert(t, p, oneimage.NRGBA16).Convert(oneimage.NRGBA8)
 	if !bytes.Equal(back.Pix8, src.Pix) {
 		t.Fatal("8 -> 16 -> 8 bits is not exact")
 	}

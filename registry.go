@@ -60,6 +60,15 @@ type DecodeRequest struct {
 	// zero value means the format's own size. Sent only to decoders with
 	// CapRenderSize.
 	RenderSize image.Point
+	// Parallelism is the most goroutines this decode may use (the call's
+	// [WithParallelism], resolved: at least 1). It changes speed only.
+	Parallelism int
+	// Context is cancelled when the caller gives up ([DecodeContext],
+	// [OpenContext], [ThumbnailContext]). The core sets it on every request it
+	// builds; a decoder that can take long (rasterising a vector format, a
+	// large animation) checks it at its natural steps and returns its Err. A
+	// nil Context means no cancellation.
+	Context context.Context
 }
 
 // Decoder reads one format. A decoder returns finished pictures (an [*Image]),
@@ -187,7 +196,7 @@ func Detect(head []byte) (Format, bool) {
 
 // DecodeOption configures [Decode], [DecodeBytes], [Identify] and
 // [IdentifyBytes].
-type DecodeOption func(*decodeConfig)
+type DecodeOption interface{ applyDecode(*decodeConfig) }
 
 type decodeConfig struct {
 	par       int
@@ -201,51 +210,47 @@ type decodeConfig struct {
 	ctx       context.Context
 }
 
-// WithLimits sets the resource limits; the default is [DefaultLimits].
-func WithLimits(l Limits) DecodeOption {
-	return func(c *decodeConfig) { c.req.Limits, c.limitsSet = l, true }
-}
-
 // WithKeepIndexed asks for palette images as *image.Paletted.
-func WithKeepIndexed() DecodeOption { return func(c *decodeConfig) { c.req.KeepIndexed = true } }
+func WithKeepIndexed() DecodeOption {
+	return decodeOptFunc(func(c *decodeConfig) { c.req.KeepIndexed = true })
+}
 
 // WithRegion decodes only r (full-size coordinates). A decoder that cannot
 // decode a region directly decodes everything and crops.
-func WithRegion(r image.Rectangle) DecodeOption { return func(c *decodeConfig) { c.req.Region = r } }
+func WithRegion(r image.Rectangle) DecodeOption {
+	return decodeOptFunc(func(c *decodeConfig) { c.req.Region = r })
+}
 
 // WithScale decodes at 1/n size (n of 1, 2, 4 or 8). A format that cannot scale
 // while decoding returns an [ErrUnsupported] error; resize the result instead.
-func WithScale(n int) DecodeOption { return func(c *decodeConfig) { c.req.ScaleDenominator = n } }
+func WithScale(n int) DecodeOption {
+	return decodeOptFunc(func(c *decodeConfig) { c.req.ScaleDenominator = n })
+}
 
 // WithRenderSize rasterises resolution-independent formats at w by h pixels;
 // raster formats ignore it.
 func WithRenderSize(w, h int) DecodeOption {
-	return func(c *decodeConfig) { c.req.RenderSize = image.Point{X: w, Y: h} }
+	return decodeOptFunc(func(c *decodeConfig) { c.req.RenderSize = image.Point{X: w, Y: h} })
 }
 
 // WithFormat forces a format by name instead of detecting it from the bytes.
-func WithFormat(name string) DecodeOption { return func(c *decodeConfig) { c.format = name } }
+func WithFormat(name string) DecodeOption {
+	return decodeOptFunc(func(c *decodeConfig) { c.format = name })
+}
 
 func newDecodeConfig(opts []DecodeOption) *decodeConfig {
 	c := &decodeConfig{}
 	for _, o := range opts {
-		o(c)
+		o.applyDecode(c)
 	}
 	if !c.limitsSet && c.reg != nil && c.reg.hasLimits {
 		c.req.Limits = c.reg.limits
 	}
-	if c.par != 0 {
-		c.req.Limits.Parallelism = c.par
-	}
 	c.req.Limits = c.req.Limits.Resolved()
+	c.req.Parallelism = workersFor(c.par)
+	c.req.Limits.par = c.req.Parallelism
 	return c
 }
-
-// WithDecodeParallelism caps the goroutines this one decode uses at n (1 runs
-// it on the calling goroutine's own work alone; 0 keeps the process-wide
-// setting, see [SetParallelism]). It overrides [Limits.Parallelism] and changes
-// speed only: the decoded pixels are identical for every n.
-func WithDecodeParallelism(n int) DecodeOption { return func(c *decodeConfig) { c.par = n } }
 
 // readAll drains r up to max bytes and fails with a LimitError beyond that.
 func readAll(r io.Reader, max int64) ([]byte, error) {
@@ -296,7 +301,16 @@ func (c *decodeConfig) pick(data []byte) (Format, error) {
 // Limits.MaxInputBytes. Animated images give every frame. Pixels come as
 // stored; [WithAutoOrient] turns them upright (see also [Open]).
 func Decode(r io.Reader, opts ...DecodeOption) (*Image, error) {
-	c := newDecodeConfig(opts)
+	return DecodeContext(context.Background(), r, opts...)
+}
+
+// DecodeContext is [Decode] that stops when ctx is cancelled or its deadline
+// passes, returning ctx.Err(). The context is checked while the input is read
+// and is passed to the decoder as [DecodeRequest.Context], so formats that
+// render (SVG, metafiles) or layer-composite (PSD) stop within a step of the
+// cancellation; a decoder that cannot be interrupted finishes its frame first.
+func DecodeContext(ctx context.Context, r io.Reader, opts ...DecodeOption) (*Image, error) {
+	c := newDecodeConfig(opts).withContext(ctx)
 	data, err := readAll(c.reader(r), c.req.Limits.MaxInputBytes)
 	if err != nil {
 		return nil, err
@@ -307,7 +321,12 @@ func Decode(r io.Reader, opts ...DecodeOption) (*Image, error) {
 // DecodeBytes is Decode for data already in memory; the decoder reads it
 // without copying.
 func DecodeBytes(data []byte, opts ...DecodeOption) (*Image, error) {
-	return decodeOriented(data, newDecodeConfig(opts))
+	return DecodeBytesContext(context.Background(), data, opts...)
+}
+
+// DecodeBytesContext is [DecodeBytes] with the cancellation of [DecodeContext].
+func DecodeBytesContext(ctx context.Context, data []byte, opts ...DecodeOption) (*Image, error) {
+	return decodeOriented(data, newDecodeConfig(opts).withContext(ctx))
 }
 
 // decodeOriented decodes and, when the caller asked for it with
@@ -431,8 +450,13 @@ func cropImage(img *Image, r image.Rectangle) (*Image, error) {
 // image in r without decoding pixels. Like [Decode] it reads the input into
 // memory, up to Limits.MaxInputBytes.
 func Identify(r io.Reader, opts ...DecodeOption) (Info, error) {
-	c := newDecodeConfig(opts)
-	data, err := readAll(r, c.req.Limits.MaxInputBytes)
+	return IdentifyContext(context.Background(), r, opts...)
+}
+
+// IdentifyContext is [Identify] that stops reading when ctx is cancelled.
+func IdentifyContext(ctx context.Context, r io.Reader, opts ...DecodeOption) (Info, error) {
+	c := newDecodeConfig(opts).withContext(ctx)
+	data, err := readAll(c.reader(r), c.req.Limits.MaxInputBytes)
 	if err != nil {
 		return Info{}, err
 	}
@@ -469,9 +493,23 @@ func identifyBytes(data []byte, c *decodeConfig) (Info, error) {
 // the pixel formats they take (see [FormatEncoder]) get frames converted to the
 // best of them.
 func Encode(w io.Writer, img image.Image, format string, opts any, eopts ...EncodeOption) error {
+	return EncodeContext(context.Background(), w, img, format, opts, eopts...)
+}
+
+// EncodeContext is [Encode] that stops when ctx is cancelled: the context is
+// checked before encoding starts and at every write to w, so an encoder that
+// writes as it goes is interrupted within one buffer, and it is passed to a
+// [LimitedEncoder] as [EncodeRequest.Context]. The error is ctx.Err().
+func EncodeContext(ctx context.Context, w io.Writer, img image.Image, format string, opts any, eopts ...EncodeOption) error {
 	var c encodeConfig
 	for _, o := range eopts {
-		o(&c)
+		o.applyEncode(&c)
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if ctx.Done() != nil {
+		c.ctx = ctx
 	}
 	lookup := LookupFormat
 	if c.reg != nil {
@@ -495,15 +533,20 @@ func Encode(w io.Writer, img image.Image, format string, opts any, eopts ...Enco
 		return err
 	}
 	if le, ok := f.Encoder.(LimitedEncoder); ok {
-		return le.EncodeLimited(w, prepared, opts, c.resolvedLimits())
+		return le.EncodeLimited(w, prepared, opts, &EncodeRequest{Limits: c.resolvedLimits(), Parallelism: workersFor(c.par), Context: ctx})
 	}
 	return f.Encoder.Encode(w, prepared, opts)
 }
 
 // EncodeBytes is Encode into a new byte slice.
 func EncodeBytes(img image.Image, format string, opts any, eopts ...EncodeOption) ([]byte, error) {
+	return EncodeBytesContext(context.Background(), img, format, opts, eopts...)
+}
+
+// EncodeBytesContext is [EncodeBytes] with the cancellation of [EncodeContext].
+func EncodeBytesContext(ctx context.Context, img image.Image, format string, opts any, eopts ...EncodeOption) ([]byte, error) {
 	var buf bytes.Buffer
-	if err := Encode(&buf, img, format, opts, eopts...); err != nil {
+	if err := EncodeContext(ctx, &buf, img, format, opts, eopts...); err != nil {
 		return nil, err
 	}
 	return buf.Bytes(), nil

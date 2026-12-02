@@ -156,11 +156,11 @@ type dibLimit struct{ pixels int64 }
 
 func (e *dibLimit) Error() string { return "bitmap exceeds the pixel limit" }
 
-// RGBA decodes the bitmap to Width*Height*4 bytes of straight RGBA, top row
+// NRGBA decodes the bitmap to Width*Height*4 bytes of NRGBA, top row
 // first. With useAlpha the fourth byte of a 32-bit bitmap is alpha (a
 // premultiplied colour is divided out) and bit-field alpha masks are honoured;
 // without it every pixel is opaque.
-func (d *DIB) RGBA(useAlpha bool) []byte {
+func (d *DIB) NRGBA(useAlpha bool) []byte {
 	w, h := d.Width, d.Height
 	out := make([]byte, w*h*4)
 	if d.Compression == 1 || d.Compression == 2 {

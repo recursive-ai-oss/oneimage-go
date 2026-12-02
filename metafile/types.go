@@ -2,6 +2,7 @@ package metafile
 
 import (
 	"image/color"
+	"strconv"
 )
 
 // Kind says which family a file belongs to.
@@ -15,10 +16,13 @@ const (
 
 // String is "emf" or "wmf".
 func (k Kind) String() string {
-	if k == KindWMF {
+	switch k {
+	case KindEMF:
+		return "emf"
+	case KindWMF:
 		return "wmf"
 	}
-	return "emf"
+	return "Kind(" + strconv.Itoa(int(k)) + ")"
 }
 
 // Info describes a metafile from its header alone.
@@ -441,10 +445,10 @@ type DrawGlyphs struct {
 	Transform      *Matrix
 }
 
-// Image is a decoded picture: straight-alpha RGBA, top row first.
+// Image is a decoded picture: NRGBA, top row first.
 type Image struct {
 	Width, Height int
-	// Pixels holds Width*Height*4 bytes of straight RGBA.
+	// Pixels holds Width*Height*4 bytes of NRGBA.
 	Pixels []byte
 }
 
@@ -483,7 +487,14 @@ const (
 )
 
 // String is "info", "warning" or "error".
-func (s Severity) String() string { return [...]string{"info", "warning", "error"}[min(s, 2)] }
+func (s Severity) String() string {
+	if int(s) < len(severityNames) {
+		return severityNames[s]
+	}
+	return "Severity(" + strconv.Itoa(int(s)) + ")"
+}
+
+var severityNames = [...]string{"info", "warning", "error"}
 
 // Diagnostic reports something the interpreter skipped or could not honour.
 type Diagnostic struct {

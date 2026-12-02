@@ -2,14 +2,13 @@ package text
 
 import "recursiveai.org/go/oneimage"
 
-// Point is a position in pixels, y down.
-type Point struct{ X, Y float64 }
-
 // Size is a width and height in pixels.
 type Size struct{ Width, Height float64 }
 
-// Rect is a box in pixels: its top-left corner and size.
-type Rect struct{ X, Y, Width, Height float64 }
+// Box is a box in pixels: its top-left corner and size. The standard library has
+// no float rectangle (image.Rectangle is integer), and a text box is naturally
+// corner plus size rather than two corners, so text has its own.
+type Box struct{ X, Y, Width, Height float64 }
 
 // HorizontalAlignment places the text block horizontally on the origin: the
 // block's left edge, centre or right edge. It ignores the text direction.
@@ -208,7 +207,7 @@ const NoTab = -1
 type Options struct {
 	Font *Font
 	// Origin is where the block is placed; see the alignments.
-	Origin Point
+	Origin oneimage.Vec2
 	// DPI scales point sizes to pixels: pixels = points * DPI / 72. Zero means 72.
 	DPI float64
 	// WrappingLength wraps lines at this many pixels (a vertical mode: columns
@@ -285,7 +284,7 @@ type Metrics struct {
 	// times the pitch; it does not depend on origin or alignment.
 	Advance Size
 	// Bounds is the ink: exact curve extents, positioned.
-	Bounds    Rect
+	Bounds    Box
 	LineCount int
 	Lines     []LineMetrics
 }
@@ -300,6 +299,6 @@ type CharacterBox struct {
 	Line      int
 	// Bounds is the advance box (pen position by line pitch) and Ink the box
 	// of the glyph outlines, zero when there are none.
-	Bounds Rect
-	Ink    Rect
+	Bounds Box
+	Ink    Box
 }

@@ -13,7 +13,7 @@ import (
 // The 8-bit alpha-mode conversion goes through tables; it must give the bytes
 // of the general 16-bit path for every alpha and colour value.
 func TestConvertU8AlphaModeMatchesGeneralPath(t *testing.T) {
-	for _, pair := range [][2]PixelFormat{{RGBA8Premul, RGBA8}, {RGBA8, RGBA8Premul}, {(PixelFormat{Gray, Uint8, AlphaPremultiplied}), GrayAlpha8}, {GrayAlpha8, (PixelFormat{Gray, Uint8, AlphaPremultiplied})}} {
+	for _, pair := range [][2]PixelFormat{{RGBA8, NRGBA8}, {NRGBA8, RGBA8}, {(PixelFormat{Gray, Uint8, AlphaPremultiplied}), GrayAlpha8}, {GrayAlpha8, (PixelFormat{Gray, Uint8, AlphaPremultiplied})}} {
 		src, dst := pair[0], pair[1]
 		nc := src.Channels()
 		p := NewPixmap(image.Rect(0, 0, 256, 256), src)

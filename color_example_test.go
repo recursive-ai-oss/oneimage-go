@@ -46,6 +46,6 @@ func ExampleImage_ConvertColor() {
 }
 
 func ExamplePixelFormat_BytesPerPixel() {
-	fmt.Println(oneimage.CMYK16.BytesPerPixel(), oneimage.RGBAF16.ColorChannels(), oneimage.LabF32.Channels())
+	fmt.Println(oneimage.CMYK16.BytesPerPixel(), oneimage.NRGBAF16.ColorChannels(), oneimage.LabF32.Channels())
 	// Output: 8 3 3
 }

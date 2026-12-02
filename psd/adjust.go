@@ -157,7 +157,7 @@ func curvesOp(r *reader) oneimage.Op {
 		return nil
 	}
 	mask := r.u32()
-	var curves [4][]oneimage.PointF
+	var curves [4][]oneimage.Vec2
 	for c := 0; c < 32 && r.err == nil; c++ {
 		if mask&(1<<uint(c)) == 0 {
 			continue
@@ -166,10 +166,10 @@ func curvesOp(r *reader) oneimage.Op {
 		if n > r.left()/4 {
 			return nil
 		}
-		pts := make([]oneimage.PointF, 0, n)
+		pts := make([]oneimage.Vec2, 0, n)
 		for i := 0; i < n; i++ {
 			out, in := float64(r.u16()), float64(r.u16())
-			pts = append(pts, oneimage.PointF{X: in / 255, Y: out / 255})
+			pts = append(pts, oneimage.Vec2{X: in / 255, Y: out / 255})
 		}
 		if c < 4 {
 			curves[c] = pts
@@ -181,7 +181,7 @@ func curvesOp(r *reader) oneimage.Op {
 	var ops []oneimage.Op
 	for _, c := range [...]int{1, 2, 3, 0} {
 		pts := curves[c]
-		if len(pts) < 2 || (len(pts) == 2 && pts[0] == (oneimage.PointF{}) && pts[1] == (oneimage.PointF{X: 1, Y: 1})) {
+		if len(pts) < 2 || (len(pts) == 2 && pts[0] == (oneimage.Vec2{}) && pts[1] == (oneimage.Vec2{X: 1, Y: 1})) {
 			continue
 		}
 		if !strictlyIncreasingX(pts) {
@@ -195,7 +195,7 @@ func curvesOp(r *reader) oneimage.Op {
 	return chain(ops)
 }
 
-func strictlyIncreasingX(p []oneimage.PointF) bool {
+func strictlyIncreasingX(p []oneimage.Vec2) bool {
 	for i := 1; i < len(p); i++ {
 		if !(p[i].X > p[i-1].X) {
 			return false

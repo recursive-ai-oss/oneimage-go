@@ -1,4 +1,4 @@
-package oneimage
+package layers
 
 import (
 	"image"

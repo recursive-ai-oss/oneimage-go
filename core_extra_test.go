@@ -13,7 +13,7 @@ import (
 
 func TestAnimationEditing(t *testing.T) {
 	mk := func(c color.NRGBA) *Pixmap {
-		p := NewPixmap(image.Rect(0, 0, 8, 6), RGBA8)
+		p := NewPixmap(image.Rect(0, 0, 8, 6), NRGBA8)
 		_ = p.FillColor(c)
 		return p
 	}
@@ -71,7 +71,7 @@ func TestAnimationEditing(t *testing.T) {
 	if _, err := NewAnimation(0); !errors.Is(err, ErrOperation) {
 		t.Fatalf("no frames: %v", err)
 	}
-	if _, err := NewAnimation(0, Frame{Image: mk(color.NRGBA{})}, Frame{Image: NewPixmap(image.Rect(0, 0, 3, 3), RGBA8)}); !errors.Is(err, ErrOperation) {
+	if _, err := NewAnimation(0, Frame{Image: mk(color.NRGBA{})}, Frame{Image: NewPixmap(image.Rect(0, 0, 3, 3), NRGBA8)}); !errors.Is(err, ErrOperation) {
 		t.Fatalf("size mismatch: %v", err)
 	}
 	if _, err := anim.Frame(2); !errors.Is(err, ErrOperation) {
@@ -86,33 +86,33 @@ func TestAnimationEditing(t *testing.T) {
 }
 
 func TestContextCancellation(t *testing.T) {
-	src := streamTestPixmap(64, 64, RGBA8, 21)
+	src := streamTestPixmap(64, 64, NRGBA8, 21)
 	data, err := EncodeBytes(src, "png", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if _, err := Decode(bytes.NewReader(data), WithContext(ctx)); !errors.Is(err, context.Canceled) {
+	if _, err := DecodeContext(ctx, bytes.NewReader(data)); !errors.Is(err, context.Canceled) {
 		t.Fatalf("Decode: %v", err)
 	}
-	if _, err := Open(data, WithContext(ctx)); !errors.Is(err, context.Canceled) {
+	if _, err := OpenContext(ctx, data); !errors.Is(err, context.Canceled) {
 		t.Fatalf("Open: %v", err)
 	}
-	if err := Encode(io.Discard, src, "png", nil, WithEncodeContext(ctx)); !errors.Is(err, context.Canceled) {
+	if err := EncodeContext(ctx, io.Discard, src, "png", nil); !errors.Is(err, context.Canceled) {
 		t.Fatalf("Encode: %v", err)
 	}
 	if _, err := ApplyContext(ctx, NewImage(src), Invert()); !errors.Is(err, context.Canceled) {
 		t.Fatalf("ApplyContext: %v", err)
 	}
-	if _, err := Thumbnail(bytes.NewReader(data), 16, 16, WithOpContext(ctx)); !errors.Is(err, context.Canceled) {
+	if _, err := ThumbnailContext(ctx, bytes.NewReader(data), 16, 16); !errors.Is(err, context.Canceled) {
 		t.Fatalf("Thumbnail: %v", err)
 	}
 	// Cancelled while streaming bands.
 	big := streamPNG(t, 200, 900)
 	ctx2, cancel2 := context.WithCancel(context.Background())
 	defer cancel2()
-	s, err := Open(big, WithContext(ctx2), WithAutoOrient(false))
+	s, err := OpenContext(ctx2, big, WithAutoOrient(false))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -204,7 +204,7 @@ func colorsOf(p []color.NRGBA) []color.Color {
 }
 
 func TestParallelismSameResult(t *testing.T) {
-	src := streamTestPixmap(300, 200, RGBA8, 24)
+	src := streamTestPixmap(300, 200, NRGBA8, 24)
 	defer SetParallelism(0)
 	SetParallelism(1)
 	if Parallelism() != 1 {
@@ -284,7 +284,7 @@ func TestSourceReaderAtReload(t *testing.T) {
 }
 
 func TestPixmapBytesRoundTrip(t *testing.T) {
-	for _, f := range []PixelFormat{Gray8, RGBA8, RGB16, RGBAF32} {
+	for _, f := range []PixelFormat{Gray8, NRGBA8, RGB16, NRGBAF32} {
 		src := NewPixmap(image.Rect(0, 0, 7, 5), f)
 		switch {
 		case src.Pix8 != nil:
@@ -321,13 +321,13 @@ func TestPixmapBytesRoundTrip(t *testing.T) {
 			}
 		}
 	}
-	if _, err := NewPixmapFromBytes(7, 5, RGBA8, make([]byte, 10), 0); !errors.Is(err, ErrOperation) {
+	if _, err := NewPixmapFromBytes(7, 5, NRGBA8, make([]byte, 10), 0); !errors.Is(err, ErrOperation) {
 		t.Fatalf("short data: %v", err)
 	}
-	if _, err := NewPixmapFromBytes(0, 5, RGBA8, nil, 0); !errors.Is(err, ErrOperation) {
+	if _, err := NewPixmapFromBytes(0, 5, NRGBA8, nil, 0); !errors.Is(err, ErrOperation) {
 		t.Fatalf("empty size: %v", err)
 	}
-	if _, err := NewPixmapFromBytes(60000, 60000, RGBA8, nil, 0); err == nil {
+	if _, err := NewPixmapFromBytes(60000, 60000, NRGBA8, nil, 0); err == nil {
 		t.Fatal("huge size accepted")
 	}
 }

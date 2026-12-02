@@ -61,11 +61,11 @@ func ExampleMeasure_wrapping() {
 func ExampleDraw() {
 	fam := loadFont("own/KitBox-Regular.ttf")
 	font, _ := fam.Font(40, text.Regular)
-	img := oneimage.NewPixmap(image.Rect(0, 0, 120, 60), oneimage.RGBA8)
+	img := oneimage.NewPixmap(image.Rect(0, 0, 120, 60), oneimage.NRGBA8)
 	if err := img.ClearColor(color.NRGBA{255, 255, 255, 255}); err != nil {
 		log.Fatal(err)
 	}
-	err := text.Draw(img, "AB", &text.Options{Font: font, Origin: text.Point{X: 10, Y: 10}},
+	err := text.Draw(img, "AB", &text.Options{Font: font, Origin: oneimage.Vec2{X: 10, Y: 10}},
 		oneimage.SolidBrush(color.NRGBA{0, 0, 128, 255}), nil)
 	if err != nil {
 		log.Fatal(err)

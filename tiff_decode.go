@@ -538,7 +538,7 @@ func (p *tiffPage) decode(region image.Rectangle) (image.Image, error) {
 		return nil, err
 	}
 	pm := NewPixmap(image.Rect(0, 0, region.Dx(), region.Dy()), p.fmt)
-	workers := min(len(jobs), min(p.lim.Parallelism, 8))
+	workers := min(len(jobs), min(p.lim.workers(), 8))
 	if int64(region.Dx())*int64(region.Dy()) < 1<<16 {
 		workers = min(workers, 1)
 	}
@@ -576,7 +576,7 @@ func (p *tiffPage) decode(region image.Rectangle) (image.Image, error) {
 		}
 	}
 	if p.assoc {
-		tiffUnassociate(p.lim.Parallelism, pm)
+		tiffUnassociate(p.lim.workers(), pm)
 	}
 	if p.keepIndexed {
 		pal := make(color.Palette, len(p.pal))

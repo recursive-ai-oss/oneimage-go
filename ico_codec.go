@@ -232,7 +232,7 @@ func (icoEncoder) Encode(w io.Writer, img *Image, opts any) error {
 		}
 		var e []byte
 		if max(fw, fh) >= o.PNGThreshold {
-			pm := &Pixmap{Rect: image.Rect(0, 0, fw, fh), Format: RGBA8, Stride: 4 * fw, Pix8: pix}
+			pm := &Pixmap{Rect: image.Rect(0, 0, fw, fh), Format: NRGBA8, Stride: 4 * fw, Pix8: pix}
 			var buf bytes.Buffer
 			if err := (pngEncoder{}).Encode(&buf, NewImage(pm), nil); err != nil {
 				return err

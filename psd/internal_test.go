@@ -10,13 +10,14 @@ import (
 	"testing"
 
 	"recursiveai.org/go/oneimage"
+	"recursiveai.org/go/oneimage/layers"
 )
 
 // A descriptor that leaves out the items a reader looks for must not stop
 // the reader: every lookup of a missing item is safe.
 func TestMissingDescriptorItemsAreSafe(t *testing.T) {
 	empty := &dnode{typ: "Objc"}
-	sr := &styleReader{patterns: map[string]*oneimage.EffectPattern{}}
+	sr := &styleReader{patterns: map[string]*layers.EffectPattern{}}
 	if sr.readPatternFill(empty) != nil {
 		t.Fatal("a pattern fill with no pattern item was read")
 	}
@@ -79,8 +80,8 @@ func corpusSeeds(f *testing.F) {
 	})
 }
 
-func sampleDocForFuzz() (*oneimage.Document, error) {
-	doc, err := oneimage.NewDocument(12, 10, oneimage.DocumentOptions{})
+func sampleDocForFuzz() (*layers.Document, error) {
+	doc, err := layers.NewDocument(12, 10, layers.DocumentOptions{})
 	if err != nil {
 		return nil, err
 	}
@@ -98,11 +99,11 @@ func FuzzLoad(f *testing.F) {
 	fuzzSeeds(f)
 	lim := oneimage.Limits{MaxPixels: 1 << 20, MaxDimension: 4096, MaxTotalPixels: 1 << 22, MaxFrameBytes: 1 << 26}
 	f.Fuzz(func(t *testing.T, data []byte) {
-		a, err := Load(data, WithImageLimits(lim))
+		a, err := Parse(data, WithImageLimits(lim))
 		if err != nil {
 			return
 		}
-		b, err := Load(data, WithImageLimits(lim))
+		b, err := Parse(data, WithImageLimits(lim))
 		if err != nil {
 			t.Fatalf("second read failed: %v", err)
 		}
@@ -149,7 +150,7 @@ func (b flatBrush) FillRow(x, y int, rgba []float32) {
 // The colours of a stored raster win over the drawn fill, which keeps its
 // own alpha; outside the raster the drawn colours stand.
 func TestStoredColoursWin(t *testing.T) {
-	pm := oneimage.NewPixmap(image.Rect(0, 0, 2, 1), oneimage.RGBA8)
+	pm := oneimage.NewPixmap(image.Rect(0, 0, 2, 1), oneimage.NRGBA8)
 	copy(pm.Pix8, []byte{10, 20, 30, 255, 40, 50, 60, 255})
 	b := &storedColourBrush{inner: flatBrush{a: 0.5}, pm: pm, at: image.Pt(3, 0)}
 	row := make([]float32, 4*4)

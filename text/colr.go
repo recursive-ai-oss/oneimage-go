@@ -216,7 +216,7 @@ func (t *colrTable) v0Layer(i int) (g onefont.GlyphID, pal int) {
 	return onefont.GlyphID(a), p
 }
 
-// colour returns palette entry e of palette p (straight RGBA, 0..1). A palette
+// colour returns palette entry e of palette p (NRGBA, 0..1). A palette
 // past the last one is palette 0; an entry the palette lacks is not found.
 func (t *colrTable) colour(p, e int) ([4]float32, bool) {
 	if p < 0 || p >= t.numPalettes {

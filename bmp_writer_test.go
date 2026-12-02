@@ -18,7 +18,7 @@ func TestBMPWriterEqualsEncoder(t *testing.T) {
 	for _, bpp := range []int{0, 24, 32} {
 		for _, meta := range []Metadata{{}, icc} {
 			for _, w := range []int{1, 5, 31, 64} {
-				src := writerTestPixmap(w, 23, RGBA8, 4)
+				src := writerTestPixmap(w, 23, NRGBA8, 4)
 				o := &BMPOptions{BitsPerPixel: bpp, TopDown: true}
 				// The encoder picks 32 bits for an image with alpha when bpp is 0; the
 				// writer takes 24 then, so compare with the depth made explicit.

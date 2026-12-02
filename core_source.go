@@ -1,6 +1,7 @@
 package oneimage
 
 import (
+	"context"
 	"fmt"
 	"image"
 	"io"
@@ -9,24 +10,28 @@ import (
 
 // WithValidate makes [Open] decode every frame before returning, so damaged
 // pixel data fails at Open instead of at the first read.
-func WithValidate(v bool) DecodeOption { return func(c *decodeConfig) { c.validate = v } }
+func WithValidate(v bool) DecodeOption {
+	return decodeOptFunc(func(c *decodeConfig) { c.validate = v })
+}
 
 // WithAutoOrient chooses whether the Exif orientation is applied to the
 // pixels. [Open] applies it by default; [Decode] does not (it returns pixels
 // as stored). With it applied, frames are upright, Width and Height are the
 // upright size and Metadata.Orientation is 1.
 func WithAutoOrient(v bool) DecodeOption {
-	return func(c *decodeConfig) {
+	return decodeOptFunc(func(c *decodeConfig) {
 		if v {
 			c.orient = 1
 		} else {
 			c.orient = -1
 		}
-	}
+	})
 }
 
 // WithFrameLimit asks the decoder to stop after the first n frames (n > 0).
-func WithFrameLimit(n int) DecodeOption { return func(c *decodeConfig) { c.req.FrameLimit = n } }
+func WithFrameLimit(n int) DecodeOption {
+	return decodeOptFunc(func(c *decodeConfig) { c.req.FrameLimit = n })
+}
 
 // WithSourceCheck registers a function [Open] and [Source] call before they
 // decode pixels after the first load. A non-nil result makes the read fail
@@ -34,7 +39,7 @@ func WithFrameLimit(n int) DecodeOption { return func(c *decodeConfig) { c.req.F
 // file stats it when opening and has the check compare size and modification
 // time; the library itself never touches files.
 func WithSourceCheck(check func() error) DecodeOption {
-	return func(c *decodeConfig) { c.check = check }
+	return decodeOptFunc(func(c *decodeConfig) { c.check = check })
 }
 
 // Source is an image file opened for reading: its facts are known at once and
@@ -70,7 +75,15 @@ type Source struct {
 // [WithValidate], [WithAutoOrient], [WithFormat], [WithRegistry],
 // [WithSourceCheck].
 func Open(data []byte, opts ...DecodeOption) (*Source, error) {
-	c := newDecodeConfig(opts)
+	return OpenContext(context.Background(), data, opts...)
+}
+
+// OpenContext is [Open] with a context: opening, and every later read of the
+// returned Source ([Source.Frame], [Source.Region], [Source.Bands], ...), stops
+// with ctx.Err() once ctx is cancelled. The Source keeps ctx for its whole
+// life, so give it one that outlives the reads you want to make.
+func OpenContext(ctx context.Context, data []byte, opts ...DecodeOption) (*Source, error) {
+	c := newDecodeConfig(opts).withContext(ctx)
 	if err := c.cancelled(); err != nil {
 		return nil, err
 	}
@@ -107,12 +120,17 @@ func Open(data []byte, opts ...DecodeOption) (*Source, error) {
 // OpenReader is Open for a reader, which is read to its end first (up to
 // Limits.MaxInputBytes).
 func OpenReader(r io.Reader, opts ...DecodeOption) (*Source, error) {
-	c := newDecodeConfig(opts)
+	return OpenReaderContext(context.Background(), r, opts...)
+}
+
+// OpenReaderContext is [OpenReader] with the context of [OpenContext].
+func OpenReaderContext(ctx context.Context, r io.Reader, opts ...DecodeOption) (*Source, error) {
+	c := newDecodeConfig(opts).withContext(ctx)
 	data, err := readAll(c.reader(r), c.req.Limits.MaxInputBytes)
 	if err != nil {
 		return nil, err
 	}
-	return Open(data, opts...)
+	return OpenContext(ctx, data, opts...)
 }
 
 // OpenReaderAt is Open for a random-access source of the given size, such as
@@ -122,7 +140,12 @@ func OpenReader(r io.Reader, opts ...DecodeOption) (*Source, error) {
 // while the Source is used; pair it with [WithSourceCheck] to notice a file
 // that changed).
 func OpenReaderAt(r io.ReaderAt, size int64, opts ...DecodeOption) (*Source, error) {
-	s, err := OpenReader(io.NewSectionReader(r, 0, size), opts...)
+	return OpenReaderAtContext(context.Background(), r, size, opts...)
+}
+
+// OpenReaderAtContext is [OpenReaderAt] with the context of [OpenContext].
+func OpenReaderAtContext(ctx context.Context, r io.ReaderAt, size int64, opts ...DecodeOption) (*Source, error) {
+	s, err := OpenReaderContext(ctx, io.NewSectionReader(r, 0, size), opts...)
 	if err != nil {
 		return nil, err
 	}

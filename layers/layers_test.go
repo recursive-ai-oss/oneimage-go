@@ -1,18 +1,19 @@
-package oneimage
+package layers
 
 import (
 	"errors"
 	"image"
 	"image/color"
 	"math/rand"
+	"recursiveai.org/go/oneimage"
 	"testing"
 )
 
-// layerTestPixels returns a w by h RGBA8 pixmap of reproducible noise with
+// layerTestPixels returns a w by h NRGBA8 pixmap of reproducible noise with
 // varied alpha (opaque when opaque is set).
-func layerTestPixels(seed int64, w, h int, opaque bool) *Pixmap {
+func layerTestPixels(seed int64, w, h int, opaque bool) *oneimage.Pixmap {
 	rng := rand.New(rand.NewSource(seed))
-	pm := NewPixmap(image.Rect(0, 0, w, h), RGBA8)
+	pm := oneimage.NewPixmap(image.Rect(0, 0, w, h), oneimage.NRGBA8)
 	for i := 0; i < len(pm.Pix8); i += 4 {
 		pm.Pix8[i], pm.Pix8[i+1], pm.Pix8[i+2] = uint8(rng.Intn(256)), uint8(rng.Intn(256)), uint8(rng.Intn(256))
 		pm.Pix8[i+3] = 255
@@ -32,7 +33,7 @@ func layerTestDoc(t testing.TB, w, h int, opts DocumentOptions) *Document {
 	return d
 }
 
-func layerTestAdd(t testing.TB, d *Document, g *GroupLayer, name string, pm *Pixmap, x, y int) *PixelLayer {
+func layerTestAdd(t testing.TB, d *Document, g *GroupLayer, name string, pm *oneimage.Pixmap, x, y int) *PixelLayer {
 	t.Helper()
 	l, err := d.NewPixelLayerFromImage(name, pm, x, y)
 	if err != nil {
@@ -47,7 +48,7 @@ func layerTestAdd(t testing.TB, d *Document, g *GroupLayer, name string, pm *Pix
 	return l
 }
 
-func layerTestRender(t testing.TB, d *Document) *Pixmap {
+func layerTestRender(t testing.TB, d *Document) *oneimage.Pixmap {
 	t.Helper()
 	pm, err := d.Snapshot().Render()
 	if err != nil {
@@ -56,7 +57,7 @@ func layerTestRender(t testing.TB, d *Document) *Pixmap {
 	return pm
 }
 
-func layerTestSame(t *testing.T, what string, got, want *Pixmap, tol int) {
+func layerTestSame(t *testing.T, what string, got, want *oneimage.Pixmap, tol int) {
 	t.Helper()
 	if got.Rect.Dx() != want.Rect.Dx() || got.Rect.Dy() != want.Rect.Dy() {
 		t.Fatalf("%s: size %v, want %v", what, got.Rect, want.Rect)
@@ -83,7 +84,7 @@ func layerTestSame(t *testing.T, what string, got, want *Pixmap, tol int) {
 // Composite calls (within one level, where float rounding order differs),
 // for every blend mode.
 func TestLayerStackEqualsCompositeChain(t *testing.T) {
-	for m := BlendMode(0); int(m) < len(blendNames); m++ {
+	for m := oneimage.BlendMode(0); m <= lastBlendMode; m++ {
 		for _, opaque := range []bool{true, false} {
 			d := layerTestDoc(t, 40, 30, DocumentOptions{Background: color.NRGBA{200, 120, 40, 255}})
 			base := layerTestPixels(1, 40, 30, opaque)
@@ -92,21 +93,21 @@ func TestLayerStackEqualsCompositeChain(t *testing.T) {
 			top := layerTestAdd(t, d, nil, "b", over, 5, 4)
 			top.SetBlendMode(m)
 			top.SetOpacity(0.7)
-			bg := NewPixmap(image.Rect(0, 0, 40, 30), RGBA8)
+			bg := oneimage.NewPixmap(image.Rect(0, 0, 40, 30), oneimage.NRGBA8)
 			for i := 0; i < len(bg.Pix8); i += 4 {
 				bg.Pix8[i], bg.Pix8[i+1], bg.Pix8[i+2], bg.Pix8[i+3] = 200, 120, 40, 255
 			}
-			chain, err := Apply(NewImage(bg), Composite(NewImage(base), 0, 0), Composite(NewImage(over), 5, 4, WithBlend(m), WithOpacity(0.7)))
+			chain, err := oneimage.Apply(oneimage.NewImage(bg), oneimage.Composite(oneimage.NewImage(base), 0, 0), oneimage.Composite(oneimage.NewImage(over), 5, 4, oneimage.WithBlend(m), oneimage.WithOpacity(0.7)))
 			if err != nil {
 				t.Fatal(err)
 			}
-			layerTestSame(t, m.String(), layerTestRender(t, d), FromImage(chain.Frames[0].Image), 1)
+			layerTestSame(t, m.String(), layerTestRender(t, d), oneimage.FromImage(chain.Frames[0].Image), 1)
 		}
 	}
 }
 
 func TestLayerPassThroughAndIsolatedGroups(t *testing.T) {
-	build := func(pass bool, grouped bool) *Pixmap {
+	build := func(pass bool, grouped bool) *oneimage.Pixmap {
 		d := layerTestDoc(t, 24, 16, DocumentOptions{})
 		layerTestAdd(t, d, nil, "base", layerTestPixels(3, 24, 16, true), 0, 0)
 		parent := d.Root()
@@ -116,7 +117,7 @@ func TestLayerPassThroughAndIsolatedGroups(t *testing.T) {
 			parent = g
 		}
 		c := layerTestAdd(t, d, parent, "child", layerTestPixels(4, 24, 16, false), 0, 0)
-		c.SetBlendMode(BlendMultiply)
+		c.SetBlendMode(oneimage.BlendMultiply)
 		return layerTestRender(t, d)
 	}
 	layerTestSame(t, "pass-through at full strength equals ungrouped", build(true, true), build(true, false), 0)
@@ -173,8 +174,8 @@ func TestLayerMaskDensityAndOutsideValue(t *testing.T) {
 	}
 }
 
-func solidPixmap(w, h int, c color.NRGBA) *Pixmap {
-	pm := NewPixmap(image.Rect(0, 0, w, h), RGBA8)
+func solidPixmap(w, h int, c color.NRGBA) *oneimage.Pixmap {
+	pm := oneimage.NewPixmap(image.Rect(0, 0, w, h), oneimage.NRGBA8)
 	for i := 0; i < len(pm.Pix8); i += 4 {
 		pm.Pix8[i], pm.Pix8[i+1], pm.Pix8[i+2], pm.Pix8[i+3] = c.R, c.G, c.B, c.A
 	}
@@ -197,7 +198,7 @@ func TestLayerClipToBelow(t *testing.T) {
 	}
 	// no base: after an adjustment layer the flag is ignored
 	d2 := layerTestDoc(t, 4, 1, DocumentOptions{})
-	d2.Root().Add(mustLayer(d2.NewAdjustmentLayer("adj", Invert())))
+	d2.Root().Add(mustLayer(d2.NewAdjustmentLayer("adj", oneimage.Invert())))
 	c2 := layerTestAdd(t, d2, nil, "c", solidPixmap(4, 1, color.NRGBA{9, 9, 9, 255}), 0, 0)
 	c2.SetClipToBelow(true)
 	if px = layerTestRender(t, d2).Pix8; px[0] != 9 {
@@ -210,10 +211,10 @@ func TestLayerClipToBelow(t *testing.T) {
 func TestLayerAdjustmentMayChangeAlpha(t *testing.T) {
 	d := layerTestDoc(t, 2, 1, DocumentOptions{})
 	d.Root().Add(mustLayer(d.NewSolidFillLayer("bg", color.NRGBA{100, 100, 100, 255})))
-	var m ColorMatrix
+	var m oneimage.ColorMatrix
 	m[0], m[5], m[10], m[15] = 1, 1, 1, 0.5 // row 1..4 diagonal; alpha scaled in the 4th row below
-	m = ColorMatrixOpacity(0.5)
-	d.Root().Add(mustLayer(d.NewAdjustmentLayer("a", ApplyColorMatrix(m))))
+	m = oneimage.ColorMatrixOpacity(0.5)
+	d.Root().Add(mustLayer(d.NewAdjustmentLayer("a", oneimage.ApplyColorMatrix(m))))
 	if px := layerTestRender(t, d).Pix8; px[3] != 128 {
 		t.Errorf("alpha after an opacity matrix = %d, want 128", px[3])
 	}
@@ -223,7 +224,7 @@ func TestLayerSnapshotKeepsEarlierState(t *testing.T) {
 	d := layerTestDoc(t, 8, 8, DocumentOptions{})
 	l := layerTestAdd(t, d, nil, "a", solidPixmap(8, 8, color.NRGBA{10, 20, 30, 255}), 0, 0)
 	sn := d.Snapshot()
-	l.Edit(image.Rectangle{}, func(p *Pixmap) error { return p.FillColor(color.NRGBA{200, 0, 0, 255}) })
+	l.Edit(image.Rectangle{}, func(p *oneimage.Pixmap) error { return p.FillColor(color.NRGBA{200, 0, 0, 255}) })
 	l.SetOpacity(0.5)
 	before, _ := sn.Render()
 	after := layerTestRender(t, d)
@@ -249,8 +250,8 @@ func TestLayerDirtyTilesAndRegions(t *testing.T) {
 	if s := d.Stats(); s.TilesComputed != 12 || s.TilesReused != 12 {
 		t.Errorf("second render: %+v, want everything reused", s)
 	}
-	line, _ := ParsePath("M10 10 L100 20")
-	if err := top.StrokePath(SolidPen(color.NRGBA{255, 0, 0, 255}, 3), line); err != nil {
+	line, _ := oneimage.ParsePath("M10 10 L100 20")
+	if err := top.StrokePath(oneimage.SolidPen(color.NRGBA{255, 0, 0, 255}, 3), line); err != nil {
 		t.Fatal(err)
 	}
 	after := layerTestRender(t, d)
@@ -278,11 +279,11 @@ func TestLayerDirtyTilesAndRegions(t *testing.T) {
 }
 
 func TestLayerSpillSamePixels(t *testing.T) {
-	build := func(o *SpillOptions) *Pixmap {
+	build := func(o *SpillOptions) *oneimage.Pixmap {
 		d := layerTestDoc(t, 300, 200, DocumentOptions{Spill: o, RenderCacheBytes: 4096})
 		for i := 0; i < 5; i++ {
 			l := layerTestAdd(t, d, nil, "l", layerTestPixels(int64(i), 300, 200, i == 0), 0, 0)
-			l.SetBlendMode(BlendMode(i))
+			l.SetBlendMode(oneimage.BlendMode(i))
 			l.Flush()
 		}
 		return layerTestRender(t, d)
@@ -334,14 +335,14 @@ func TestLayerModelLimitsAndErrors(t *testing.T) {
 			cur = n
 		}
 	}
-	var le *LimitError
-	if !errors.As(err, &le) || !errors.Is(err, ErrLimit) {
+	var le *oneimage.LimitError
+	if !errors.As(err, &le) || !errors.Is(err, oneimage.ErrLimit) {
 		t.Errorf("nesting past the cap gave %v", err)
 	}
-	if err := g.SetOpacity(1.5); !errors.Is(err, ErrOperation) {
+	if err := g.SetOpacity(1.5); !errors.Is(err, oneimage.ErrOperation) {
 		t.Errorf("opacity 1.5: %v", err)
 	}
-	if _, err := NewDocument(0, 5, DocumentOptions{}); !errors.Is(err, ErrLimit) {
+	if _, err := NewDocument(0, 5, DocumentOptions{}); !errors.Is(err, oneimage.ErrLimit) {
 		t.Errorf("empty document: %v", err)
 	}
 	if err := d.Root().Remove(g); err != nil {
@@ -353,7 +354,7 @@ func TestLayerModelLimitsAndErrors(t *testing.T) {
 }
 
 func TestLayerFormats(t *testing.T) {
-	for _, f := range []PixelFormat{RGBA16, RGBAF32} {
+	for _, f := range []oneimage.PixelFormat{oneimage.NRGBA16, oneimage.NRGBAF32} {
 		d := layerTestDoc(t, 6, 2, DocumentOptions{Format: f, Background: color.NRGBA{10, 20, 30, 255}})
 		d.Root().Add(mustLayer(d.NewSolidFillLayer("f", color.NRGBA{255, 255, 255, 255})))
 		l, _ := d.Root().Layers()[0], 0
@@ -374,7 +375,7 @@ func TestLayerDescribeOrderIsFixed(t *testing.T) {
 	g := d.NewGroup("g", false)
 	d.Root().Add(g)
 	l := layerTestAdd(t, d, g, "p", solidPixmap(2, 2, color.NRGBA{1, 2, 3, 255}), 1, 1)
-	l.SetBlendMode(BlendScreen)
+	l.SetBlendMode(oneimage.BlendScreen)
 	desc := d.Describe()
 	if desc.Kind != "document" || len(desc.Children) != 1 || len(desc.Children[0].Children) != 1 {
 		t.Fatalf("description %+v", desc)

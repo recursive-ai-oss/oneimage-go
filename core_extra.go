@@ -2,6 +2,7 @@ package oneimage
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"image"
 	"image/color"
@@ -11,7 +12,13 @@ import (
 
 // ThumbnailBytes is [Thumbnail] for an image held in memory.
 func ThumbnailBytes(data []byte, width, height int, opts ...OpOption) (*Image, error) {
-	return Thumbnail(bytes.NewReader(data), width, height, opts...)
+	return ThumbnailBytesContext(context.Background(), data, width, height, opts...)
+}
+
+// ThumbnailBytesContext is [ThumbnailBytes] with the cancellation of
+// [ThumbnailContext].
+func ThumbnailBytesContext(ctx context.Context, data []byte, width, height int, opts ...OpOption) (*Image, error) {
+	return ThumbnailContext(ctx, bytes.NewReader(data), width, height, opts...)
 }
 
 // ThumbnailSource is [Thumbnail] for an opened [Source]: it decodes at a
@@ -19,6 +26,7 @@ func ThumbnailBytes(data []byte, width, height int, opts ...OpOption) (*Image, e
 // the Source.
 func ThumbnailSource(s *Source, width, height int, opts ...OpOption) (*Image, error) {
 	c := newOpConfig(opts)
+	c.ctx = s.cfg.ctx
 	if err := s.checkSource(); err != nil {
 		return nil, err
 	}
@@ -36,17 +44,23 @@ func ThumbnailSource(s *Source, width, height int, opts ...OpOption) (*Image, er
 // [WithUpscale](true), upright, Exif/XMP/IPTC and text dropped unless
 // [WithKeepMetadata], ICC profile kept). The input is not changed.
 func ThumbnailImage(img image.Image, width, height int, opts ...OpOption) (*Image, error) {
+	return ThumbnailImageContext(context.Background(), img, width, height, opts...)
+}
+
+// ThumbnailImageContext is [ThumbnailImage] that stops when ctx is cancelled,
+// as [ApplyContext] does.
+func ThumbnailImageContext(ctx context.Context, img image.Image, width, height int, opts ...OpOption) (*Image, error) {
 	if img == nil {
 		return nil, fmt.Errorf("%w: no image", ErrOperation)
 	}
 	c := newOpConfig(opts)
 	in := NewImage(img)
 	var err error
-	if in, err = AutoOrient().Apply(in); err != nil {
+	if in, err = ApplyContext(ctx, in, AutoOrient()); err != nil {
 		return nil, err
 	}
 	all := append([]OpOption{WithUpscale(false)}, opts...)
-	out, err := ThumbnailOp(width, height, all...).Apply(in)
+	out, err := ApplyContext(ctx, in, ThumbnailOp(width, height, all...))
 	if err != nil {
 		return nil, err
 	}
@@ -107,7 +121,7 @@ func workersFor(par int) int {
 // ResizePixmap scales src into dst, which fixes the output size and format:
 // the source is stretched to dst's bounds (use [ResizeSize] to find the size
 // that keeps an aspect ratio) and converted to dst's pixel format. Options
-// read: [WithFilter], [WithLinear], [WithOpLimits]. It lets a caller that
+// read: [WithFilter], [WithLinear], [WithLimits]. It lets a caller that
 // resizes many images of one size reuse their output buffers.
 func ResizePixmap(dst *Pixmap, src image.Image, opts ...OpOption) error {
 	if dst == nil || src == nil {

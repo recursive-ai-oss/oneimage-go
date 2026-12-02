@@ -9,9 +9,6 @@ import (
 	"recursiveai.org/go/oneimage/internal/resample"
 )
 
-// PointF is a point with fractional coordinates.
-type PointF struct{ X, Y float64 }
-
 // Matrix is a 3x3 projective matrix in row-major order. It maps source
 // coordinates to destination coordinates as column vectors,
 // (x', y', w') = M * (x, y, 1), with the origin at the top-left corner of the
@@ -22,34 +19,13 @@ type Matrix [9]float64
 // MatrixIdentity returns the identity matrix.
 func MatrixIdentity() Matrix { return Matrix{1, 0, 0, 0, 1, 0, 0, 0, 1} }
 
-// MatrixFromAffine returns the affine map x' = a*x + b*y + tx,
-// y' = c*x + d*y + ty.
-func MatrixFromAffine(a, b, c, d, tx, ty float64) Matrix {
-	return Matrix{a, b, tx, c, d, ty, 0, 0, 1}
-}
-
-// MatrixTranslation returns the translation by (x, y).
-func MatrixTranslation(x, y float64) Matrix { return Matrix{1, 0, x, 0, 1, y, 0, 0, 1} }
-
-// MatrixScale returns the scaling by (sx, sy) about the point (ox, oy), which
-// stays fixed.
-func MatrixScale(sx, sy, ox, oy float64) Matrix {
-	return Matrix{sx, 0, ox - sx*ox, 0, sy, oy - sy*oy, 0, 0, 1}
-}
-
-// MatrixRotation returns the clockwise rotation (on a screen with y down) by
-// degrees about the point (cx, cy).
-func MatrixRotation(degrees, cx, cy float64) Matrix {
-	s, c := math.Sincos(degrees * math.Pi / 180)
-	return Matrix{c, -s, cx - c*cx + s*cy, s, c, cy - s*cx - c*cy, 0, 0, 1}
-}
-
-// MatrixSkew returns the shear in which x moves by tan(dx) * (y - oy) and y by
-// tan(dy) * (x - ox), with dx and dy in degrees; the point (ox, oy) stays
-// fixed.
-func MatrixSkew(dxDegrees, dyDegrees, ox, oy float64) Matrix {
-	tx, ty := math.Tan(dxDegrees*math.Pi/180), math.Tan(dyDegrees*math.Pi/180)
-	return Matrix{1, tx, -tx * oy, ty, 1, -ty * ox, 0, 0, 1}
+// Affine returns m as an affine map and true when its last row is 0, 0, 1
+// (within no tolerance: exactly), and false for a projective matrix.
+func (m Matrix) Affine() (Matrix3x2, bool) {
+	if m[6] != 0 || m[7] != 0 || m[8] != 1 {
+		return Matrix3x2{}, false
+	}
+	return Matrix3x2{m[0], m[3], m[1], m[4], m[2], m[5]}, true
 }
 
 // TaperSide names the edge of a rectangle a taper pulls in.
@@ -121,7 +97,7 @@ func MatrixTaper(width, height float64, side TaperSide, corner TaperCorner, amou
 	if !(amount > 0 && amount <= 1) || !(width > 0) || !(height > 0) || !opFinite(width, height) {
 		return Matrix{}, fmt.Errorf("%w: taper needs a positive size and 0 < amount <= 1", ErrOperation)
 	}
-	src := [4]PointF{{0, 0}, {width, 0}, {width, height}, {0, height}}
+	src := [4]Vec2{{0, 0}, {width, 0}, {width, height}, {0, height}}
 	dst := src
 	switch side {
 	case TaperTop, TaperBottom:
@@ -161,7 +137,7 @@ func MatrixTaper(width, height float64, side TaperSide, corner TaperCorner, amou
 // MatrixFromQuads returns the projective map taking the four points from to
 // the four points to, in corresponding order. Both quadrilaterals must be
 // convex and not degenerate, otherwise the error is an [ErrOperation].
-func MatrixFromQuads(from, to [4]PointF) (Matrix, error) {
+func MatrixFromQuads(from, to [4]Vec2) (Matrix, error) {
 	if !geomConvex(from) || !geomConvex(to) {
 		return Matrix{}, fmt.Errorf("%w: a quadrilateral is not convex", ErrOperation)
 	}
@@ -170,11 +146,11 @@ func MatrixFromQuads(from, to [4]PointF) (Matrix, error) {
 
 // MatrixFromRectangle returns the map taking the corners of a width x height
 // rectangle (top-left, top-right, bottom-right, bottom-left) to corners.
-func MatrixFromRectangle(width, height float64, corners [4]PointF) (Matrix, error) {
-	return MatrixFromQuads([4]PointF{{0, 0}, {width, 0}, {width, height}, {0, height}}, corners)
+func MatrixFromRectangle(width, height float64, corners [4]Vec2) (Matrix, error) {
+	return MatrixFromQuads([4]Vec2{{0, 0}, {width, 0}, {width, height}, {0, height}}, corners)
 }
 
-func geomConvex(q [4]PointF) bool {
+func geomConvex(q [4]Vec2) bool {
 	sign := 0
 	for i := 0; i < 4; i++ {
 		a, b, c := q[i], q[(i+1)%4], q[(i+2)%4]
@@ -195,7 +171,7 @@ func geomConvex(q [4]PointF) bool {
 }
 
 // geomQuadMatrix solves the direct linear transform for four point pairs.
-func geomQuadMatrix(src, dst [4]PointF) (Matrix, error) {
+func geomQuadMatrix(src, dst [4]Vec2) (Matrix, error) {
 	var a [8][9]float64
 	for i := 0; i < 4; i++ {
 		x, y, u, v := src[i].X, src[i].Y, dst[i].X, dst[i].Y
@@ -317,7 +293,7 @@ func (b *MatrixBuilder) PrependTaper(side TaperSide, corner TaperCorner, amount 
 
 // AppendQuad adds the map taking the image rectangle to the four corners
 // (top-left, top-right, bottom-right, bottom-left) after the existing steps.
-func (b *MatrixBuilder) AppendQuad(corners [4]PointF) *MatrixBuilder {
+func (b *MatrixBuilder) AppendQuad(corners [4]Vec2) *MatrixBuilder {
 	args := make([]float64, 0, 8)
 	for _, c := range corners {
 		args = append(args, c.X, c.Y)
@@ -392,7 +368,7 @@ func (b *MatrixBuilder) PrependSkewAbout(x, y, ox, oy float64) *MatrixBuilder {
 
 // PrependQuad adds the map taking the image rectangle to the four corners
 // before the existing steps.
-func (b *MatrixBuilder) PrependQuad(corners [4]PointF) *MatrixBuilder {
+func (b *MatrixBuilder) PrependQuad(corners [4]Vec2) *MatrixBuilder {
 	args := make([]float64, 0, 8)
 	for _, c := range corners {
 		args = append(args, c.X, c.Y)
@@ -416,9 +392,9 @@ func (b *MatrixBuilder) Matrix(width, height int) (Matrix, error) {
 			}
 			n = t
 		case "quad":
-			var c [4]PointF
+			var c [4]Vec2
 			for i := range c {
-				c[i] = PointF{s.args[2*i], s.args[2*i+1]}
+				c[i] = Vec2{s.args[2*i], s.args[2*i+1]}
 			}
 			t, err := MatrixFromRectangle(w, h, c)
 			if err != nil {
@@ -430,17 +406,17 @@ func (b *MatrixBuilder) Matrix(width, height int) (Matrix, error) {
 			if s.given[0] {
 				cx, cy = s.args[1], s.args[2]
 			}
-			n = MatrixRotation(s.args[0], cx, cy)
+			n = RotationMatrix(s.args[0]).Around(cx, cy).Matrix()
 		case "scale":
-			n = MatrixScale(s.args[0], s.args[1], 0, 0)
+			n = ScaleMatrix(s.args[0], s.args[1]).Matrix()
 		case "skew_degrees":
 			ox, oy := w/2, h/2
 			if s.given[0] {
 				ox, oy = s.args[2], s.args[3]
 			}
-			n = MatrixSkew(s.args[0], s.args[1], ox, oy)
+			n = SkewMatrix(s.args[0], s.args[1]).Around(ox, oy).Matrix()
 		default:
-			n = MatrixTranslation(s.args[0], s.args[1])
+			n = TranslationMatrix(s.args[0], s.args[1]).Matrix()
 		}
 		if s.pre {
 			m = geomMul(m, n)
@@ -484,13 +460,13 @@ func Rotate(degrees float64, opts ...OpOption) Op {
 	return &transformOp{name: "rotate", degrees: degrees, cfg: newOpConfig(opts)}
 }
 
-// Affine returns the operation that applies x' = a*x + b*y + tx,
-// y' = c*x + d*y + ty to the image, with the options of [Rotate]. With
-// expansion on (the default) the canvas is the bounding box of the
+// Affine returns the operation that applies the affine map m (see
+// [Matrix3x2] for the convention) to the image, with the options of [Rotate].
+// With expansion on (the default) the canvas is the bounding box of the
 // transformed image and its origin moves with it, so a pure translation
 // shifts nothing visible. A singular matrix is an [ErrUnsupported].
-func Affine(a, b, c, d, tx, ty float64, opts ...OpOption) Op {
-	return &transformOp{name: "affine", m: MatrixFromAffine(a, b, c, d, tx, ty), cfg: newOpConfig(opts)}
+func Affine(m Matrix3x2, opts ...OpOption) Op {
+	return &transformOp{name: "affine", m: m.Matrix(), cfg: newOpConfig(opts)}
 }
 
 // Perspective returns the operation that applies the projective map m, with
@@ -512,7 +488,7 @@ func PerspectiveBuilder(b *MatrixBuilder, opts ...OpOption) Op {
 // PerspectiveCorners is [Perspective] with the map taking the image's
 // corners (top-left, top-right, bottom-right, bottom-left) to corners, which
 // must form a convex quadrilateral ([ErrOperation] otherwise).
-func PerspectiveCorners(corners [4]PointF, opts ...OpOption) Op {
+func PerspectiveCorners(corners [4]Vec2, opts ...OpOption) Op {
 	b := (&MatrixBuilder{}).AppendQuad(corners)
 	return &transformOp{name: "perspective", builder: b, cfg: newOpConfig(opts)}
 }
@@ -566,7 +542,7 @@ func (o *transformOp) Apply(img *Image) (*Image, error) {
 		case 270:
 			return opMapFrames(img, func(p *Pixmap) (*Pixmap, error) { return geomPermute(p, 8), nil })
 		}
-		m = MatrixRotation(o.degrees, float64(w)/2, float64(h)/2)
+		m = RotationMatrix(o.degrees).Around(float64(w)/2, float64(h)/2).Matrix()
 	case o.builder != nil:
 		var err error
 		if m, err = o.builder.Matrix(w, h); err != nil {

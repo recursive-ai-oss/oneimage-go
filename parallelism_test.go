@@ -68,11 +68,11 @@ func TestParallelismDoesNotChangeEncodedBytes(t *testing.T) {
 		{"webp", &WebPOptions{Lossless: true}},
 	}
 	for _, c := range cases {
-		one, err := EncodeBytes(img, c.format, c.opts, WithEncodeParallelism(1))
+		one, err := EncodeBytes(img, c.format, c.opts, WithParallelism(1))
 		if err != nil {
 			t.Fatalf("%s: %v", c.format, err)
 		}
-		many, err := EncodeBytes(img, c.format, c.opts, WithEncodeParallelism(8))
+		many, err := EncodeBytes(img, c.format, c.opts, WithParallelism(8))
 		if err != nil {
 			t.Fatalf("%s: %v", c.format, err)
 		}
@@ -106,11 +106,11 @@ func TestParallelismDoesNotChangeDecodedPixels(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: %v", c.name, err)
 		}
-		one, err := DecodeBytes(data, WithDecodeParallelism(1))
+		one, err := DecodeBytes(data, WithParallelism(1))
 		if err != nil {
 			t.Fatalf("%s: %v", c.name, err)
 		}
-		many, err := DecodeBytes(data, WithDecodeParallelism(8))
+		many, err := DecodeBytes(data, WithParallelism(8))
 		if err != nil {
 			t.Fatalf("%s: %v", c.name, err)
 		}
@@ -124,17 +124,17 @@ func TestParallelismDoesNotChangeOps(t *testing.T) {
 	}
 	img := NewImage(parTestImage())
 	make := map[string]func(n int) Op{
-		"resize":  func(n int) Op { return Resize(700, 500, WithOpParallelism(n)) },
-		"blur":    func(n int) Op { return GaussianBlur(2.5, WithOpParallelism(n)) },
-		"sharpen": func(n int) Op { return Sharpen(1.5, 1.2, 0, WithOpParallelism(n)) },
-		"median":  func(n int) Op { return Median(2, WithOpParallelism(n)) },
+		"resize":  func(n int) Op { return Resize(700, 500, WithParallelism(n)) },
+		"blur":    func(n int) Op { return GaussianBlur(2.5, WithParallelism(n)) },
+		"sharpen": func(n int) Op { return Sharpen(1.5, 1.2, 0, WithParallelism(n)) },
+		"median":  func(n int) Op { return Median(2, WithParallelism(n)) },
 		"convolve": func(n int) Op {
-			return Convolve([][]float64{{0, -1, 0}, {-1, 5, -1}, {0, -1, 0}}, 1, 0, WithOpParallelism(n))
+			return Convolve([][]float64{{0, -1, 0}, {-1, 5, -1}, {0, -1, 0}}, 1, 0, WithParallelism(n))
 		},
-		"rotate": func(n int) Op { return Rotate(17, WithOpParallelism(n)) },
-		"sobel":  func(n int) Op { return Sobel(1, WithOpParallelism(n)) },
+		"rotate": func(n int) Op { return Rotate(17, WithParallelism(n)) },
+		"sobel":  func(n int) Op { return Sobel(1, WithParallelism(n)) },
 		"composite": func(n int) Op {
-			return Composite(NewImage(parTestImage().SubImage(image.Rect(100, 100, 900, 700))), 50, 60, WithOpacity(0.5), WithOpParallelism(n))
+			return Composite(NewImage(parTestImage().SubImage(image.Rect(100, 100, 900, 700))), 50, 60, WithOpacity(0.5), WithParallelism(n))
 		},
 	}
 	for name, mk := range make {
@@ -156,7 +156,7 @@ func TestColorConversionParallelism(t *testing.T) {
 	gray := DefaultProfile(Gray)
 	var outs []*Pixmap
 	for _, n := range []int{1, 8} {
-		tr, err := NewColorTransform(srgb, gray, WithColorParallelism(n))
+		tr, err := NewColorTransform(srgb, gray, WithParallelism(n))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -186,11 +186,16 @@ func TestWorkersFor(t *testing.T) {
 	if got := resizeWorkers(2, 100, 1<<30); got != 2 {
 		t.Errorf("resizeWorkers(2, ...) = %d, want 2", got)
 	}
-	if l := (Limits{Parallelism: 4}).Resolved(); l.Parallelism != 4 {
-		t.Errorf("Resolved().Parallelism = %d, want 4", l.Parallelism)
+	if c := newDecodeConfig([]DecodeOption{WithParallelism(4)}); c.req.Parallelism != 4 || c.req.Limits.workers() != 4 {
+		t.Errorf("decode request parallelism = %d, limits %d, want 4", c.req.Parallelism, c.req.Limits.workers())
 	}
-	if l := (Limits{}).Resolved(); l.Parallelism != 3 {
-		t.Errorf("default Resolved().Parallelism = %d, want the process-wide 3", l.Parallelism)
+	if c := newDecodeConfig(nil); c.req.Parallelism != 3 {
+		t.Errorf("default decode parallelism = %d, want the process-wide 3", c.req.Parallelism)
+	}
+	// A call's limits are not touched by its parallelism.
+	lim := Limits{MaxDimension: 77}
+	if got := newDecodeConfig([]DecodeOption{WithLimits(lim), WithParallelism(2)}); got.req.Limits.MaxDimension != 77 {
+		t.Errorf("limits lost: %+v", got.req.Limits)
 	}
 }
 

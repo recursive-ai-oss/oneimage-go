@@ -68,9 +68,9 @@ func tiffEncode(t testing.TB, img image.Image, o *oneimage.TIFFOptions) []byte {
 
 func TestTIFFRoundTrip(t *testing.T) {
 	formats := []oneimage.PixelFormat{
-		oneimage.Gray8, oneimage.GrayAlpha8, oneimage.RGB8, oneimage.RGBA8, oneimage.CMYK8,
-		oneimage.Gray16, oneimage.GrayAlpha16, oneimage.RGB16, oneimage.RGBA16,
-		oneimage.GrayF32, oneimage.RGBAF32, {Model: oneimage.RGB, Sample: oneimage.Float32},
+		oneimage.Gray8, oneimage.GrayAlpha8, oneimage.RGB8, oneimage.NRGBA8, oneimage.CMYK8,
+		oneimage.Gray16, oneimage.GrayAlpha16, oneimage.RGB16, oneimage.NRGBA16,
+		oneimage.GrayF32, oneimage.NRGBAF32, {Model: oneimage.RGB, Sample: oneimage.Float32},
 	}
 	comps := []oneimage.TIFFCompression{oneimage.TIFFCompressionNone, oneimage.TIFFCompressionLZW,
 		oneimage.TIFFCompressionDeflate, oneimage.TIFFCompressionPackBits}
@@ -106,7 +106,7 @@ func TestTIFFPagesOfDifferentSizes(t *testing.T) {
 	img := &oneimage.Image{Frames: []oneimage.Frame{
 		{Image: tiffNoisy(30, 20, oneimage.RGB8, 1)},
 		{Image: tiffNoisy(7, 41, oneimage.Gray16, 2)},
-		{Image: tiffNoisy(1, 1, oneimage.RGBA8, 3)},
+		{Image: tiffNoisy(1, 1, oneimage.NRGBA8, 3)},
 	}}
 	data := tiffEncode(t, img, &oneimage.TIFFOptions{Compression: oneimage.TIFFCompressionLZW})
 	got, err := oneimage.DecodeBytes(data)
@@ -130,7 +130,7 @@ func TestTIFFPagesOfDifferentSizes(t *testing.T) {
 
 func TestTIFFPremultipliedAndPalette(t *testing.T) {
 	// Associated alpha is written as such and divided out on reading.
-	src := oneimage.NewPixmap(image.Rect(0, 0, 4, 1), oneimage.RGBA8Premul)
+	src := oneimage.NewPixmap(image.Rect(0, 0, 4, 1), oneimage.RGBA8)
 	copy(src.Pix8, []uint8{10, 20, 30, 255, 50, 100, 150, 200, 0, 0, 0, 0, 1, 2, 3, 4})
 	img, err := oneimage.DecodeBytes(tiffEncode(t, src, nil))
 	if err != nil {
@@ -138,7 +138,7 @@ func TestTIFFPremultipliedAndPalette(t *testing.T) {
 	}
 	got := oneimage.FromImage(img.Frames[0].Image)
 	want := []uint8{10, 20, 30, 255, 64, 128, 191, 200, 0, 0, 0, 0, 64, 128, 191, 4} // round(c*255/a)
-	if got.Format != oneimage.RGBA8 || !bytes.Equal(got.Pix8, want) {
+	if got.Format != oneimage.NRGBA8 || !bytes.Equal(got.Pix8, want) {
 		t.Fatalf("%v %v, want %v", got.Format, got.Pix8, want)
 	}
 
@@ -438,7 +438,7 @@ func TestTIFFOldStyleJPEGInterchange(t *testing.T) {
 func FuzzDecodeTIFF(f *testing.F) {
 	for _, c := range []oneimage.TIFFCompression{oneimage.TIFFCompressionNone, oneimage.TIFFCompressionLZW,
 		oneimage.TIFFCompressionDeflate, oneimage.TIFFCompressionPackBits} {
-		for _, fm := range []oneimage.PixelFormat{oneimage.Gray8, oneimage.RGBA8, oneimage.RGB16, oneimage.GrayF32, oneimage.CMYK8} {
+		for _, fm := range []oneimage.PixelFormat{oneimage.Gray8, oneimage.NRGBA8, oneimage.RGB16, oneimage.GrayF32, oneimage.CMYK8} {
 			f.Add(tiffEncode(f, tiffNoisy(9, 6, fm, 1), &oneimage.TIFFOptions{Compression: c, RowsPerStrip: 2, Predictor: true}))
 		}
 	}

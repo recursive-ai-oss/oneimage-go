@@ -15,7 +15,7 @@ import (
 )
 
 // jpegTestImage is a deterministic picture with smooth areas, edges and a
-// little noise, w by h, as straight-alpha RGBA.
+// little noise, w by h, as NRGBA.
 func jpegTestImage(w, h int) *image.NRGBA {
 	m := image.NewNRGBA(image.Rect(0, 0, w, h))
 	seed := uint32(12345)

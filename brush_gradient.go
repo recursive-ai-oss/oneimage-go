@@ -56,7 +56,7 @@ func newGradStops(stops []Stop, o *brushOpts) (*gradStops, error) {
 	return g, nil
 }
 
-// eval writes the colour at position t as straight RGBA in the chosen space.
+// eval writes the colour at position t as NRGBA in the chosen space.
 func (g *gradStops) eval(t float64, linear bool, out []float32) {
 	if math.IsNaN(t) {
 		out[0], out[1], out[2], out[3] = 0, 0, 0, 0

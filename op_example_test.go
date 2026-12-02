@@ -10,7 +10,7 @@ import (
 )
 
 func opExampleImage(w, h int) *oneimage.Image {
-	p := oneimage.NewPixmap(image.Rect(0, 0, w, h), oneimage.RGBA8)
+	p := oneimage.NewPixmap(image.Rect(0, 0, w, h), oneimage.NRGBA8)
 	for y := 0; y < h; y++ {
 		for x := 0; x < w; x++ {
 			p.Set(x, y, color.NRGBA{R: uint8(x * 255 / w), G: uint8(y * 255 / h), B: 128, A: 255})
@@ -79,7 +79,7 @@ func ExampleRotate() {
 // Perspective maps the image's corners onto a quadrilateral.
 func ExamplePerspectiveCorners() {
 	img := opExampleImage(40, 30)
-	out, err := img.Apply(oneimage.PerspectiveCorners([4]oneimage.PointF{{X: 8, Y: 2}, {X: 44, Y: 10}, {X: 38, Y: 36}, {X: 0, Y: 28}}))
+	out, err := img.Apply(oneimage.PerspectiveCorners([4]oneimage.Vec2{{X: 8, Y: 2}, {X: 44, Y: 10}, {X: 38, Y: 36}, {X: 0, Y: 28}}))
 	if err != nil {
 		panic(err)
 	}

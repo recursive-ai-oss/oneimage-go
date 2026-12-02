@@ -103,7 +103,7 @@ func checkOutput(w, h int, lim oneimage.Limits) error {
 // Render draws the document at width by height pixels. Zero for both means
 // the natural size rounded up; the document's natural-size box is stretched
 // to fill exactly the raster, so choose a size with its aspect ratio unless
-// stretching is wanted. The result is straight-alpha RGBA, transparent
+// stretching is wanted. The result is an 8-bit NRGBA pixmap, transparent
 // where nothing is drawn.
 func (d *Document) Render(width, height int) (*oneimage.Pixmap, error) {
 	return d.RenderContext(context.Background(), width, height)
@@ -139,7 +139,7 @@ func (d *Document) RenderRegionContext(ctx context.Context, width, height int, r
 	if err := d.cfg.imgLimits.CheckFrame(formatName, region.Dx(), region.Dy()); err != nil {
 		return nil, err
 	}
-	out := oneimage.NewPixmap(image.Rect(0, 0, region.Dx(), region.Dy()), oneimage.RGBA8)
+	out := oneimage.NewPixmap(image.Rect(0, 0, region.Dx(), region.Dy()), oneimage.NRGBA8)
 	// Offscreen work goes band by band so memory follows the region's width.
 	bandRows := max(1, min(region.Dy(), (4<<20)/region.Dx()))
 	for y := region.Min.Y; y < region.Max.Y; y += bandRows {

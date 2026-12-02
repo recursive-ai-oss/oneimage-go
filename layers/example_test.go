@@ -1,4 +1,4 @@
-package oneimage_test
+package layers_test
 
 import (
 	"fmt"
@@ -6,6 +6,7 @@ import (
 	"image/color"
 
 	"recursiveai.org/go/oneimage"
+	"recursiveai.org/go/oneimage/layers"
 )
 
 // solidImage returns a w by h image of one colour.
@@ -18,7 +19,7 @@ func solidImage(w, h int, c color.NRGBA) *image.NRGBA {
 }
 
 func ExampleDocument() {
-	doc, _ := oneimage.NewDocument(8, 8, oneimage.DocumentOptions{})
+	doc, _ := layers.NewDocument(8, 8, layers.DocumentOptions{})
 	bg, _ := doc.NewPixelLayerFromImage("background", solidImage(8, 8, color.NRGBA{R: 255, G: 255, B: 255, A: 255}), 0, 0)
 	red, _ := doc.NewPixelLayerFromImage("red", solidImage(4, 4, color.NRGBA{R: 255, A: 255}), 2, 2)
 	red.SetOpacity(0.5)
@@ -34,9 +35,9 @@ func ExampleDocument() {
 }
 
 func ExampleLayerMask() {
-	doc, _ := oneimage.NewDocument(4, 1, oneimage.DocumentOptions{})
+	doc, _ := layers.NewDocument(4, 1, layers.DocumentOptions{})
 	l, _ := doc.NewPixelLayerFromImage("l", solidImage(4, 1, color.NRGBA{B: 255, A: 255}), 0, 0)
-	mask, _ := oneimage.NewLayerMask(image.Rect(0, 0, 4, 1), true)
+	mask, _ := layers.NewLayerMask(image.Rect(0, 0, 4, 1), true)
 	mask.Edit(func(p *oneimage.Pixmap) error {
 		p.Pix8[0], p.Pix8[1], p.Pix8[2], p.Pix8[3] = 0, 85, 170, 255
 		return nil
@@ -53,7 +54,7 @@ func ExampleLayerMask() {
 }
 
 func ExampleLayer_SetClipToBelow() {
-	doc, _ := oneimage.NewDocument(4, 1, oneimage.DocumentOptions{})
+	doc, _ := layers.NewDocument(4, 1, layers.DocumentOptions{})
 	base, _ := doc.NewPixelLayerFromImage("base", solidImage(2, 1, color.NRGBA{G: 255, A: 255}), 0, 0)
 	paint, _ := doc.NewPixelLayerFromImage("paint", solidImage(4, 1, color.NRGBA{R: 255, A: 255}), 0, 0)
 	paint.SetClipToBelow(true) // drawn only where base has coverage
@@ -66,7 +67,7 @@ func ExampleLayer_SetClipToBelow() {
 }
 
 func ExampleDocument_NewAdjustmentLayer() {
-	doc, _ := oneimage.NewDocument(2, 1, oneimage.DocumentOptions{})
+	doc, _ := layers.NewDocument(2, 1, layers.DocumentOptions{})
 	l, _ := doc.NewPixelLayerFromImage("l", solidImage(2, 1, color.NRGBA{R: 10, G: 100, B: 250, A: 255}), 0, 0)
 	adj, _ := doc.NewAdjustmentLayer("invert", oneimage.Invert())
 	doc.Root().Add(l)
@@ -78,12 +79,12 @@ func ExampleDocument_NewAdjustmentLayer() {
 }
 
 func ExampleLayerStyle() {
-	doc, _ := oneimage.NewDocument(16, 16, oneimage.DocumentOptions{})
+	doc, _ := layers.NewDocument(16, 16, layers.DocumentOptions{})
 	l, _ := doc.NewPixelLayerFromImage("box", solidImage(6, 6, color.NRGBA{R: 255, A: 255}), 5, 5)
-	shadow := oneimage.NewDropShadow()
+	shadow := layers.NewDropShadow()
 	shadow.Angle, shadow.Distance, shadow.Size = 135, 3, 0
 	shadow.Opacity, shadow.Blend = 1, oneimage.BlendNormal
-	l.SetStyle(&oneimage.LayerStyle{Effects: []oneimage.LayerEffect{shadow}})
+	l.SetStyle(&layers.LayerStyle{Effects: []layers.LayerEffect{shadow}})
 	doc.Root().Add(l)
 
 	img, _ := doc.Render()
@@ -92,7 +93,7 @@ func ExampleLayerStyle() {
 }
 
 func ExampleDocument_Snapshot() {
-	doc, _ := oneimage.NewDocument(2, 1, oneimage.DocumentOptions{})
+	doc, _ := layers.NewDocument(2, 1, layers.DocumentOptions{})
 	l, _ := doc.NewPixelLayerFromImage("l", solidImage(2, 1, color.NRGBA{R: 200, A: 255}), 0, 0)
 	doc.Root().Add(l)
 	snap := doc.Snapshot() // frozen: later edits do not change it

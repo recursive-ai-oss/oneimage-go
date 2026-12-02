@@ -125,7 +125,7 @@ func TestRenderSizeLimit(t *testing.T) {
 // Without a face, text draws nothing; the opaque rectangle of an ETO_OPAQUE
 // string is a fill of its own and still paints ([MS-EMF] 2.3.5.8).
 func TestTextWithoutFaceKeepsOpaqueRectangle(t *testing.T) {
-	r := &renderer{pm: oneimage.NewPixmap(image.Rect(0, 0, 20, 20), oneimage.RGBA8), cfg: &renderConfig{}, fonts: newFontResolver(Fonts{})}
+	r := &renderer{pm: oneimage.NewPixmap(image.Rect(0, 0, 20, 20), oneimage.NRGBA8), cfg: &renderConfig{}, fonts: newFontResolver(Fonts{})}
 	r.base = Matrix{1, 0, 0, 1, 0, 0}
 	r.cur = r.base
 	bg := color.NRGBA{0, 255, 0, 255}
@@ -219,7 +219,7 @@ func TestRegisteredFormats(t *testing.T) {
 // exact geometry, where resolving a stroke across 2e9 pixels took seconds
 // (testdata/fuzz/FuzzWMF holds the file that found it).
 func TestFarOffShapesDrawNothing(t *testing.T) {
-	r := &renderer{pm: oneimage.NewPixmap(image.Rect(0, 0, 8, 8), oneimage.RGBA8), cfg: &renderConfig{}}
+	r := &renderer{pm: oneimage.NewPixmap(image.Rect(0, 0, 8, 8), oneimage.NRGBA8), cfg: &renderConfig{}}
 	r.cur = Matrix{1, 0, 0, 1, 0, 0}
 	near := NewPathBuilder(0).MoveTo(pt(0, 0)).LineTo(pt(100, 0))
 	far := NewPathBuilder(0).MoveTo(pt(0, 0)).LineTo(pt(2e9, 48))

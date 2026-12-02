@@ -4,6 +4,7 @@ import (
 	"image"
 
 	"recursiveai.org/go/oneimage"
+	"recursiveai.org/go/oneimage/layers"
 )
 
 // maskPlane converts a decoded mask plane (document depth) to 8-bit values.
@@ -27,7 +28,7 @@ func maskPlane(plane []byte, n, depth int) []byte {
 
 // readMask attaches the layer's raster mask, with a vector mask folded in
 // (the path rasterised with the non-zero rule and multiplied).
-func (f *File) readMask(l oneimage.Layer, rec *rawLayer, p *parsed, c *readConfig, st *layerState) error {
+func (f *File) readMask(l layers.Layer, rec *rawLayer, p *parsed, c *readConfig, st *layerState) error {
 	mh, ok := parseMaskHeader(rec.maskData)
 	var user, real *rawChan
 	for i := range rec.chans {
@@ -52,7 +53,7 @@ func (f *File) readMask(l oneimage.Layer, rec *rawLayer, p *parsed, c *readConfi
 		}
 		ok = false
 	}
-	var raster *oneimage.LayerMask
+	var raster *layers.LayerMask
 	rect, def, flags := mh.rect, mh.def, mh.flags
 	src := user
 	if mh.hasReal && real != nil {
@@ -72,7 +73,7 @@ func (f *File) readMask(l oneimage.Layer, rec *rawLayer, p *parsed, c *readConfi
 				return err
 			}
 		}
-		m, err := oneimage.NewLayerMask(rect, def == 255)
+		m, err := layers.NewLayerMask(rect, def == 255)
 		if err != nil {
 			return err
 		}
@@ -99,7 +100,7 @@ func (f *File) readMask(l oneimage.Layer, rec *rawLayer, p *parsed, c *readConfi
 		if vec, ok := vectorRaster(vm.Data, area, f.doc.Width(), f.doc.Height()); ok {
 			st.vectorMask = true
 			if raster == nil {
-				m, err := oneimage.NewLayerMaskFromImage(vec, area.Min.X, area.Min.Y)
+				m, err := layers.NewLayerMaskFromImage(vec, area.Min.X, area.Min.Y)
 				if err != nil {
 					return err
 				}
@@ -121,8 +122,8 @@ func (f *File) readMask(l oneimage.Layer, rec *rawLayer, p *parsed, c *readConfi
 
 // multiplyMasks returns a mask over area: the raster mask's value (inside or
 // outside its pixels) times the vector coverage.
-func multiplyMasks(m *oneimage.LayerMask, vec *image.Gray, area image.Rectangle) *oneimage.LayerMask {
-	out, _ := oneimage.NewLayerMask(area, false)
+func multiplyMasks(m *layers.LayerMask, vec *image.Gray, area image.Rectangle) *layers.LayerMask {
+	out, _ := layers.NewLayerMask(area, false)
 	mp, off := m.Pixels(), m.Offset()
 	_ = out.Edit(func(pm *oneimage.Pixmap) error {
 		for y := 0; y < area.Dy(); y++ {

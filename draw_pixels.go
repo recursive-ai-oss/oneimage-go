@@ -6,7 +6,7 @@ import (
 	"sync"
 )
 
-// drawPix reads and writes the pixels of a Pixmap as straight RGBA floats in
+// drawPix reads and writes the pixels of a Pixmap as NRGBA floats in
 // 0..1 (the pixmap's encoded values), whatever its layout.
 type drawPix struct {
 	p      *Pixmap
@@ -99,7 +99,7 @@ func drawUnpremul(o []float32) {
 	}
 }
 
-// store writes the pixels of src (straight RGBA floats) whose coverage is
+// store writes the pixels of src (NRGBA floats) whose coverage is
 // above zero back to row y from column x0; the others are left untouched.
 // An image without alpha keeps the colour and drops alpha.
 func (d *drawPix) store(y, x0, n int, src []float32, cov []float32) {
@@ -225,7 +225,7 @@ func drawToLinear(v float32) float32 {
 	return drawLUT(&drawS2L, v)
 }
 
-// drawRowToLinear converts the colour of straight RGBA floats in place.
+// drawRowToLinear converts the colour of NRGBA floats in place.
 func drawRowToLinear(px []float32, n int) {
 	drawCurveOnce.Do(drawInitCurves)
 	for i := 0; i < n; i++ {

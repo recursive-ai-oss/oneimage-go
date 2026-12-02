@@ -4,8 +4,8 @@
 // It has two entry points on one parser. Importing the package registers a
 // "psd" format with the oneimage registry, so [oneimage.Decode] and the other
 // happy-path functions read the merged image of .psd and .psb files, and
-// saving an image as "psd" writes a flat document. [Load] returns a [File]
-// whose [File.Document] is a layered [oneimage.Document] (pixel, group, fill
+// saving an image as "psd" writes a flat document. [Parse] returns a [File]
+// whose [File.Document] is a layered [layers.Document] (pixel, group, fill
 // and adjustment layers with masks, blend modes, clipping and layer styles);
 // [File.Save] writes it back.
 //

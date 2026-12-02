@@ -15,13 +15,13 @@ import (
 //
 // Pixels come out as stored: gAMA, cHRM, sRGB, iCCP and cICP are reported and
 // not applied. Gray of 1, 2 and 4 bits is scaled to 8 bits with the integer
-// 255/(2^n-1); a palette is expanded (to RGB, or RGBA when tRNS is present)
+// 255/(2^n-1); a palette is expanded (to RGB, or NRGBA when tRNS is present)
 // unless [DecodeRequest.KeepIndexed] asks for an *image.Paletted; a tRNS colour
 // key becomes alpha 0 on matching pixels, compared at the stored depth. Adam7
 // images decode to the same pixels as the non-interlaced image.
 //
 // An APNG gives one frame per animation frame, composited onto the full
-// canvas as RGBA (8 or 16 bits by the file's depth) after dispose and blend
+// canvas as NRGBA (8 or 16 bits by the file's depth) after dispose and blend
 // ops, with Delay from delay_num/delay_den (a zero denominator means 100)
 // rounded to whole milliseconds. The default image counts as a frame only when
 // an fcTL chunk precedes it.
@@ -378,7 +378,7 @@ func pngUnfilter(ft byte, cur, prev []byte, bpp int) error {
 }
 
 // decodeImage decodes one zlib stream of scanlines into an image of hdr's
-// size. With expand the result is always RGBA (APNG frames).
+// size. With expand the result is always NRGBA (APNG frames).
 func (w *pngWork) decodeImage(h pngHeader, segs [][]byte, segSize int, expand, keepIdx bool) (image.Image, error) {
 	f, lim := w.f, w.lim
 	if err := lim.CheckFrame(pngName, h.w, h.h); err != nil {
@@ -493,7 +493,7 @@ func (w *pngWork) decodeImage(h pngHeader, segs [][]byte, segSize int, expand, k
 			}
 			return nil
 		}
-		if !h.interlaced && lim.Parallelism > 1 && int64(ph)*int64(rowBytes+1) >= pngPipelineMin {
+		if !h.interlaced && lim.workers() > 1 && int64(ph)*int64(rowBytes+1) >= pngPipelineMin {
 			if err := pngPipeline(zr, ph, rowBytes, bpp, w.mapReadErr, process); err != nil {
 				return nil, err
 			}
@@ -688,7 +688,7 @@ func restoreRect(p, saved *Pixmap, c pngFrameCtl) {
 }
 
 // compose draws a frame onto the canvas rectangle. Blend op SOURCE replaces
-// the rectangle; OVER composites straight-alpha RGBA with the Porter-Duff
+// the rectangle; OVER composites NRGBA with the Porter-Duff
 // "over" formula, rounding to nearest (the specification leaves the rounding
 // open).
 func compose[T uint8 | uint16](canvas, frame []T, cstride, fstride int, c pngFrameCtl, over bool, full uint64) {

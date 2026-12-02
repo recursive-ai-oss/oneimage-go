@@ -1,6 +1,7 @@
 package psd
 
 import (
+	"context"
 	"encoding/binary"
 	"errors"
 	"image"
@@ -124,17 +125,28 @@ func resourceData(rs []Resource, id int) []byte {
 
 func (d Decoder) Decode(data []byte, req *oneimage.DecodeRequest) (*oneimage.Image, error) {
 	var lim oneimage.Limits
+	ctx, par := context.Background(), 0
 	if req != nil {
-		lim = req.Limits
+		lim, par = req.Limits, req.Parallelism
+		if req.Context != nil {
+			ctx = req.Context
+		}
 	}
 	lim = lim.Resolved()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	p, err := parseContainer(data, d.Limits.Resolved(), lim, false)
 	if err != nil {
 		return nil, err
 	}
+	p.par = par
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	s, err := p.mergedSamples(d.Limits.Resolved(), lim)
 	if errors.Is(err, errNoComposite) {
-		return d.fromLayers(data, lim)
+		return d.fromLayers(ctx, data, lim, par)
 	}
 	if err != nil {
 		return nil, err
@@ -179,15 +191,15 @@ func cmykProfile(rs []Resource) *oneimage.Profile {
 }
 
 // fromLayers renders the layered document when the file has no merged image.
-func (d Decoder) fromLayers(data []byte, lim oneimage.Limits) (*oneimage.Image, error) {
-	f, err := Load(data, WithLimits(d.Limits), WithImageLimits(lim))
+func (d Decoder) fromLayers(ctx context.Context, data []byte, lim oneimage.Limits, par int) (*oneimage.Image, error) {
+	f, err := ParseContext(ctx, data, WithLimits(d.Limits), WithImageLimits(lim), WithParallelism(par))
 	if err != nil {
 		return nil, err
 	}
 	if f.doc.Root().Len() == 0 {
 		return nil, fmtErr("the file has no merged image and no layers")
 	}
-	img, err := f.doc.Render()
+	img, err := f.doc.RenderContext(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -266,7 +278,7 @@ func (p *parsed) mergedSamples(lim Limits, ilim oneimage.Limits) (*samples, erro
 			}
 			starts[c+1] = pos
 		}
-		planes, err = decodePlanes(ilim.Parallelism, need, big, func(c int) ([]byte, error) {
+		planes, err = decodePlanes(p.par, need, big, func(c int) ([]byte, error) {
 			out := make([]byte, plane)
 			cp := starts[c]
 			for y := 0; y < h.h; y++ {

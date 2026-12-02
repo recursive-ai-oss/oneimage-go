@@ -47,7 +47,7 @@ func drawTestClose(t *testing.T, what string, got, want float64) {
 func TestFillGradientPaints(t *testing.T) {
 	// A gradient fill used to leave the pixmap untouched: a closed figure was
 	// dropped when flattening ended.
-	pm := NewPixmap(image.Rect(0, 0, 8, 2), RGBA8)
+	pm := NewPixmap(image.Rect(0, 0, 8, 2), NRGBA8)
 	b, err := LinearGradientBrush(Vec2{0, 0}, Vec2{8, 0}, []Stop{{0, color.NRGBA{255, 0, 0, 255}}, {1, color.NRGBA{0, 0, 255, 255}}})
 	if err != nil {
 		t.Fatal(err)
@@ -165,7 +165,7 @@ func TestStrokeOverlapsCountOnce(t *testing.T) {
 func TestDashDoesNotStartAtTheEnd(t *testing.T) {
 	// 44 long, dots 2 on and 2 off: the next dash would start exactly at the
 	// end and must not leave a mark there.
-	pm := NewPixmap(image.Rect(0, 0, 48, 12), RGBA8)
+	pm := NewPixmap(image.Rect(0, 0, 48, 12), NRGBA8)
 	pm.FillColor(drawTestWhite)
 	if err := pm.DrawLine(DotPen(drawTestBlue, 2), Vec2{2, 6}, Vec2{46, 6}); err != nil {
 		t.Fatal(err)
@@ -179,7 +179,7 @@ func TestDashDoesNotStartAtTheEnd(t *testing.T) {
 }
 
 func TestRecolorThresholdZeroMatchesExactly(t *testing.T) {
-	pm := NewPixmap(image.Rect(0, 0, 4, 1), RGBA8)
+	pm := NewPixmap(image.Rect(0, 0, 4, 1), NRGBA8)
 	pm.FillColor(color.NRGBA{200, 40, 40, 255})
 	pm.FillPath(SolidBrush(color.NRGBA{40, 40, 200, 255}), drawTestRect(t, 2, 0, 2, 1))
 	rb, err := RecolorBrush(color.NRGBA{200, 40, 40, 255}, color.NRGBA{40, 200, 40, 255}, 0)
@@ -214,7 +214,7 @@ func TestFillRulesAndAntialiasing(t *testing.T) {
 }
 
 func TestBlendAndCompositionNames(t *testing.T) {
-	pm := NewPixmap(image.Rect(0, 0, 1, 1), RGBA8)
+	pm := NewPixmap(image.Rect(0, 0, 1, 1), NRGBA8)
 	pm.FillColor(color.NRGBA{128, 128, 128, 255})
 	if err := pm.FillColor(color.NRGBA{255, 0, 0, 255}, WithDrawBlend(BlendMultiply)); err != nil {
 		t.Fatal(err)
@@ -232,7 +232,7 @@ func TestBlendAndCompositionNames(t *testing.T) {
 }
 
 func TestLinearLightMidpoint(t *testing.T) {
-	pm := NewPixmap(image.Rect(0, 0, 1, 1), RGBA8)
+	pm := NewPixmap(image.Rect(0, 0, 1, 1), NRGBA8)
 	pm.FillColor(color.NRGBA{0, 0, 0, 255})
 	if err := pm.FillColor(drawTestWhite, WithDrawOpacity(0.5), WithLinearLight()); err != nil {
 		t.Fatal(err)
@@ -270,7 +270,7 @@ func TestWithClipPathLimitsFill(t *testing.T) {
 }
 
 func TestImageEditCopiesAndKeepsFrames(t *testing.T) {
-	base := NewImage(NewPixmap(image.Rect(0, 0, 4, 4), RGBA8))
+	base := NewImage(NewPixmap(image.Rect(0, 0, 4, 4), NRGBA8))
 	out, err := base.Edit(func(p *Pixmap) error { return p.FillColor(drawTestBlue) })
 	if err != nil {
 		t.Fatal(err)
@@ -287,7 +287,7 @@ func TestImageEditCopiesAndKeepsFrames(t *testing.T) {
 }
 
 func TestPenRefusals(t *testing.T) {
-	pm := NewPixmap(image.Rect(0, 0, 8, 8), RGBA8)
+	pm := NewPixmap(image.Rect(0, 0, 8, 8), NRGBA8)
 	line, _ := ParsePath("M1 1 L7 7")
 	for name, pen := range map[string]Pen{
 		"negative width": SolidPen(drawTestBlue, -1),
@@ -304,14 +304,14 @@ func TestPenRefusals(t *testing.T) {
 }
 
 func TestBrushesPaint(t *testing.T) {
-	src := NewPixmap(image.Rect(0, 0, 2, 2), RGBA8)
+	src := NewPixmap(image.Rect(0, 0, 2, 2), NRGBA8)
 	src.FillColor(color.NRGBA{0, 255, 0, 255})
 	pat, _ := PatternBrush([][]bool{{true, false}, {false, true}}, color.NRGBA{255, 0, 0, 255}, drawTestWhite)
 	hatch, _ := HatchBrush(HatchHorizontal, color.NRGBA{255, 0, 0, 255}, drawTestWhite)
 	img, _ := ImageBrush(src)
 	rad, _ := RadialGradientBrush(Vec2{4, 4}, 4, []Stop{{0, drawTestWhite}, {1, color.NRGBA{0, 0, 0, 255}}})
 	for name, b := range map[string]Brush{"pattern": pat, "hatch": hatch, "image": img, "radial": rad} {
-		pm := NewPixmap(image.Rect(0, 0, 8, 8), RGBA8)
+		pm := NewPixmap(image.Rect(0, 0, 8, 8), NRGBA8)
 		if err := pm.FillPath(b, drawTestRect(t, 0, 0, 8, 8)); err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}

@@ -8,7 +8,7 @@ import (
 )
 
 func ExampleOpen() {
-	img := oneimage.NewPixmap(image.Rect(0, 0, 40, 30), oneimage.RGBA8)
+	img := oneimage.NewPixmap(image.Rect(0, 0, 40, 30), oneimage.NRGBA8)
 	data, _ := oneimage.EncodeBytes(img, "png", nil)
 
 	// Open reads the header only; pixels are decoded when first asked for.
@@ -50,7 +50,7 @@ func ExampleRegistry() {
 	all := oneimage.Format{Name: "any", Sniff: func([]byte) bool { return true }}
 	// The first format whose signature matches wins.
 	reg := oneimage.NewRegistry(png, all)
-	data, _ := oneimage.EncodeBytes(oneimage.NewPixmap(image.Rect(0, 0, 1, 1), oneimage.RGBA8), "png", nil)
+	data, _ := oneimage.EncodeBytes(oneimage.NewPixmap(image.Rect(0, 0, 1, 1), oneimage.NRGBA8), "png", nil)
 	f, _ := reg.Detect(data)
 	g, _ := reg.Detect([]byte("something else"))
 	fmt.Println(f.Name, g.Name)
@@ -66,7 +66,7 @@ func ExampleMetadata_Stripped() {
 
 func ExampleBestFormat() {
 	// An encoder that takes gray, RGB and RGBA is given a gray frame as gray.
-	f, _ := oneimage.BestFormat(oneimage.Gray8, []oneimage.PixelFormat{oneimage.RGB8, oneimage.Gray8, oneimage.RGBA8})
+	f, _ := oneimage.BestFormat(oneimage.Gray8, []oneimage.PixelFormat{oneimage.RGB8, oneimage.Gray8, oneimage.NRGBA8})
 	fmt.Println(f == oneimage.Gray8)
 	// Output: true
 }

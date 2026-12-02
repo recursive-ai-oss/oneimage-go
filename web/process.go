@@ -243,7 +243,7 @@ func (p *Processor) render(ctx context.Context, data []byte, c Commands) ([]byte
 	case "webp":
 		eopts = &oneimage.WebPOptions{Quality: c.Quality}
 	}
-	encOpts := []oneimage.EncodeOption{oneimage.WithEncodeLimits(lim)}
+	encOpts := []oneimage.EncodeOption{oneimage.WithLimits(lim)}
 	if p.registry != nil {
 		encOpts = append(encOpts, oneimage.WithEncodeRegistry(p.registry))
 	}

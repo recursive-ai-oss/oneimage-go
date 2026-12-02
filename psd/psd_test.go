@@ -11,9 +11,11 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 
 	"recursiveai.org/go/oneimage"
+	"recursiveai.org/go/oneimage/layers"
 	"recursiveai.org/go/oneimage/psd"
 )
 
@@ -26,9 +28,9 @@ func solid(w, h int, c color.NRGBA) *image.NRGBA {
 }
 
 // sampleDoc builds a document that touches most of what the format models.
-func sampleDoc(t testing.TB) *oneimage.Document {
+func sampleDoc(t testing.TB) *layers.Document {
 	t.Helper()
-	doc, err := oneimage.NewDocument(48, 40, oneimage.DocumentOptions{})
+	doc, err := layers.NewDocument(48, 40, layers.DocumentOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -46,20 +48,20 @@ func sampleDoc(t testing.TB) *oneimage.Document {
 	must(err)
 	must(box.SetOpacity(204.0 / 255))
 	must(box.SetBlendMode(oneimage.BlendMultiply))
-	mask, err := oneimage.NewLayerMask(image.Rect(10, 8, 30, 24), true)
+	mask, err := layers.NewLayerMask(image.Rect(10, 8, 30, 24), true)
 	must(err)
 	mask.SetFeather(2)
 	mask.SetDensity(192.0 / 255)
 	must(box.SetMask(mask))
-	shadow := oneimage.NewDropShadow()
+	shadow := layers.NewDropShadow()
 	shadow.Size, shadow.Spread, shadow.Distance = 5, 0.5, 4
-	overlay := oneimage.NewColorOverlay()
+	overlay := layers.NewColorOverlay()
 	overlay.Color = color.NRGBA{B: 255, A: 255}
 	overlay.Opacity = 0.5
-	grad := oneimage.NewGradientOverlay(oneimage.NewGradientFill(oneimage.EffectGradient{
-		Colors: []oneimage.GradientColorStop{{Location: 0, Midpoint: 0.5, Color: color.NRGBA{A: 255}}, {Location: 1, Midpoint: 0.5, Color: color.NRGBA{R: 255, G: 255, B: 255, A: 255}}},
+	grad := layers.NewGradientOverlay(layers.NewGradientFill(layers.EffectGradient{
+		Colors: []layers.GradientColorStop{{Location: 0, Midpoint: 0.5, Color: color.NRGBA{A: 255}}, {Location: 1, Midpoint: 0.5, Color: color.NRGBA{R: 255, G: 255, B: 255, A: 255}}},
 	}))
-	must(box.SetStyle(&oneimage.LayerStyle{Effects: []oneimage.LayerEffect{shadow, overlay, grad}}))
+	must(box.SetStyle(&layers.LayerStyle{Effects: []layers.LayerEffect{shadow, overlay, grad}}))
 	doc.Root().Add(box)
 
 	grp := doc.NewGroup("group", true)
@@ -74,12 +76,12 @@ func sampleDoc(t testing.TB) *oneimage.Document {
 	return doc
 }
 
-func describe(t testing.TB, d *oneimage.Document) string {
+func describe(t testing.TB, d *layers.Document) string {
 	t.Helper()
 	return fmt.Sprintf("%v", d.Describe())
 }
 
-func renderBytes(t testing.TB, d *oneimage.Document) []byte {
+func renderBytes(t testing.TB, d *layers.Document) []byte {
 	t.Helper()
 	pm, err := d.RenderRegion(d.Bounds())
 	if err != nil {
@@ -94,7 +96,7 @@ func TestRoundTripSampleDocument(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f, err := psd.Load(first)
+	f, err := psd.Parse(first)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -108,7 +110,7 @@ func TestRoundTripSampleDocument(t *testing.T) {
 	if !bytes.Equal(first, second) {
 		t.Fatalf("second write differs: %d bytes against %d", len(second), len(first))
 	}
-	g, err := psd.Load(second)
+	g, err := psd.Parse(second)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -137,7 +139,7 @@ func TestRoundTripKitFiles(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		f, err := psd.Load(data)
+		f, err := psd.Parse(data)
 		if err != nil {
 			t.Logf("%s: refused: %v", p, err)
 			continue
@@ -147,7 +149,7 @@ func TestRoundTripKitFiles(t *testing.T) {
 			t.Logf("%s: not written: %v", p, err)
 			continue
 		}
-		g, err := psd.Load(w1)
+		g, err := psd.Parse(w1)
 		if err != nil {
 			t.Errorf("%s: written file does not read: %v", p, err)
 			continue
@@ -174,7 +176,7 @@ func TestSourceProfileOnlyForCMYKAndLab(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	g, err := psd.Load(data)
+	g, err := psd.Parse(data)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -184,9 +186,9 @@ func TestSourceProfileOnlyForCMYKAndLab(t *testing.T) {
 }
 
 func TestMaskFeatherIsGaussian(t *testing.T) {
-	doc, _ := oneimage.NewDocument(64, 1, oneimage.DocumentOptions{})
+	doc, _ := layers.NewDocument(64, 1, layers.DocumentOptions{})
 	l, _ := doc.NewPixelLayerFromImage("l", solid(64, 1, color.NRGBA{A: 255}), 0, 0)
-	m, _ := oneimage.NewLayerMask(image.Rect(0, 0, 64, 1), false)
+	m, _ := layers.NewLayerMask(image.Rect(0, 0, 64, 1), false)
 	m.Edit(func(p *oneimage.Pixmap) error {
 		for x := 32; x < 64; x++ {
 			p.Pix8[x] = 255
@@ -223,12 +225,12 @@ func TestMaskFeatherIsGaussian(t *testing.T) {
 }
 
 func TestSpreadGrowsBeforeBlur(t *testing.T) {
-	doc, _ := oneimage.NewDocument(64, 64, oneimage.DocumentOptions{})
+	doc, _ := layers.NewDocument(64, 64, layers.DocumentOptions{})
 	l, _ := doc.NewPixelLayerFromImage("l", solid(16, 16, color.NRGBA{A: 255}), 24, 24)
-	s := oneimage.NewDropShadow()
+	s := layers.NewDropShadow()
 	s.Distance, s.Size, s.Spread, s.Opacity = 0, 6, 1, 1
 	s.Color = color.NRGBA{A: 255}
-	l.SetStyle(&oneimage.LayerStyle{Effects: []oneimage.LayerEffect{s}})
+	l.SetStyle(&layers.LayerStyle{Effects: []layers.LayerEffect{s}})
 	doc.Root().Add(l)
 	pm, _ := doc.RenderRegion(doc.Bounds())
 	// along the middle row, left of the shape: half strength lies size
@@ -241,13 +243,13 @@ func TestSpreadGrowsBeforeBlur(t *testing.T) {
 }
 
 func TestColourOverlayKeepsAlphaOnce(t *testing.T) {
-	doc, _ := oneimage.NewDocument(4, 1, oneimage.DocumentOptions{})
+	doc, _ := layers.NewDocument(4, 1, layers.DocumentOptions{})
 	bg, _ := doc.NewPixelLayerFromImage("bg", solid(4, 1, color.NRGBA{R: 200, G: 200, B: 200, A: 255}), 0, 0)
 	half := solid(4, 1, color.NRGBA{R: 255, A: 128})
 	l, _ := doc.NewPixelLayerFromImage("l", half, 0, 0)
-	o := oneimage.NewColorOverlay()
+	o := layers.NewColorOverlay()
 	o.Color = color.NRGBA{B: 255, A: 255}
-	l.SetStyle(&oneimage.LayerStyle{Effects: []oneimage.LayerEffect{o}})
+	l.SetStyle(&layers.LayerStyle{Effects: []layers.LayerEffect{o}})
 	doc.Root().Add(bg)
 	doc.Root().Add(l)
 	pm, _ := doc.RenderRegion(doc.Bounds())
@@ -260,13 +262,13 @@ func TestColourOverlayKeepsAlphaOnce(t *testing.T) {
 }
 
 func TestLevelsAndCurvesWriteAndReadBack(t *testing.T) {
-	doc, _ := oneimage.NewDocument(8, 8, oneimage.DocumentOptions{})
+	doc, _ := layers.NewDocument(8, 8, layers.DocumentOptions{})
 	bg, _ := doc.NewPixelLayerFromImage("bg", solid(8, 8, color.NRGBA{R: 90, G: 120, B: 200, A: 255}), 0, 0)
 	doc.Root().Add(bg)
 	ops := []oneimage.Op{
 		oneimage.Levels(10.0/255, 240.0/255, 1.5, 0, 1, oneimage.WithChannel(oneimage.ChannelRed)),
 		oneimage.Levels(0, 1, 0.8, 5.0/255, 250.0/255),
-		oneimage.Curves([]oneimage.PointF{{X: 0, Y: 0}, {X: 64.0 / 255, Y: 40.0 / 255}, {X: 1, Y: 1}}, oneimage.WithCurveInterpolation(oneimage.CurveNatural)),
+		oneimage.Curves([]oneimage.Vec2{{X: 0, Y: 0}, {X: 64.0 / 255, Y: 40.0 / 255}, {X: 1, Y: 1}}, oneimage.WithCurveInterpolation(oneimage.CurveNatural)),
 	}
 	for i, op := range ops {
 		l, err := doc.NewAdjustmentLayer(fmt.Sprint("adj", i), op)
@@ -279,7 +281,7 @@ func TestLevelsAndCurvesWriteAndReadBack(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f, err := psd.Load(first)
+	f, err := psd.Parse(first)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -293,12 +295,12 @@ func TestLevelsAndCurvesWriteAndReadBack(t *testing.T) {
 }
 
 func TestPatternIDIsWritten(t *testing.T) {
-	doc, _ := oneimage.NewDocument(8, 8, oneimage.DocumentOptions{})
+	doc, _ := layers.NewDocument(8, 8, layers.DocumentOptions{})
 	l, _ := doc.NewPixelLayerFromImage("l", solid(8, 8, color.NRGBA{A: 255}), 0, 0)
-	pat := oneimage.EffectPattern{ID: "6b1c0f5e-0d45-4d0e-9b6a-0a0c0d0e0f10", Width: 2, Height: 2,
+	pat := layers.EffectPattern{ID: "6b1c0f5e-0d45-4d0e-9b6a-0a0c0d0e0f10", Width: 2, Height: 2,
 		RGBA: []uint8{255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 9, 9, 9, 255}}
-	o := oneimage.NewPatternOverlay(pat)
-	l.SetStyle(&oneimage.LayerStyle{Effects: []oneimage.LayerEffect{o}})
+	o := layers.NewPatternOverlay(pat)
+	l.SetStyle(&layers.LayerStyle{Effects: []layers.LayerEffect{o}})
 	doc.Root().Add(l)
 	data, err := psd.FromDocument(doc).Bytes()
 	if err != nil {
@@ -307,12 +309,12 @@ func TestPatternIDIsWritten(t *testing.T) {
 	if !bytes.Contains(data, []byte(pat.ID)) {
 		t.Fatal("the pattern identifier is not in the file")
 	}
-	f, err := psd.Load(data)
+	f, err := psd.Parse(data)
 	if err != nil {
 		t.Fatal(err)
 	}
 	got, _ := f.Document().FindLayer("l")
-	po, _ := got.Style().Effects[0].(*oneimage.PatternOverlay)
+	po, _ := got.Style().Effects[0].(*layers.PatternOverlay)
 	if po == nil || po.Fill.Pattern.ID != pat.ID {
 		t.Fatalf("pattern identifier lost: %+v", po)
 	}
@@ -326,24 +328,58 @@ func TestContextCancelled(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if _, err := psd.Load(data, psd.WithContext(ctx)); !errors.Is(err, context.Canceled) {
+	if _, err := psd.ParseContext(ctx, data); !errors.Is(err, context.Canceled) {
 		t.Fatalf("Load: %v", err)
 	}
-	if _, err := psd.Read(bytes.NewReader(data), psd.WithContext(ctx)); !errors.Is(err, context.Canceled) {
+	if _, err := psd.ReadContext(ctx, bytes.NewReader(data)); !errors.Is(err, context.Canceled) {
 		t.Fatalf("Read: %v", err)
 	}
-	if _, err := f.Bytes(psd.WithWriteContext(ctx)); !errors.Is(err, context.Canceled) {
+	if _, err := f.BytesContext(ctx); !errors.Is(err, context.Canceled) {
 		t.Fatalf("Bytes: %v", err)
 	}
-	if err := f.Save(io.Discard, psd.WithWriteContext(ctx)); !errors.Is(err, context.Canceled) {
+	if err := f.SaveContext(ctx, io.Discard); !errors.Is(err, context.Canceled) {
 		t.Fatalf("Save: %v", err)
 	}
 	// A live context changes nothing.
-	live, err := f.Bytes(psd.WithWriteContext(context.Background()))
+	live, err := f.BytesContext(context.Background())
 	if err != nil || !bytes.Equal(live, data) {
 		t.Fatalf("live context changed the output: %v", err)
 	}
-	if _, err := psd.Load(data, psd.WithContext(context.Background())); err != nil {
+	if _, err := psd.ParseContext(context.Background(), data); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// The registered decoder gets the caller's context (the work bound is the
+// number of checks it made).
+func TestDecodeContextStopsRegisteredDecoder(t *testing.T) {
+	data, err := psd.FromDocument(sampleDoc(t)).Bytes()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := &tripCtx{Context: context.Background()}
+	ctx.n.Store(0)
+	_, err = oneimage.DecodeBytesContext(ctx, data)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("got %v, want context.Canceled", err)
+	}
+	if got := ctx.calls.Load(); got > 6 {
+		t.Errorf("%d checks after cancellation: the decode ran on", got)
+	}
+	if _, err := oneimage.DecodeBytesContext(context.Background(), data); err != nil {
+		t.Errorf("a live context must not change the result: %v", err)
+	}
+}
+
+type tripCtx struct {
+	context.Context
+	n     atomic.Int64
+	calls atomic.Int64
+}
+
+func (c *tripCtx) Err() error {
+	if c.calls.Add(1) > c.n.Load() {
+		return context.Canceled
+	}
+	return nil
 }

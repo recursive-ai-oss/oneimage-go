@@ -134,14 +134,14 @@ func (webpEncoder) Encode(w io.Writer, img *Image, opts any) error {
 	}
 	enc := &webpEnc{par: img.par, o: o, quality: quality, effort: effort, exact: exact, fstrength: fstrength}
 
-	// Frames as straight RGBA.
+	// Frames as NRGBA.
 	var frames []*Pixmap
 	for i := range img.Frames {
 		pm := FromImage(img.Frames[i].Image)
 		if pm == nil {
 			return fmt.Errorf("%w: frame %d has no pixels", ErrOperation, i)
 		}
-		q, err := pm.Convert(RGBA8)
+		q, err := pm.Convert(NRGBA8)
 		if err != nil {
 			return err
 		}

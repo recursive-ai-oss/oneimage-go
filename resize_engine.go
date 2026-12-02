@@ -1,6 +1,7 @@
 package oneimage
 
 import (
+	"context"
 	"encoding/binary"
 	"image"
 	"math"
@@ -477,7 +478,7 @@ func resizeKernelFilter(f Filter, shrink bool) resample.Filter {
 }
 
 // resizePixmap scales p to nw x nh. The caller has checked the sizes.
-func resizePixmap(par int, p *Pixmap, nw, nh int, filter Filter, linear bool) (*Pixmap, error) {
+func resizePixmap(ctx context.Context, par int, p *Pixmap, nw, nh int, filter Filter, linear bool) (*Pixmap, error) {
 	sw, sh := p.Rect.Dx(), p.Rect.Dy()
 	if sw == nw && sh == nh {
 		return p, nil
@@ -493,7 +494,7 @@ func resizePixmap(par int, p *Pixmap, nw, nh int, filter Filter, linear bool) (*
 	if filter == FilterNearest {
 		out = resizeNearest(src, nw, nh)
 	} else {
-		out = resizeSeparable(par, src, nw, nh, hf, vf, newResizeSpec(src.Format, linear))
+		out = resizeSeparable(ctx, par, src, nw, nh, hf, vf, newResizeSpec(src.Format, linear))
 	}
 	if converted {
 		return out.Convert(p.Format)
@@ -528,7 +529,7 @@ func resizeNearestRows[T uint8 | uint16 | float32](out *Pixmap, nh, ch int, xt, 
 	}
 }
 
-func resizeSeparable(par int, src *Pixmap, nw, nh int, hf, vf resample.Filter, s resizeSpec) *Pixmap {
+func resizeSeparable(ctx context.Context, par int, src *Pixmap, nw, nh int, hf, vf resample.Filter, s resizeSpec) *Pixmap {
 	sw, sh := src.Rect.Dx(), src.Rect.Dy()
 	nc := s.nc
 	// Large reductions first average whole blocks of floor(ratio/2) samples
@@ -606,6 +607,11 @@ func resizeSeparable(par int, src *Pixmap, nw, nh int, hf, vf resample.Filter, s
 			}
 		}
 		for y := lo; y < hi; y++ {
+			// Stop between rows once the call is cancelled; the caller sees
+			// ctx.Err() and drops the partial result.
+			if ctx != nil && y&15 == 0 && ctx.Err() != nil {
+				return
+			}
 			if vt == nil {
 				// No vertical resampling: output row y is reduced row y.
 				if ht == nil {

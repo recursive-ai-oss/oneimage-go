@@ -1,6 +1,7 @@
 package oneimage
 
 import (
+	"context"
 	"fmt"
 	"io"
 )
@@ -17,9 +18,18 @@ import (
 // asked to, so a large photograph is never fully decoded; the result then
 // differs from decode-then-resize by rounding only. Options read: [WithFilter],
 // [WithFit], [WithAnchor], [WithUpscale], [WithLinear], [WithBackground] and
-// [WithOpLimits], whose limits also bound the decode.
+// [WithLimits], whose limits also bound the decode.
 func Thumbnail(r io.Reader, width, height int, opts ...OpOption) (*Image, error) {
+	return ThumbnailContext(context.Background(), r, width, height, opts...)
+}
+
+// ThumbnailContext is [Thumbnail] that stops when ctx is cancelled or its
+// deadline passes, returning ctx.Err(). The context is checked while the input
+// is read, passed to the decoder ([DecodeRequest.Context]) and checked between
+// the frames and blocks of rows of the scaling.
+func ThumbnailContext(ctx context.Context, r io.Reader, width, height int, opts ...OpOption) (*Image, error) {
 	c := newOpConfig(opts)
+	c.ctx = ctxOrNil(ctx)
 	if width < 0 || height < 0 || (width == 0 && height == 0) {
 		return nil, fmt.Errorf("%w: thumbnail needs a width or a height", ErrOperation)
 	}
@@ -40,9 +50,9 @@ func thumbnailData(data []byte, width, height int, c *opConfig) (*Image, error) 
 	}
 	dec := &decodeConfig{}
 	dec.req.Limits = c.limits
-	if c.par != 0 {
-		dec.req.Limits.Parallelism = c.par
-	}
+	dec.par = c.par
+	dec.req.Parallelism = workersFor(c.par)
+	dec.req.Limits.par = dec.req.Parallelism
 	scale := 1
 	var srcW, srcH int
 	if f, ok := Detect(data); ok && f.Decoder != nil && f.Decoder.Capabilities()&CapScale != 0 && c.fit == FitContain {
@@ -55,6 +65,10 @@ func thumbnailData(data []byte, width, height int, c *opConfig) (*Image, error) 
 		dec.req.ScaleDenominator = scale
 	}
 	dec.ctx = c.ctx
+	dec.req.Context = c.ctx
+	if dec.req.Context == nil {
+		dec.req.Context = context.Background()
+	}
 	img, err := decodeBytes(data, dec)
 	if err != nil {
 		return nil, err
@@ -77,7 +91,7 @@ func thumbnailData(data []byte, width, height int, c *opConfig) (*Image, error) 
 		if err != nil {
 			return nil, err
 		}
-		op = Resize(tw, th, WithFit(FitStretch), WithFilter(c.filter), WithLinear(!c.stored), WithOpLimits(c.limits), WithOpParallelism(c.par))
+		op = Resize(tw, th, WithFit(FitStretch), WithFilter(c.filter), WithLinear(!c.stored), WithLimits(c.limits), WithParallelism(c.par))
 	} else {
 		op = &resizeOp{name: "thumbnail", w: width, h: height, cfg: c}
 	}

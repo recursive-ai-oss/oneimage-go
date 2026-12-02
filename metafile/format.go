@@ -1,6 +1,7 @@
 package metafile
 
 import (
+	"context"
 	"image"
 	"math"
 
@@ -55,7 +56,8 @@ func (d decoder) Identify(data []byte, lim oneimage.Limits) (oneimage.Info, erro
 }
 
 func (d decoder) Decode(data []byte, req *oneimage.DecodeRequest) (*oneimage.Image, error) {
-	doc, err := Parse(data, WithLimits(d.limits(req.Limits)))
+	ctx := reqContext(req)
+	doc, err := ParseContext(ctx, data, WithLimits(d.limits(req.Limits)))
 	if err != nil {
 		return nil, err
 	}
@@ -63,9 +65,18 @@ func (d decoder) Decode(data []byte, req *oneimage.DecodeRequest) (*oneimage.Ima
 	if req.RenderSize != (image.Point{}) {
 		opts = append(opts, WithRenderSize(req.RenderSize.X, req.RenderSize.Y))
 	}
-	pm, err := doc.Render(opts...)
+	pm, err := doc.RenderContext(ctx, opts...)
 	if err != nil {
 		return nil, err
 	}
 	return &oneimage.Image{Format: d.name, Frames: []oneimage.Frame{{Image: pm}}}, nil
+}
+
+// reqContext returns the request's context, or context.Background() for a
+// request without one.
+func reqContext(req *oneimage.DecodeRequest) context.Context {
+	if req != nil && req.Context != nil {
+		return req.Context
+	}
+	return context.Background()
 }

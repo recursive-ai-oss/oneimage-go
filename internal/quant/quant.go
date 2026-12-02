@@ -25,7 +25,7 @@ func cellKey(r, g, b, a uint8) int {
 
 // Palette is the result of Build.
 type Palette struct {
-	// Colors are straight-alpha RGBA entries. When the source had fully
+	// Colors are NRGBA entries. When the source had fully
 	// transparent pixels, the entry at Transparent is (0, 0, 0, 0).
 	Colors [][4]uint8
 	// Transparent is the index of the fully transparent entry, or -1.

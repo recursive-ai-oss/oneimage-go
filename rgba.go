@@ -7,7 +7,7 @@ import (
 
 func errNoPixels() error { return fmt.Errorf("%w: frame without pixels", ErrOperation) }
 
-// straightRGBA returns the pixels of img as tight straight-alpha RGBA bytes
+// straightRGBA returns the pixels of img as tight NRGBA bytes
 // (4 per pixel, no row padding), sharing the pixels' memory when they already
 // have that layout. Any gray, RGB or palette image is accepted; CMYK and Lab
 // are not (colour conversion needs a profile).
@@ -20,11 +20,11 @@ func straightRGBA(img image.Image) (pix []uint8, w, h int, err error) {
 	if f := p.Format; f.Sample == Uint8 && f.Model == RGB && f.Alpha == AlphaPremultiplied && opaque8(p) {
 		// Equal bytes under both alpha labels when nothing is transparent.
 		v := *p
-		v.Format = RGBA8
+		v.Format = NRGBA8
 		q = &v
 	} else {
 		var err error
-		if q, err = p.Convert(RGBA8); err != nil {
+		if q, err = p.Convert(NRGBA8); err != nil {
 			return nil, 0, 0, err
 		}
 	}

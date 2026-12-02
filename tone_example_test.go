@@ -9,7 +9,7 @@ import (
 )
 
 func toneExampleImage() *oneimage.Image {
-	p := oneimage.NewPixmap(image.Rect(0, 0, 4, 4), oneimage.RGBA8)
+	p := oneimage.NewPixmap(image.Rect(0, 0, 4, 4), oneimage.NRGBA8)
 	for y := 0; y < 4; y++ {
 		for x := 0; x < 4; x++ {
 			p.Set(x, y, color.NRGBA{R: uint8(60 * x), G: uint8(60 * y), B: 100, A: 255})
@@ -38,7 +38,7 @@ func ExampleLevels() {
 }
 
 func ExampleCurves() {
-	out, _ := oneimage.Apply(toneExampleImage(), oneimage.Curves([]oneimage.PointF{{X: 0, Y: 0}, {X: 1, Y: 0.5}}))
+	out, _ := oneimage.Apply(toneExampleImage(), oneimage.Curves([]oneimage.Vec2{{X: 0, Y: 0}, {X: 1, Y: 0.5}}))
 	fmt.Println(out.At(1, 0))
 	// Output: {30 0 50 255}
 }
@@ -102,7 +102,7 @@ func ExampleMedian() {
 }
 
 func ExampleComposite() {
-	ov := oneimage.NewPixmap(image.Rect(0, 0, 2, 2), oneimage.RGBA8)
+	ov := oneimage.NewPixmap(image.Rect(0, 0, 2, 2), oneimage.NRGBA8)
 	for i := range ov.Pix8 {
 		ov.Pix8[i] = 255
 	}

@@ -9,12 +9,12 @@ import (
 )
 
 // Palette reduction operations: Quantize chooses a palette, Dither maps to
-// one you give. Both return an 8-bit RGBA (or RGB) image whose pixels are
+// one you give. Both return an 8-bit NRGBA (or RGB) image whose pixels are
 // palette colours.
 
-// dopRGBA returns frame p as tight 8-bit straight RGBA.
+// dopRGBA returns frame p as tight 8-bit NRGBA.
 func dopRGBA(p *Pixmap) ([]uint8, int, int, error) {
-	q, err := p.Convert(RGBA8)
+	q, err := p.Convert(NRGBA8)
 	if err != nil {
 		return nil, 0, 0, err
 	}
@@ -29,7 +29,7 @@ func dopRGBA(p *Pixmap) ([]uint8, int, int, error) {
 func dopPixmap(pix []uint8, w, h int, alpha bool) *Pixmap {
 	f := RGB8
 	if alpha {
-		f = RGBA8
+		f = NRGBA8
 	}
 	out := NewPixmap(image.Rect(0, 0, w, h), f)
 	for y := 0; y < h; y++ {
@@ -57,7 +57,7 @@ type quantizeOp struct {
 // whether partial transparency is kept in the palette (default) or snapped
 // to opaque or transparent. [WithDither] (default [DitherNone]) spreads the
 // colour error. An image that already has no more distinct colours than
-// asked for keeps its pixels. The result is 8-bit RGBA.
+// asked for keeps its pixels. The result is 8-bit NRGBA.
 func Quantize(colors int, opts ...OpOption) Op {
 	return &quantizeOp{colors: colors, cfg: newOpConfig(opts)}
 }
@@ -172,7 +172,7 @@ func dopPalette(cols []color.Color) [][4]uint8 {
 // means the 8 by 8 matrix. Error diffusion takes palettes of at most 256
 // colours and chooses by RGB distance; its strength is fixed, and a scale of
 // 0 turns every dither into nearest-colour mapping ([WithDitherScale]). The
-// result is 8-bit RGB, or RGBA when the image or a palette colour has alpha.
+// result is 8-bit RGB, or NRGBA when the image or a palette colour has alpha.
 func DitherToPalette(palette []color.Color, d Dither, opts ...OpOption) Op {
 	cfg := newOpConfig(opts)
 	if d == DitherDefault {

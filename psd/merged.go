@@ -3,6 +3,7 @@ package psd
 import (
 	"encoding/binary"
 	"math"
+	"runtime"
 	"sync"
 
 	"recursiveai.org/go/oneimage"
@@ -259,7 +260,7 @@ func interleave(planes [][]byte, w, h, depth int, f oneimage.PixelFormat, fill [
 	return pm
 }
 
-// pixmap builds the raster. With rgba set the result is always RGBA at the
+// pixmap builds the raster. With rgba set the result is always NRGBA at the
 // sample depth (the layer model's formats); otherwise it is the smallest
 // gray or RGB format that holds the content. unmatte removes the white
 // matte Photoshop blends a merged image's transparency with.
@@ -300,7 +301,7 @@ func (s *samples) pixmap(rgba, unmatte bool) (*oneimage.Pixmap, error) {
 	case !hasAlpha:
 		f = map[int]oneimage.PixelFormat{8: oneimage.RGB8, 16: oneimage.RGB16, 32: oneimage.RGBF32}[d]
 	default:
-		f = map[int]oneimage.PixelFormat{8: oneimage.RGBA8, 16: oneimage.RGBA16, 32: oneimage.RGBAF32}[d]
+		f = map[int]oneimage.PixelFormat{8: oneimage.NRGBA8, 16: oneimage.NRGBA16, 32: oneimage.NRGBAF32}[d]
 	}
 	fill := []float32{0, 0, 0, 1}
 	if len(all) <= 2 {
@@ -370,6 +371,7 @@ func unmatteWhite(pm *oneimage.Pixmap, colors int) {
 func decodePlanes(par, n int, big bool, fn func(i int) ([]byte, error)) ([][]byte, error) {
 	out := make([][]byte, n)
 	errs := make([]error, n)
+	par = parWorkers(par)
 	if !big || n < 2 || par == 1 {
 		for i := range out {
 			if out[i], errs[i] = fn(i); errs[i] != nil {
@@ -423,4 +425,17 @@ func convertDepth(p []byte, from, to, n int) []byte {
 		}
 	}
 	return out
+}
+
+// parWorkers turns a per-call cap into a goroutine count: positive values are
+// used as given, 0 is the process-wide setting and a negative value is
+// runtime.GOMAXPROCS.
+func parWorkers(n int) int {
+	switch {
+	case n > 0:
+		return n
+	case n < 0:
+		return runtime.GOMAXPROCS(0)
+	}
+	return oneimage.Parallelism()
 }

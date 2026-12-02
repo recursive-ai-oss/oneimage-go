@@ -11,7 +11,7 @@
 // program that draws on its own (a PDF writer, an SVG exporter) walks the
 // commands with [Document.All] or [Document.Play].
 //
-// [Document.Render] draws the commands into an RGBA8 pixmap at any size on
+// [Document.Render] draws the commands into an NRGBA8 pixmap at any size on
 // the oneimage drawing engine. Importing this package also registers the
 // "emf" and "wmf" formats with oneimage, so [oneimage.Decode] reads them at
 // their natural size; [EMFFormat] and [WMFFormat] register a configured

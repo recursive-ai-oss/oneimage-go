@@ -58,7 +58,7 @@ func WithFonts(f Fonts) RenderOption { return func(c *renderConfig) { c.fonts = 
 
 const maxRenderSide = 1 << 14
 
-// Render draws the document into a new RGBA8 pixmap. Drawing that cannot be
+// Render draws the document into a new NRGBA8 pixmap. Drawing that cannot be
 // carried out (a non-finite coordinate, a singular transform, a shape too large
 // for the drawing engine) draws nothing and the walk goes on.
 func (d *Document) Render(opts ...RenderOption) (*oneimage.Pixmap, error) {
@@ -79,7 +79,7 @@ func (d *Document) RenderContext(ctx context.Context, opts ...RenderOption) (*on
 	if c.w < 1 || c.h < 1 || c.w > maxRenderSide || c.h > maxRenderSide || int64(c.w)*int64(c.h) > 1<<27 {
 		return nil, &oneimage.LimitError{Format: "metafile", Limit: "render size", Value: int64(c.w) * int64(c.h), Max: 1 << 27}
 	}
-	r := &renderer{pm: oneimage.NewPixmap(image.Rect(0, 0, c.w, c.h), oneimage.RGBA8), cfg: &c, fonts: newFontResolver(c.fonts)}
+	r := &renderer{pm: oneimage.NewPixmap(image.Rect(0, 0, c.w, c.h), oneimage.NRGBA8), cfg: &c, fonts: newFontResolver(c.fonts)}
 	if c.bg != nil {
 		_ = r.pm.ClearColor(*c.bg)
 	}
@@ -387,7 +387,7 @@ func nrgbaOf(img *Image) *image.NRGBA {
 }
 
 func dibImage(d *DIB, alpha bool) *image.NRGBA {
-	return &image.NRGBA{Pix: d.RGBA(alpha), Stride: 4 * d.Width, Rect: image.Rect(0, 0, d.Width, d.Height)}
+	return &image.NRGBA{Pix: d.NRGBA(alpha), Stride: 4 * d.Width, Rect: image.Rect(0, 0, d.Width, d.Height)}
 }
 
 // brush turns a command's brush into a drawing brush. m maps the brush's own

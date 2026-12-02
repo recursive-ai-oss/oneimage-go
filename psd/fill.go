@@ -8,13 +8,14 @@ import (
 	"image/color"
 
 	"recursiveai.org/go/oneimage"
+	"recursiveai.org/go/oneimage/layers"
 )
 
 // parsePatterns reads the patterns of a Patt, Pat2 or Pat3 block (the
 // specification's pattern structure: a version, an image mode, a Unicode
 // name, the Pascal-string id and a virtual memory array list), RGB or gray at
 // 8 or 16 bits with raw or run-length channels.
-func parsePatterns(d []byte, out map[string]*oneimage.EffectPattern) {
+func parsePatterns(d []byte, out map[string]*layers.EffectPattern) {
 	r := &reader{d: d}
 	for r.left() >= 4 && r.err == nil {
 		n := int64(r.u32())
@@ -34,7 +35,7 @@ func parsePatterns(d []byte, out map[string]*oneimage.EffectPattern) {
 	}
 }
 
-func parsePattern(d []byte) (string, *oneimage.EffectPattern) {
+func parsePattern(d []byte) (string, *layers.EffectPattern) {
 	r := &reader{d: d}
 	if r.u32() != 1 {
 		return "", nil
@@ -117,7 +118,7 @@ func parsePattern(d []byte) (string, *oneimage.EffectPattern) {
 	if len(planes) < want {
 		return "", nil
 	}
-	pat := &oneimage.EffectPattern{ID: id, Width: w, Height: h, RGBA: make([]uint8, w*h*4)}
+	pat := &layers.EffectPattern{ID: id, Width: w, Height: h, RGBA: make([]uint8, w*h*4)}
 	for i := 0; i < w*h; i++ {
 		if want == 3 {
 			pat.RGBA[i*4], pat.RGBA[i*4+1], pat.RGBA[i*4+2] = planes[0][i], planes[1][i], planes[2][i]
@@ -130,7 +131,7 @@ func parsePattern(d []byte) (string, *oneimage.EffectPattern) {
 }
 
 func (f *File) loadPatterns(p *parsed, c *readConfig) {
-	m := map[string]*oneimage.EffectPattern{}
+	m := map[string]*layers.EffectPattern{}
 	scan := func(bs []Block) {
 		for _, b := range bs {
 			if b.Key == "Patt" || b.Key == "Pat2" || b.Key == "Pat3" {
@@ -145,11 +146,11 @@ func (f *File) loadPatterns(p *parsed, c *readConfig) {
 	f.patterns = m
 }
 
-func (f *File) patternMap() map[string]*oneimage.EffectPattern { return f.patterns }
+func (f *File) patternMap() map[string]*layers.EffectPattern { return f.patterns }
 
 // gradientFill draws a GdFl or PtFl layer from its settings; nil falls back
 // to the stored pixels.
-func (f *File) gradientFill(rec *rawLayer, p *parsed, c *readConfig, prof *oneimage.Profile) *oneimage.FillLayer {
+func (f *File) gradientFill(rec *rawLayer, p *parsed, c *readConfig, prof *oneimage.Profile) *layers.FillLayer {
 	b := rec.block("GdFl")
 	if b == nil {
 		b = rec.block("PtFl")
@@ -186,7 +187,7 @@ func (f *File) gradientFill(rec *rawLayer, p *parsed, c *readConfig, prof *oneim
 		if !gf.AlignWithLayer {
 			box = doc
 		}
-		brush = &oneimage.GradientFillBrush{Fill: *gf, Box: box}
+		brush = &layers.GradientFillBrush{Fill: *gf, Box: box}
 	} else {
 		sr := &styleReader{patterns: f.patterns}
 		pf := sr.readPatternFill(n)
@@ -198,7 +199,7 @@ func (f *File) gradientFill(rec *rawLayer, p *parsed, c *readConfig, prof *oneim
 		if shape {
 			pf.LinkWithLayer, origin = true, image.Pt(box.Min.X+1, box.Min.Y)
 		}
-		brush = &oneimage.PatternFillBrush{Fill: *pf, Origin: origin}
+		brush = &layers.PatternFillBrush{Fill: *pf, Origin: origin}
 	}
 	brush = f.storedColours(rec, p, c, prof, brush)
 	fl, err := f.doc.NewFillLayer(f.layerName(rec), brush)
@@ -264,11 +265,11 @@ func (b *storedColourBrush) FillRow(x, y int, rgba []float32) {
 
 // patternItem registers a pattern to be written and adds the descriptor
 // items that name it.
-func (f *File) patternItem(pf *oneimage.PatternFill, l *itemList) (*dnode, error) {
+func (f *File) patternItem(pf *layers.PatternFill, l *itemList) (*dnode, error) {
 	id := patternID(&pf.Pattern)
 	name := "Pattern"
 	if f.newPatterns == nil {
-		f.newPatterns = map[string]*oneimage.EffectPattern{}
+		f.newPatterns = map[string]*layers.EffectPattern{}
 	}
 	if _, ok := f.newPatterns[id]; !ok {
 		f.newPatterns[id] = &pf.Pattern
@@ -282,7 +283,7 @@ func (f *File) patternItem(pf *oneimage.PatternFill, l *itemList) (*dnode, error
 }
 
 // patternID names a pattern by its ID, or when it has none by its pixels, in the UUID layout Photoshop uses.
-func patternID(p *oneimage.EffectPattern) string {
+func patternID(p *layers.EffectPattern) string {
 	if p.ID != "" {
 		return p.ID
 	}
@@ -294,7 +295,7 @@ func patternID(p *oneimage.EffectPattern) string {
 }
 
 // patternBlock encodes patterns as one Patt block.
-func patternBlock(ids []string, pats map[string]*oneimage.EffectPattern) []byte {
+func patternBlock(ids []string, pats map[string]*layers.EffectPattern) []byte {
 	be := binary.BigEndian
 	var out []byte
 	for _, id := range ids {
@@ -353,7 +354,7 @@ func rectBytes(t, l, b, r int) []byte {
 
 // fillBlocks writes a fill layer's settings block when its brush is not the
 // one read from the file.
-func (f *File) fillBlocks(l *oneimage.FillLayer, st *layerState) ([]override, error) {
+func (f *File) fillBlocks(l *layers.FillLayer, st *layerState) ([]override, error) {
 	if st != nil && st.fillBrush != nil && st.fillBrush == l.Brush() {
 		return nil, nil
 	}
@@ -377,12 +378,12 @@ func (f *File) fillBlocks(l *oneimage.FillLayer, st *layerState) ([]override, er
 		c, _ := b.SolidColor()
 		d := dObjc("null", "Clr ", dColor255(c))
 		return append(drop("SoCo"), override{key: "SoCo", data: enc(d)}), nil
-	case *oneimage.GradientFillBrush:
+	case *layers.GradientFillBrush:
 		var il itemList
 		dGradientFill(b.Fill, &il)
 		il.add("Dthr", dBool(false))
 		return append(drop("GdFl"), override{key: "GdFl", data: enc(dObjc("null", il.kv...))}), nil
-	case *oneimage.PatternFillBrush:
+	case *layers.PatternFillBrush:
 		var il itemList
 		pf := b.Fill
 		if _, err := f.patternItem(&pf, &il); err != nil {

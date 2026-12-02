@@ -8,6 +8,7 @@ import (
 	"reflect"
 
 	"recursiveai.org/go/oneimage"
+	"recursiveai.org/go/oneimage/layers"
 )
 
 // Blend mode enumerations of descriptors (type BlnM).
@@ -44,12 +45,12 @@ func readColor(n *dnode, def color.NRGBA) (color.NRGBA, bool) {
 	return descColor(n)
 }
 
-func readContour(n *dnode) oneimage.EffectContour {
+func readContour(n *dnode) layers.EffectContour {
 	crv := n.get("TrnS").get("Crv ")
 	if crv == nil || len(crv.list) < 2 {
 		return nil
 	}
-	var out oneimage.EffectContour
+	var out layers.EffectContour
 	prev := math.Inf(-1)
 	for _, p := range crv.list {
 		x, y := p.get("Hrzn").numOr(0)/255, p.get("Vrtc").numOr(0)/255
@@ -68,9 +69,9 @@ func readContour(n *dnode) oneimage.EffectContour {
 // styleReader reads the effects descriptor of one layer.
 type styleReader struct {
 	globalAngle *float64
-	patterns    map[string]*oneimage.EffectPattern
+	patterns    map[string]*layers.EffectPattern
 	approx, bad int
-	effects     []oneimage.LayerEffect
+	effects     []layers.LayerEffect
 	maxEffects  int
 }
 
@@ -81,7 +82,7 @@ func (s *styleReader) angle(n *dnode) float64 {
 	return n.get("lagl").numOr(120)
 }
 
-func (s *styleReader) add(e oneimage.LayerEffect) {
+func (s *styleReader) add(e layers.LayerEffect) {
 	if len(s.effects) >= s.maxEffects {
 		s.bad++
 		return
@@ -90,7 +91,7 @@ func (s *styleReader) add(e oneimage.LayerEffect) {
 }
 
 // common reads the shared items; ok is false when the effect cannot be drawn.
-func (s *styleReader) common(n *dnode, ec *oneimage.EffectCommon) bool {
+func (s *styleReader) common(n *dnode, ec *layers.EffectCommon) bool {
 	ok := true
 	var b bool
 	ec.Blend, b = readBlend(n.get("Md  "), ec.Blend)
@@ -120,7 +121,7 @@ func (s *styleReader) readEffects(key string, n *dnode) {
 	pct := func(v *dnode, def float64) float64 { return min(max(v.numOr(def*100)/100, 0), 1) }
 	switch key {
 	case "DrSh", "dropShadowMulti":
-		e := oneimage.NewDropShadow()
+		e := layers.NewDropShadow()
 		e.Contour = readContour(n)
 		if !s.common(n, &e.EffectCommon) {
 			s.bad++
@@ -131,7 +132,7 @@ func (s *styleReader) readEffects(key string, n *dnode) {
 		e.KnockedOut = n.get("layerConceals").boolOr(true)
 		s.add(e)
 	case "IrSh", "innerShadowMulti":
-		e := oneimage.NewInnerShadow()
+		e := layers.NewInnerShadow()
 		e.Contour = readContour(n)
 		if !s.common(n, &e.EffectCommon) {
 			s.bad++
@@ -141,14 +142,14 @@ func (s *styleReader) readEffects(key string, n *dnode) {
 		e.Size, e.Choke = min(max(n.get("blur").numOr(5), 0), 250), pct(n.get("Ckmt"), 0)
 		s.add(e)
 	case "OrGl", "IrGl":
-		var ec oneimage.EffectCommon
+		var ec layers.EffectCommon
 		if key == "OrGl" {
-			ec = oneimage.NewOuterGlow().EffectCommon
+			ec = layers.NewOuterGlow().EffectCommon
 		} else {
-			ec = oneimage.NewInnerGlow().EffectCommon
+			ec = layers.NewInnerGlow().EffectCommon
 		}
 		ok := s.common(n, &ec)
-		var grad *oneimage.EffectGradient
+		var grad *layers.EffectGradient
 		if g := n.get("Grad"); g != nil {
 			var gok bool
 			grad, gok = readGradient(g)
@@ -161,13 +162,13 @@ func (s *styleReader) readEffects(key string, n *dnode) {
 		size := min(max(n.get("blur").numOr(5), 0), 250)
 		rng := pct(n.get("Inpr"), 1)
 		if key == "OrGl" {
-			e := oneimage.NewOuterGlow()
+			e := layers.NewOuterGlow()
 			e.EffectCommon, e.Size, e.Spread, e.Range, e.Gradient = ec, size, pct(n.get("Ckmt"), 0), rng, grad
 			e.Contour = readContour(n)
 			s.add(e)
 			return
 		}
-		e := oneimage.NewInnerGlow()
+		e := layers.NewInnerGlow()
 		e.EffectCommon, e.Size, e.Choke, e.Range, e.Gradient = ec, size, pct(n.get("Ckmt"), 0), rng, grad
 		if n.get("glwS").enum() == "SrcC" {
 			e.Source = "center"
@@ -175,14 +176,14 @@ func (s *styleReader) readEffects(key string, n *dnode) {
 		e.Contour = readContour(n)
 		s.add(e)
 	case "SoFi", "solidFillMulti":
-		e := &oneimage.ColorOverlay{EffectCommon: oneimage.EffectCommon{Opacity: 1, Color: color.NRGBA{A: 255}}}
+		e := &layers.ColorOverlay{EffectCommon: layers.EffectCommon{Opacity: 1, Color: color.NRGBA{A: 255}}}
 		if !s.common(n, &e.EffectCommon) {
 			s.bad++
 			return
 		}
 		s.add(e)
 	case "FrFX", "frameFXMulti":
-		e := oneimage.NewStroke()
+		e := layers.NewStroke()
 		ok := s.common(n, &e.EffectCommon)
 		e.Size = min(max(n.get("Sz  ").numOr(3), 0), 250)
 		switch n.get("Styl").enum() {
@@ -208,7 +209,7 @@ func (s *styleReader) readEffects(key string, n *dnode) {
 		s.add(e)
 	case "GrFl":
 		gf, ok := readGradientFill(n)
-		e := &oneimage.GradientOverlay{EffectCommon: oneimage.EffectCommon{Opacity: 1, Color: color.NRGBA{A: 255}}}
+		e := &layers.GradientOverlay{EffectCommon: layers.EffectCommon{Opacity: 1, Color: color.NRGBA{A: 255}}}
 		ok = s.common(n, &e.EffectCommon) && ok
 		if !ok || gf == nil {
 			s.bad++
@@ -217,7 +218,7 @@ func (s *styleReader) readEffects(key string, n *dnode) {
 		e.Fill = *gf
 		s.add(e)
 	case "patternFill":
-		e := &oneimage.PatternOverlay{EffectCommon: oneimage.EffectCommon{Opacity: 1, Color: color.NRGBA{A: 255}}}
+		e := &layers.PatternOverlay{EffectCommon: layers.EffectCommon{Opacity: 1, Color: color.NRGBA{A: 255}}}
 		ok := s.common(n, &e.EffectCommon)
 		pf := s.readPatternFill(n)
 		if !ok || pf == nil {
@@ -227,7 +228,7 @@ func (s *styleReader) readEffects(key string, n *dnode) {
 		e.Fill = *pf
 		s.add(e)
 	case "ChFX":
-		e := oneimage.NewSatin()
+		e := layers.NewSatin()
 		e.Contour = readContour(n)
 		if !s.common(n, &e.EffectCommon) {
 			s.bad++
@@ -242,7 +243,7 @@ func (s *styleReader) readEffects(key string, n *dnode) {
 }
 
 func (s *styleReader) readBevel(n *dnode) {
-	e := oneimage.NewBevelEmboss()
+	e := layers.NewBevelEmboss()
 	var ok, b bool
 	ok = true
 	e.HighlightBlend, b = readBlend(n.get("hglM"), e.HighlightBlend)
@@ -287,25 +288,25 @@ func (s *styleReader) readBevel(n *dnode) {
 	s.add(e)
 }
 
-func (s *styleReader) readPatternFill(n *dnode) *oneimage.PatternFill {
+func (s *styleReader) readPatternFill(n *dnode) *layers.PatternFill {
 	p := n.get("Ptrn")
 	id := p.get("Idnt").str()
 	pat := s.patterns[id]
 	if pat == nil {
 		return nil
 	}
-	pf := &oneimage.PatternFill{Pattern: *pat, Scale: min(max(n.get("Scl ").numOr(100)/100, 0.01), 10), LinkWithLayer: n.get("Algn").boolOr(true)}
+	pf := &layers.PatternFill{Pattern: *pat, Scale: min(max(n.get("Scl ").numOr(100)/100, 0.01), 10), LinkWithLayer: n.get("Algn").boolOr(true)}
 	if ph := n.get("phase"); ph != nil {
 		pf.PhaseX, pf.PhaseY = ph.get("Hrzn").numOr(0), ph.get("Vrtc").numOr(0)
 	}
 	return pf
 }
 
-func readGradient(g *dnode) (*oneimage.EffectGradient, bool) {
+func readGradient(g *dnode) (*layers.EffectGradient, bool) {
 	if g.get("GrdF").enum() == "ClNs" || g.get("Clrs") == nil {
 		return nil, false
 	}
-	eg := &oneimage.EffectGradient{Smoothness: min(max(g.get("Intr").numOr(4096)/4096, 0), 1)}
+	eg := &layers.EffectGradient{Smoothness: min(max(g.get("Intr").numOr(4096)/4096, 0), 1)}
 	for _, st := range g.get("Clrs").list {
 		if st.get("Type").enum() != "UsrS" && st.get("Type") != nil {
 			return nil, false
@@ -314,12 +315,12 @@ func readGradient(g *dnode) (*oneimage.EffectGradient, bool) {
 		if !ok {
 			return nil, false
 		}
-		eg.Colors = append(eg.Colors, oneimage.GradientColorStop{Location: min(max(st.get("Lctn").numOr(0)/4096, 0), 1),
+		eg.Colors = append(eg.Colors, layers.GradientColorStop{Location: min(max(st.get("Lctn").numOr(0)/4096, 0), 1),
 			Midpoint: min(max(st.get("Mdpn").numOr(50)/100, 0), 1), Color: c})
 	}
 	if t := g.get("Trns"); t != nil {
 		for _, st := range t.list {
-			eg.Opacities = append(eg.Opacities, oneimage.GradientOpacityStop{Location: min(max(st.get("Lctn").numOr(0)/4096, 0), 1),
+			eg.Opacities = append(eg.Opacities, layers.GradientOpacityStop{Location: min(max(st.get("Lctn").numOr(0)/4096, 0), 1),
 				Midpoint: min(max(st.get("Mdpn").numOr(50)/100, 0), 1), Opacity: min(max(st.get("Opct").numOr(100)/100, 0), 1)})
 		}
 	}
@@ -329,10 +330,10 @@ func readGradient(g *dnode) (*oneimage.EffectGradient, bool) {
 	return eg, true
 }
 
-var gradTypes = map[string]oneimage.GradientFillStyle{"Lnr ": oneimage.GradientLinear, "Rdl ": oneimage.GradientRadial,
-	"Angl": oneimage.GradientAngle, "Rflc": oneimage.GradientReflected, "Dmnd": oneimage.GradientDiamond, "ShpB": oneimage.GradientBurst}
+var gradTypes = map[string]layers.GradientFillStyle{"Lnr ": layers.GradientLinear, "Rdl ": layers.GradientRadial,
+	"Angl": layers.GradientAngle, "Rflc": layers.GradientReflected, "Dmnd": layers.GradientDiamond, "ShpB": layers.GradientBurst}
 
-func readGradientFill(n *dnode) (*oneimage.GradientFill, bool) {
+func readGradientFill(n *dnode) (*layers.GradientFill, bool) {
 	g := n.get("Grad")
 	if g == nil {
 		return nil, false
@@ -341,7 +342,7 @@ func readGradientFill(n *dnode) (*oneimage.GradientFill, bool) {
 	if !ok {
 		return nil, false
 	}
-	gf := oneimage.NewGradientFill(*eg)
+	gf := layers.NewGradientFill(*eg)
 	if st, ok := gradTypes[n.get("Type").enum()]; ok {
 		gf.Style = st
 	}
@@ -380,7 +381,7 @@ func (f *File) globalAngle() *float64 {
 }
 
 // readStyle reads the layer effects into the layer's style.
-func (f *File) readStyle(l oneimage.Layer, rec *rawLayer, p *parsed, c *readConfig, st *layerState) {
+func (f *File) readStyle(l layers.Layer, rec *rawLayer, p *parsed, c *readConfig, st *layerState) {
 	b := effectsBlock(rec.blocks)
 	if b == nil || len(b.Data) < 8 {
 		return
@@ -403,7 +404,7 @@ func (f *File) readStyle(l oneimage.Layer, rec *rawLayer, p *parsed, c *readConf
 	if len(sr.effects) == 0 {
 		return
 	}
-	style := &oneimage.LayerStyle{Effects: sr.effects}
+	style := &layers.LayerStyle{Effects: sr.effects}
 	if err := l.SetStyle(style); err != nil {
 		st.EffectsNotDrawn += len(sr.effects)
 		return
@@ -413,7 +414,7 @@ func (f *File) readStyle(l oneimage.Layer, rec *rawLayer, p *parsed, c *readConf
 	for _, it := range root.items {
 		sr2.readEffects(it.key, it.val)
 	}
-	st.styleRead = &oneimage.LayerStyle{Effects: sr2.effects}
+	st.styleRead = &layers.LayerStyle{Effects: sr2.effects}
 }
 
 func (f *File) finishStyles(c *readConfig) error { return nil }
@@ -424,7 +425,7 @@ func dColor(c color.NRGBA) *dnode {
 	return dObjc("RGBC", "Rd  ", dDoub(float64(c.R)), "Grn ", dDoub(float64(c.G)), "Bl  ", dDoub(float64(c.B)))
 }
 
-func dContour(c oneimage.EffectContour) *dnode {
+func dContour(c layers.EffectContour) *dnode {
 	pts := []*dnode{}
 	if len(c) == 0 {
 		pts = append(pts, dObjc("CrPt", "Hrzn", dDoub(0), "Vrtc", dDoub(0)), dObjc("CrPt", "Hrzn", dDoub(255), "Vrtc", dDoub(255)))
@@ -450,13 +451,13 @@ type itemList struct{ kv []any }
 
 func (l *itemList) add(k string, v *dnode) { l.kv = append(l.kv, k, v) }
 
-func effHead(e *oneimage.EffectCommon, l *itemList) {
+func effHead(e *layers.EffectCommon, l *itemList) {
 	l.add("enab", dBool(!e.Disabled))
 	l.add("present", dBool(true))
 	l.add("showInDialog", dBool(true))
 }
 
-func dGradient(g oneimage.EffectGradient) *dnode {
+func dGradient(g layers.EffectGradient) *dnode {
 	var cs, ts []*dnode
 	for _, s := range g.Colors {
 		cs = append(cs, dObjc("Clrt", "Clr ", dColor(s.Color), "Type", dEnum("Clry", "UsrS"), "Lctn", dLong(int64(math.Round(s.Location*4096))), "Mdpn", dLong(int64(math.Round(s.Midpoint*100)))))
@@ -469,7 +470,7 @@ func dGradient(g oneimage.EffectGradient) *dnode {
 		"Clrs", dList(cs...), "Trns", dList(ts...))
 }
 
-func gradTypeKey(s oneimage.GradientFillStyle) string {
+func gradTypeKey(s layers.GradientFillStyle) string {
 	for k, v := range gradTypes {
 		if v == s {
 			return k
@@ -478,7 +479,7 @@ func gradTypeKey(s oneimage.GradientFillStyle) string {
 	return "Lnr "
 }
 
-func dGradientFill(gf oneimage.GradientFill, l *itemList) {
+func dGradientFill(gf layers.GradientFill, l *itemList) {
 	l.add("Grad", dGradient(gf.Gradient))
 	l.add("Angl", dUnit("#Ang", gf.Angle))
 	l.add("Type", dEnum("GrdT", gradTypeKey(gf.Style)))
@@ -491,12 +492,12 @@ func dGradientFill(gf oneimage.GradientFill, l *itemList) {
 }
 
 // effectItem returns the root key and descriptor of one model effect.
-func (f *File) effectItem(e oneimage.LayerEffect, many bool) (key string, n *dnode, err error) {
+func (f *File) effectItem(e layers.LayerEffect, many bool) (key string, n *dnode, err error) {
 	var l itemList
 	ec := e.(interface{ EffectKind() string })
 	_ = ec
 	switch v := e.(type) {
-	case *oneimage.DropShadow:
+	case *layers.DropShadow:
 		effHead(&v.EffectCommon, &l)
 		l.add("Md  ", dBlend(v.Blend))
 		l.add("Clr ", dColor(v.Color))
@@ -511,7 +512,7 @@ func (f *File) effectItem(e oneimage.LayerEffect, many bool) (key string, n *dno
 		l.add("TrnS", dContour(v.Contour))
 		l.add("layerConceals", dBool(v.KnockedOut))
 		return "DrSh", dObjc("DrSh", l.kv...), nil
-	case *oneimage.InnerShadow:
+	case *layers.InnerShadow:
 		effHead(&v.EffectCommon, &l)
 		l.add("Md  ", dBlend(v.Blend))
 		l.add("Clr ", dColor(v.Color))
@@ -525,7 +526,7 @@ func (f *File) effectItem(e oneimage.LayerEffect, many bool) (key string, n *dno
 		l.add("AntA", dBool(false))
 		l.add("TrnS", dContour(v.Contour))
 		return "IrSh", dObjc("IrSh", l.kv...), nil
-	case *oneimage.OuterGlow:
+	case *layers.OuterGlow:
 		effHead(&v.EffectCommon, &l)
 		l.add("Md  ", dBlend(v.Blend))
 		if v.Gradient != nil {
@@ -542,7 +543,7 @@ func (f *File) effectItem(e oneimage.LayerEffect, many bool) (key string, n *dno
 		l.add("Inpr", pct(v.Range))
 		l.add("TrnS", dContour(v.Contour))
 		return "OrGl", dObjc("OrGl", l.kv...), nil
-	case *oneimage.InnerGlow:
+	case *layers.InnerGlow:
 		effHead(&v.EffectCommon, &l)
 		l.add("Md  ", dBlend(v.Blend))
 		if v.Gradient != nil {
@@ -564,13 +565,13 @@ func (f *File) effectItem(e oneimage.LayerEffect, many bool) (key string, n *dno
 		l.add("glwS", dEnum("IGSr", src))
 		l.add("TrnS", dContour(v.Contour))
 		return "IrGl", dObjc("IrGl", l.kv...), nil
-	case *oneimage.ColorOverlay:
+	case *layers.ColorOverlay:
 		effHead(&v.EffectCommon, &l)
 		l.add("Md  ", dBlend(v.Blend))
 		l.add("Clr ", dColor(v.Color))
 		l.add("Opct", pct(v.Opacity))
 		return "SoFi", dObjc("SoFi", l.kv...), nil
-	case *oneimage.Stroke:
+	case *layers.Stroke:
 		effHead(&v.EffectCommon, &l)
 		pos := map[string]string{"outside": "OutF", "inside": "InsF", "center": "CtrF"}[v.Position]
 		paint := "SClr"
@@ -597,13 +598,13 @@ func (f *File) effectItem(e oneimage.LayerEffect, many bool) (key string, n *dno
 			l.add("Clr ", dColor(v.Color))
 		}
 		return "FrFX", dObjc("FrFX", l.kv...), nil
-	case *oneimage.GradientOverlay:
+	case *layers.GradientOverlay:
 		effHead(&v.EffectCommon, &l)
 		l.add("Md  ", dBlend(v.Blend))
 		l.add("Opct", pct(v.Opacity))
 		dGradientFill(v.Fill, &l)
 		return "GrFl", dObjc("GrFl", l.kv...), nil
-	case *oneimage.PatternOverlay:
+	case *layers.PatternOverlay:
 		effHead(&v.EffectCommon, &l)
 		l.add("Md  ", dBlend(v.Blend))
 		l.add("Opct", pct(v.Opacity))
@@ -611,7 +612,7 @@ func (f *File) effectItem(e oneimage.LayerEffect, many bool) (key string, n *dno
 			return "", nil, err
 		}
 		return "patternFill", dObjc("patternFill", l.kv...), nil
-	case *oneimage.Satin:
+	case *layers.Satin:
 		effHead(&v.EffectCommon, &l)
 		l.add("Md  ", dBlend(v.Blend))
 		l.add("Clr ", dColor(v.Color))
@@ -623,7 +624,7 @@ func (f *File) effectItem(e oneimage.LayerEffect, many bool) (key string, n *dno
 		l.add("blur", pxl(v.Size))
 		l.add("MpgS", dContour(v.Contour))
 		return "ChFX", dObjc("ChFX", l.kv...), nil
-	case *oneimage.BevelEmboss:
+	case *layers.BevelEmboss:
 		effHead(&v.EffectCommon, &l)
 		l.add("hglM", dBlend(v.HighlightBlend))
 		l.add("hglC", dColor(v.HighlightColor))
@@ -669,7 +670,7 @@ var modelKeys = map[string]bool{"DrSh": true, "dropShadowMulti": true, "IrSh": t
 
 // styleOverrides turns the layer's style into effects blocks when it is not
 // the style read from the file.
-func (f *File) styleOverrides(l oneimage.Layer, st *layerState) []override {
+func (f *File) styleOverrides(l layers.Layer, st *layerState) []override {
 	cur := l.Style()
 	if st != nil && reflect.DeepEqual(cur, st.styleRead) {
 		return nil

@@ -18,7 +18,7 @@ func TestStrokeLongDashedLine(t *testing.T) {
 	}
 	pen := SolidPen(color.NRGBA{255, 0, 0, 255}, 2)
 	pen.dash = []float64{3, 3}
-	p := NewPixmap(image.Rect(0, 0, 24, 8), RGBA8)
+	p := NewPixmap(image.Rect(0, 0, 24, 8), NRGBA8)
 	if err := p.StrokePath(pen, path); err != nil {
 		t.Fatal(err)
 	}

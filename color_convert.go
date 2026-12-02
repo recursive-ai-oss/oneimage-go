@@ -16,7 +16,7 @@ func iccIsUnsupportedLUT(err error) bool { return errors.Is(err, icc.ErrUnsuppor
 // ColorOption adjusts a colour conversion. The defaults are relative
 // colorimetric intent with black point compensation, as an editing
 // application's "convert to profile" does.
-type ColorOption func(*colorConfig)
+type ColorOption interface{ applyColor(*colorConfig) }
 
 type colorConfig struct {
 	intent RenderingIntent
@@ -25,21 +25,20 @@ type colorConfig struct {
 }
 
 // WithIntent selects the rendering intent (default [RelativeColorimetric]).
-func WithIntent(i RenderingIntent) ColorOption { return func(c *colorConfig) { c.intent = i } }
+func WithIntent(i RenderingIntent) ColorOption {
+	return colorOptFunc(func(c *colorConfig) { c.intent = i })
+}
 
 // WithBlackPointCompensation turns black point compensation on or off
 // (default on). It has no effect for [AbsoluteColorimetric].
-func WithBlackPointCompensation(on bool) ColorOption { return func(c *colorConfig) { c.bpc = on } }
-
-// WithColorParallelism caps the goroutines the pixel conversions of the
-// transform use at n (0 keeps the process-wide setting, see
-// [SetParallelism]). The converted pixels are identical for every n.
-func WithColorParallelism(n int) ColorOption { return func(c *colorConfig) { c.par = n } }
+func WithBlackPointCompensation(on bool) ColorOption {
+	return colorOptFunc(func(c *colorConfig) { c.bpc = on })
+}
 
 func newColorConfig(opts []ColorOption) colorConfig {
 	c := colorConfig{intent: RelativeColorimetric, bpc: true}
 	for _, o := range opts {
-		o(&c)
+		o.applyColor(&c)
 	}
 	return c
 }

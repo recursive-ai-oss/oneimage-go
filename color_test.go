@@ -62,20 +62,20 @@ func TestMatrixConversion(t *testing.T) {
 }
 
 func TestConvertKeepsAlpha(t *testing.T) {
-	src := colorTestPix8(oneimage.RGBA8, 2, 1, 255, 0, 0, 77, 10, 20, 30, 0)
+	src := colorTestPix8(oneimage.NRGBA8, 2, 1, 255, 0, 0, 77, 10, 20, 30, 0)
 	q, err := src.ConvertColor(nil, oneimage.DisplayP3())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if q.Format != oneimage.RGBA8 || q.Pix8[3] != 77 || q.Pix8[7] != 0 {
+	if q.Format != oneimage.NRGBA8 || q.Pix8[3] != 77 || q.Pix8[7] != 0 {
 		t.Errorf("alpha changed: %v %v", q.Format, q.Pix8)
 	}
 	// Premultiplied pixels convert as their straight colour and stay premultiplied.
-	pm := colorTestPix8(oneimage.RGBA8Premul, 1, 1, 50, 0, 0, 100)
-	st := colorTestPix8(oneimage.RGBA8, 1, 1, 128, 0, 0, 100)
+	pm := colorTestPix8(oneimage.RGBA8, 1, 1, 50, 0, 0, 100)
+	st := colorTestPix8(oneimage.NRGBA8, 1, 1, 128, 0, 0, 100)
 	a, _ := pm.ConvertColor(nil, oneimage.DisplayP3())
 	b, _ := st.ConvertColor(nil, oneimage.DisplayP3())
-	if a.Format != oneimage.RGBA8Premul || math.Abs(float64(a.Pix8[0])-float64(b.Pix8[0])*100/255) > 1.5 {
+	if a.Format != oneimage.RGBA8 || math.Abs(float64(a.Pix8[0])-float64(b.Pix8[0])*100/255) > 1.5 {
 		t.Errorf("premultiplied: %v vs %v", a.Pix8, b.Pix8)
 	}
 }
