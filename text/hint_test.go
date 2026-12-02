@@ -87,7 +87,7 @@ func TestHintingSurvivesGarbagePrograms(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		f, _ := fam.Font(12, Regular)
+		f, _ := fam.Font(12, StyleRegular)
 		if _, err := Outline("Hxog", &Options{Font: f, Hinting: HintingStandard}); err != nil {
 			t.Errorf("%s: %v", tag, err)
 		}

@@ -3,12 +3,19 @@ package text
 import "recursiveai.org/go/oneimage"
 
 // Size is a width and height in pixels.
-type Size struct{ Width, Height float64 }
+type Size struct {
+	// Width and Height are in pixels.
+	Width, Height float64
+}
 
 // Box is a box in pixels: its top-left corner and size. The standard library has
 // no float rectangle (image.Rectangle is integer), and a text box is naturally
 // corner plus size rather than two corners, so text has its own.
-type Box struct{ X, Y, Width, Height float64 }
+type Box struct {
+	// X and Y are the top-left corner and Width and Height the size, in pixels
+	// with y down.
+	X, Y, Width, Height float64
+}
 
 // HorizontalAlignment places the text block horizontally on the origin: the
 // block's left edge, centre or right edge. It ignores the text direction.
@@ -31,17 +38,18 @@ const (
 	AlignBottom
 )
 
-// TextAlignment aligns each line inside the block. Start and End follow the
+// Alignment aligns each line inside the block. AlignStart and AlignEnd follow the
 // paragraph direction: the start of a right-to-left paragraph is its right
 // edge. Centre and End use the slack against the wrapping length, or against
 // the widest line when there is none.
-type TextAlignment uint8
+type Alignment uint8
 
-// Text alignments.
+// Line alignments. AlignLineCenter is not AlignCenter, which places the whole
+// block ([HorizontalAlignment]).
 const (
-	TextStart TextAlignment = iota
-	TextCenter
-	TextEnd
+	AlignStart Alignment = iota
+	AlignLineCenter
+	AlignEnd
 )
 
 // Justification stretches lines to the wrapping length. Every line with
@@ -149,12 +157,16 @@ const (
 // Feature is an OpenType feature setting: a four-letter tag and a value. Value
 // 0 switches the feature off, 1 on, larger values pick alternates.
 type Feature struct {
-	Tag   string
+	// Tag is the four-letter feature tag ("liga", "smcp").
+	Tag string
+	// Value is 0 for off, 1 for on, or the alternate to pick.
 	Value uint32
 }
 
-// FeatureOn and FeatureOff are the settings for one tag.
-func FeatureOn(tag string) Feature  { return Feature{tag, 1} }
+// FeatureOn is the setting that switches the feature with the given tag on.
+func FeatureOn(tag string) Feature { return Feature{tag, 1} }
+
+// FeatureOff is the setting that switches the feature with the given tag off.
 func FeatureOff(tag string) Feature { return Feature{tag, 0} }
 
 // Attributes shift and scale a run.
@@ -184,15 +196,20 @@ const (
 // exclusive) its own look. Where runs overlap, the last one in the list wins
 // for each character.
 type Run struct {
+	// Start and End are the byte range of the run in the text, End exclusive.
 	Start, End int
 	// Font replaces Options.Font for the run (any family, style or size).
-	Font        *Font
-	Attributes  Attributes
+	Font *Font
+	// Attributes shift and scale the run; the default is none.
+	Attributes Attributes
+	// Decorations are the lines drawn with the run; the default is none.
 	Decorations Decorations
 	// Brush and Pen replace the paint of the draw call for the run's glyphs
-	// and for the decorations drawn as filled rectangles.
+	// and for the decorations drawn as filled rectangles; nil keeps the
+	// call's own.
 	Brush oneimage.Brush
-	Pen   *oneimage.Pen
+	// Pen outlines the run's glyphs; see Brush.
+	Pen *oneimage.Pen
 	// UnderlinePen, StrikeoutPen and OverlinePen stroke that decoration as a
 	// line with the pen (its width is the thickness) instead of filling a
 	// rectangle.
@@ -204,7 +221,12 @@ const NoTab = -1
 
 // Options say how a text is laid out. The zero value of every field except
 // Font is a usable default; Font is required.
+//
+// [Measure], [Draw] and the other layout calls read Options while they run and
+// keep nothing of it afterwards, so one value can be changed and reused between
+// calls; it must not change during one.
 type Options struct {
+	// Font is the font of the text, at its own size in points. Required.
 	Font *Font
 	// Origin is where the block is placed; see the alignments.
 	Origin oneimage.Vec2
@@ -219,21 +241,30 @@ type Options struct {
 	// TabWidth is how many space widths a tab advances. Zero means 4 (the
 	// zero value is the default); a negative value, conventionally [NoTab],
 	// makes tabs advance by nothing.
-	TabWidth            float64
+	TabWidth float64
+	// HorizontalAlignment places the block on Origin; the default is AlignLeft.
 	HorizontalAlignment HorizontalAlignment
-	VerticalAlignment   VerticalAlignment
-	TextAlignment       TextAlignment
-	Justification       Justification
-	WordBreaking        WordBreaking
-	Direction           Direction
-	LayoutMode          LayoutMode
-	Kerning             Kerning
+	// VerticalAlignment places the block on Origin; the default is AlignTop.
+	VerticalAlignment VerticalAlignment
+	// Alignment aligns each line in the block; the default is AlignStart.
+	Alignment Alignment
+	// Justification stretches lines to WrappingLength; the default is none.
+	Justification Justification
+	// WordBreaking decides where wrapped lines end; the default is BreakStandard.
+	WordBreaking WordBreaking
+	// Direction is the base direction of paragraphs; the default is DirectionAuto.
+	Direction Direction
+	// LayoutMode chooses lines or columns; the default is HorizontalTopBottom.
+	LayoutMode LayoutMode
+	// Kerning switches the font's kern feature; the default is KerningNormal.
+	Kerning Kerning
 	// Features are applied in order on top of the script's defaults; later
 	// settings of a tag replace earlier ones. An explicit "kern" wins over Kerning.
 	Features []Feature
 	// Language is a BCP 47 tag ("tr") or an OpenType language tag in capitals.
 	Language string
-	Hinting  Hinting
+	// Hinting selects grid fitting of drawn outlines; the default is none.
+	Hinting Hinting
 	// ColorFonts defaults to painting COLR glyphs; layout and outlines ignore it.
 	ColorFonts ColorFonts
 	// Palette selects the CPAL palette; an index past the last one selects 0.
@@ -284,9 +315,11 @@ type Metrics struct {
 	// times the pitch; it does not depend on origin or alignment.
 	Advance Size
 	// Bounds is the ink: exact curve extents, positioned.
-	Bounds    Box
+	Bounds Box
+	// LineCount is the number of lines (or columns) laid out.
 	LineCount int
-	Lines     []LineMetrics
+	// Lines holds the metrics of each line, in order; len(Lines) == LineCount.
+	Lines []LineMetrics
 }
 
 // CharacterBox is the box of one character (grapheme cluster, or the
@@ -294,11 +327,14 @@ type Metrics struct {
 type CharacterBox struct {
 	// Index is the byte offset of the cluster's first code point and
 	// CodePoint that code point.
-	Index     int
+	Index int
+	// CodePoint is the first code point of the cluster.
 	CodePoint rune
-	Line      int
+	// Line is the zero-based index of the line (or column) holding the cluster.
+	Line int
 	// Bounds is the advance box (pen position by line pitch) and Ink the box
 	// of the glyph outlines, zero when there are none.
 	Bounds Box
-	Ink    Box
+	// Ink is the box of the glyph outlines; see Bounds.
+	Ink Box
 }

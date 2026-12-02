@@ -39,7 +39,7 @@ func loadTestFont(t testing.TB, path string, size float64) *Font {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f, err := fam.Font(size, Regular)
+	f, err := fam.Font(size, StyleRegular)
 	if err != nil {
 		t.Fatal(err)
 	}

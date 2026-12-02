@@ -1011,14 +1011,14 @@ func (fr *fontResolver) font(spec FontSpec, size float64) *text.Font {
 	if fam == nil || !(size > 0) || size > 1e5 {
 		return nil
 	}
-	style := text.Regular
+	style := text.StyleRegular
 	switch {
 	case spec.Weight >= 600 && spec.Italic:
-		style = text.BoldItalic
+		style = text.StyleBoldItalic
 	case spec.Weight >= 600:
-		style = text.Bold
+		style = text.StyleBold
 	case spec.Italic:
-		style = text.Italic
+		style = text.StyleItalic
 	}
 	f, err := fam.Font(size, style)
 	if err != nil {

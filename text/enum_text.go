@@ -90,32 +90,32 @@ func (v *VerticalAlignment) UnmarshalText(text []byte) error {
 	return nil
 }
 
-var textAlignmentNames = [...]string{"start", "center", "end"}
+var alignmentNames = [...]string{"start", "center", "end"}
 
-// String returns the lower-case name, or TextAlignment(n) for an unknown value.
-func (v TextAlignment) String() string {
-	if int(v) < len(textAlignmentNames) {
-		return textAlignmentNames[v]
+// String returns the lower-case name, or Alignment(n) for an unknown value.
+func (v Alignment) String() string {
+	if int(v) < len(alignmentNames) {
+		return alignmentNames[v]
 	}
-	return "TextAlignment(" + strconv.Itoa(int(v)) + ")"
+	return "Alignment(" + strconv.Itoa(int(v)) + ")"
 }
 
 // MarshalText implements [encoding.TextMarshaler]. It fails for an unknown
 // value; otherwise it is the name String returns.
-func (v TextAlignment) MarshalText() ([]byte, error) {
+func (v Alignment) MarshalText() ([]byte, error) {
 	b, err := enumtext.Marshal(v.String())
 	if err != nil {
-		return nil, enumMarshalError("TextAlignment", int(v))
+		return nil, enumMarshalError("Alignment", int(v))
 	}
 	return b, nil
 }
 
 // UnmarshalText implements [encoding.TextUnmarshaler]; names are compared
 // ignoring ASCII case.
-func (v *TextAlignment) UnmarshalText(text []byte) error {
-	x, err := enumtext.Parse(text, 255, TextAlignment.String)
+func (v *Alignment) UnmarshalText(text []byte) error {
+	x, err := enumtext.Parse(text, 255, Alignment.String)
 	if err != nil {
-		return enumParseError("TextAlignment", text)
+		return enumParseError("Alignment", text)
 	}
 	*v = x
 	return nil

@@ -33,7 +33,7 @@ func FuzzFont(f *testing.F) {
 		if err != nil {
 			return
 		}
-		font, err := fams[0].Font(14, Regular)
+		font, err := fams[0].Font(14, StyleRegular)
 		if err != nil {
 			return
 		}
@@ -58,7 +58,7 @@ func FuzzHint(f *testing.F) {
 		if err != nil {
 			return
 		}
-		fc := fams[0].pick(Regular)
+		fc := fams[0].pick(StyleRegular)
 		n := min(fc.f.NumGlyphs(), 40)
 		for _, px := range []float64{9, 13.5, 40} {
 			for g := 0; g < n; g++ {
@@ -84,7 +84,7 @@ func FuzzColr(f *testing.F) {
 		if err != nil {
 			continue
 		}
-		fc := fams[0].pick(Regular)
+		fc := fams[0].pick(StyleRegular)
 		f.Add(fc.f.Table(tagCOLR), fc.f.Table(tagCPAL))
 	}
 	f.Fuzz(func(t *testing.T, colr, cpal []byte) {

@@ -430,10 +430,10 @@ func TestFallback(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f, _ := box.Font(20, Regular)
+	f, _ := box.Font(20, StyleRegular)
 	// Find a code point only the fallback maps.
 	var r rune
-	ff, _ := fb.Font(20, Regular)
+	ff, _ := fb.Font(20, StyleRegular)
 	for c := rune(0x21); c < 0x3000 && r == 0; c++ {
 		if ff.HasGlyph(c) && !f.HasGlyph(c) {
 			r = c
