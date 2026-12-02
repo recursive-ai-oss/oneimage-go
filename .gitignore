@@ -1,6 +1,7 @@
 # Allowlist: a new top-level path stays out of the repository until it is listed here.
 /*
 !/.gitignore
+!/.github
 !/README.md
 !/LICENSE-MIT
 !/LICENSE-APACHE
