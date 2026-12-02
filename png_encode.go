@@ -98,7 +98,7 @@ func EncodePNG(w io.Writer, img image.Image, opts *PNGOptions) error {
 	if img == nil {
 		return fmt.Errorf("%w: no image to encode", ErrOperation)
 	}
-	return pngEncoder{}.Encode(w, NewImage(img), opts)
+	return Encode(w, img, pngName, opts)
 }
 
 func (pngEncoder) Encode(w io.Writer, img *Image, opts any) error {

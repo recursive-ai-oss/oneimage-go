@@ -139,7 +139,7 @@ func EncodeJPEG(w io.Writer, img image.Image, opts *JPEGOptions) error {
 	if img == nil {
 		return fmt.Errorf("%w: no image to encode", ErrOperation)
 	}
-	return jpegEncoder{}.Encode(w, NewImage(img), opts)
+	return Encode(w, img, jpegName, opts)
 }
 
 // jpegDecoder reads baseline, extended sequential (8 and 12 bit), progressive
@@ -176,6 +176,7 @@ func (jpegDecoder) Identify(data []byte, lim Limits) (Info, error) {
 	info := Info{
 		Format: jpegName, Width: d.width, Height: d.height, Frames: 1, BitDepth: 8,
 		HasICC: d.icc.complete(), HasExif: d.exif != nil, HasXMP: d.xmp != nil,
+		Metadata: Metadata{ICC: d.icc.assemble(), Exif: d.exif, XMP: d.xmp, IPTC: d.iptc},
 	}
 	if d.prec > 8 {
 		info.BitDepth = 16
@@ -196,7 +197,7 @@ func (jpegDecoder) Decode(data []byte, req *DecodeRequest) (*Image, error) {
 		Format:   jpegName,
 		Frames:   []Frame{{Image: pm}},
 		Details:  &details,
-		Metadata: Metadata{ICC: d.icc.assemble(), Exif: d.exif, XMP: d.xmp},
+		Metadata: Metadata{ICC: d.icc.assemble(), Exif: d.exif, XMP: d.xmp, IPTC: d.iptc},
 	}
 	return img, nil
 }

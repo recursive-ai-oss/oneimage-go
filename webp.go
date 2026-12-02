@@ -366,6 +366,10 @@ func (webpDecoder) Identify(data []byte, lim Limits) (Info, error) {
 		HasExif:  f.hasExif,
 		HasXMP:   f.hasXMP,
 		HasAlpha: f.flags&vp8xAlpha != 0,
+		Metadata: Metadata{ICC: f.icc, Exif: f.exif, XMP: f.xmp},
+	}
+	for i := range f.frames {
+		info.FrameInfo = append(info.FrameInfo, FrameInfo{Width: f.cw, Height: f.ch, Delay: f.frames[i].duration})
 	}
 	for i := range f.frames {
 		if f.frames[i].hasAlpha {

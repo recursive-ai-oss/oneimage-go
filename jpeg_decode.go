@@ -120,6 +120,7 @@ type jpegDec struct {
 	icc      jpegICC
 	exif     []byte
 	xmp      []byte
+	iptc     []byte
 	meta     int64
 	scans    int
 
@@ -323,7 +324,9 @@ func (d *jpegDec) sofSegment(m byte, b []byte) error {
 		return jpegFormatErr("frame without components")
 	}
 	if n > 4 {
-		return jpegUnsupported("more than four JPEG components")
+		// T.81 B.2.2 allows up to 255 components in a frame; no colour model
+		// has more than four, so the count is a bound, not a feature.
+		return &LimitError{Format: jpegName, Limit: "components", Value: int64(n), Max: 4}
 	}
 	if h == 0 || w == 0 {
 		return jpegFormatErr("empty image")
@@ -484,6 +487,15 @@ func (d *jpegDec) app(m byte, b []byte) error {
 				return err
 			}
 			d.icc.segs = append(d.icc.segs, jpegICCSeg{seq: b[12], count: b[13], data: append([]byte(nil), b[14:]...)})
+		}
+	case 0xED:
+		if d.iptc == nil && hasPrefix(b, "Photoshop 3.0\x00") {
+			if ip := jpegIPTC(b[14:]); ip != nil {
+				if err := d.addMeta(len(ip)); err != nil {
+					return err
+				}
+				d.iptc = ip
+			}
 		}
 	case 0xEE:
 		if hasPrefix(b, "Adobe") && len(b) >= 12 && !d.adobe {
