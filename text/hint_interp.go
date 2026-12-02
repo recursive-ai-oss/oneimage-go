@@ -118,7 +118,6 @@ type interp struct {
 	glyph    *hzone
 	zones    [2]*hzone
 	gs       hgs
-	defGS    hgs
 	funcs    []hintFunc
 	idefs    map[int]hintFunc
 	progs    [3][]byte // fpgm, prep, the glyph program
@@ -437,8 +436,6 @@ func hintInsLen(code []byte, ip int) int {
 	}
 	return 1
 }
-
-var errBudget = errors.New("text: font program budget")
 
 // run executes code until it ends. budget is the instruction allowance of this
 // program.
@@ -1034,7 +1031,6 @@ func (it *interp) sround(is45 bool, n int32) {
 		period = 64
 	}
 	if is45 {
-		period = period * 181 / 256 * 2 / 1
 		period = []int32{45, 91, 181, 91}[(n>>6)&3]
 		g.round = rndSuper45
 	} else {

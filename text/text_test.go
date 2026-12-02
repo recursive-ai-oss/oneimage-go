@@ -145,8 +145,6 @@ func (c *colrBuilder) paint(raw ...byte) int {
 	return len(c.b) - len(raw)
 }
 
-func u24(v int) []byte { return []byte{byte(v >> 16), byte(v >> 8), byte(v)} }
-
 // build assembles: header (34 bytes), BaseGlyphList, LayerList, then the
 // paints. Paint offsets given to paint() are relative to the paint area.
 func (c *colrBuilder) build() []byte {

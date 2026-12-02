@@ -36,9 +36,8 @@ type Cluster struct {
 	// HasMissingGlyph reports that a character is drawn as the missing-glyph box.
 	HasMissingGlyph bool
 
-	l  *layout
-	c  *cell
-	up affine64
+	l *layout
+	c *cell
 }
 
 // ShapeRun shapes one run of text in one font and returns its clusters in

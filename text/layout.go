@@ -24,12 +24,11 @@ type style struct {
 }
 
 type placedGlyph struct {
-	gid    onefont.GlyphID
-	face   *face
-	x, y   float64 // offset from the cell's pen in pixels; y up
-	adv    float64
-	vadv   float64
-	origin int // byte offset of the character the glyph came from
+	gid  onefont.GlyphID
+	face *face
+	x, y float64 // offset from the cell's pen in pixels; y up
+	adv  float64
+	vadv float64
 }
 
 type cellKind uint8
@@ -238,8 +237,7 @@ func resolveRuns(text string, runs []Run, starts []int) []int32 {
 	for i := range next {
 		next[i] = int32(i)
 	}
-	var find func(i int32) int32
-	find = func(i int32) int32 {
+	find := func(i int32) int32 {
 		root := i
 		for next[root] != root {
 			root = next[root]

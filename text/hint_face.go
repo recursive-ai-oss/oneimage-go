@@ -37,7 +37,6 @@ type hintFace struct {
 	nStorage   int
 	maxStack   int
 	sizes      map[int64]*hintSize
-	sizeCount  int
 	hasProgram bool
 }
 
