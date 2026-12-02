@@ -107,7 +107,7 @@ func TestColourV1(t *testing.T) {
 	}
 	// The gradient glyph blends its two stops (straight interpolation).
 	p = canvas(t, 200, 150)
-	if err := Draw(p, "B", &Options{Font: f, Origin: oneimage.Vec2{10.5, 10}}, oneimage.SolidBrush(black), nil); err != nil {
+	if err := Draw(p, "B", &Options{Font: f, Origin: oneimage.Vec2{X: 10.5, Y: 10}}, oneimage.SolidBrush(black), nil); err != nil {
 		t.Fatal(err)
 	}
 	if got := pixel(p, 60, 55); !near(got, [3]uint8{128, 100, 0}, 2) {
