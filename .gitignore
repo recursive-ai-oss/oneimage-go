@@ -9,6 +9,7 @@
 !/*.go
 !/internal
 !/svg
+!/web
 !/testdata
 !/bench
 !/tools
