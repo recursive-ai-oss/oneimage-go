@@ -14,5 +14,5 @@ is refused as unsupported on purpose.
 
 Not committed (fetched or copied by the tools, licences unchecked): the T.88
 Annex H example file and four stream excerpts of public US government PDFs from
-the C# repository's test data; `tools/jbig2witness/wrap_file.py` wraps them in
+another library's test data; `tools/jbig2witness/wrap_file.py` wraps them in
 PDFs for the same witnesses.
