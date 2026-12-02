@@ -386,7 +386,9 @@ func dashPolyline(lines []polyline, ln polyline, st Style) ([]polyline, error) {
 	type span struct{ a, b float64 }
 	var spans []span
 	for s := 0.0; s <= total; {
-		if idx%2 == 0 {
+		// a dash that would start at the very end has no length (unless the
+		// pattern itself says zero), so it draws nothing
+		if idx%2 == 0 && (s < total || remain == 0) {
 			spans = append(spans, span{s, math.Min(s+remain, total)})
 			if len(spans) > MaxDashes {
 				return nil, ErrTooLarge

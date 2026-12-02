@@ -7,6 +7,7 @@ import (
 	"image/color"
 	"math"
 
+	"recursiveai.org/go/oneimage/internal/boolean"
 	"recursiveai.org/go/oneimage/internal/geom"
 	"recursiveai.org/go/oneimage/internal/raster"
 )
@@ -505,6 +506,13 @@ func (p *Pixmap) StrokePath(pen Pen, path Path, opts ...DrawOption) error {
 	ofl, err := outline.Flatten(o.tol, &cull)
 	if err != nil {
 		return mapGeomErr(err)
+	}
+	// The outline's contours overlap at joins, caps and dashes. Summed signed
+	// areas would count an overlap twice inside an edge pixel, so merge the
+	// contours into their union first; a shape too big for the merge is
+	// painted as it is.
+	if res, err := boolean.Resolve(&ofl, boolean.NonZero); err == nil {
+		ofl = res
 	}
 	return p.paintFlat(j, &ofl, raster.NonZero)
 }

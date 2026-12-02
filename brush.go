@@ -252,7 +252,10 @@ func finite(vs ...float64) bool {
 }
 
 func nrgbaF(c color.NRGBA) [4]float32 {
-	return [4]float32{float32(c.R) / 255, float32(c.G) / 255, float32(c.B) / 255, float32(c.A) / 255}
+	// Multiply by the reciprocal, as pixel loading does, so a colour and the same
+	// 8-bit pixel give identical floats.
+	const k = float32(1.0 / 255)
+	return [4]float32{float32(c.R) * k, float32(c.G) * k, float32(c.B) * k, float32(c.A) * k}
 }
 
 func newBrushOpts(opts []BrushOption) brushOpts {
@@ -574,7 +577,7 @@ func (b *recolorBrush) paintRow(_, _ int, backdrop []float32, out []float32, lin
 		var s float32
 		if b.thresh > 0 {
 			s = max(0, 1-d2/(4*b.thresh))
-		} else if d2 == 0 {
+		} else if d2 < 1e-9 { // float rounding of the backdrop (unpremultiplying) must not break an exact match
 			s = 1
 		}
 		out[i], out[i+1], out[i+2], out[i+3] = tgt[0], tgt[1], tgt[2], tgt[3]*s
