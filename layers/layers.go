@@ -22,6 +22,8 @@ import (
 // to the number of layers; it and the images rendered from it may be used
 // from any goroutine while the document goes on changing.
 //
+// The zero Document is not usable; make one with [NewDocument].
+//
 // Compositing uses the same blend kernel as [Composite]: a stack of pixel
 // layers renders to the pixels of the equivalent chain of Composite calls.
 // Each step rounds to the document's sample depth, so a layer's result never

@@ -109,9 +109,13 @@ func quantPalette(q Quantizer) []color.NRGBA {
 
 var maxParallelism atomic.Int64
 
-// SetParallelism limits how many goroutines one resize, filter, composite or
-// colour conversion uses. n <= 0 (the default) means runtime.GOMAXPROCS. The
-// setting changes speed only: results are identical for every value.
+// SetParallelism sets the process-wide default for how many goroutines one
+// resize, filter, composite, colour conversion, decode or encode uses; a call
+// that passes [WithParallelism] uses that instead. n <= 0 (the default) means
+// runtime.GOMAXPROCS. It is safe to call while other goroutines are running
+// operations: a running call keeps the value it started with, and the next
+// one sees the new value. The setting changes speed only: results are
+// identical for every value.
 func SetParallelism(n int) { maxParallelism.Store(int64(max(n, 0))) }
 
 // Parallelism returns the effective limit set by [SetParallelism]: the number

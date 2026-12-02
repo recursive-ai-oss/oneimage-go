@@ -20,8 +20,10 @@ var (
 	// ErrUnsupported marks valid data that uses something the library does
 	// not read or write, or a request it cannot serve.
 	ErrUnsupported = errors.New("oneimage: unsupported")
-	// ErrOperation marks a request that cannot be carried out, such as an
-	// empty image to encode or an option the format has no meaning for.
+	// ErrOperation marks a call that cannot succeed whatever the data is:
+	// an empty image to encode, a size or index out of range, a nil
+	// argument, an option the format has no meaning for. Retrying with the
+	// same arguments fails the same way.
 	ErrOperation = errors.New("oneimage: invalid request")
 )
 
@@ -31,6 +33,10 @@ type FormatError struct {
 	Format string
 	// Msg says what is wrong, in plain words.
 	Msg string
+	// Offset is the byte position in the data where the problem was found
+	// (for PNG, the start of the offending chunk), or 0 when the decoder
+	// does not know. It is a hint for diagnostics, not a promise.
+	Offset int64
 	// Err is an underlying error, if any.
 	Err error
 }
@@ -41,6 +47,9 @@ func (e *FormatError) Error() string {
 		s += e.Format + ": "
 	}
 	s += e.Msg
+	if e.Offset > 0 {
+		s += fmt.Sprintf(" (at byte %d)", e.Offset)
+	}
 	if e.Err != nil {
 		s += ": " + e.Err.Error()
 	}
@@ -82,7 +91,10 @@ func (e *LimitError) Is(target error) bool { return target == ErrLimit }
 // UnsupportedError describes a valid but unsupported feature. It matches
 // [ErrUnsupported].
 type UnsupportedError struct {
-	Format  string
+	// Format is the format involved, or empty when none applies.
+	Format string
+	// Feature names what is not supported, in plain words: "scaled decoding",
+	// "encoding xyz".
 	Feature string
 }
 

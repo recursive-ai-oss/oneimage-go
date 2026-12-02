@@ -296,3 +296,34 @@ func TestFramePixmapAndStrideBytes(t *testing.T) {
 		t.Errorf("empty frame: %v", err)
 	}
 }
+
+func TestZeroPixmapIsSafe(t *testing.T) {
+	var p Pixmap
+	_ = p.Bounds()
+	_ = p.ColorModel()
+	_ = p.At(0, 0)
+	_ = p.StrideBytes()
+	if !p.Opaque() {
+		_ = 0
+	}
+	if NewImage(nil) != nil {
+		t.Error("NewImage(nil) must be nil")
+	}
+}
+
+func TestFormatErrorOffset(t *testing.T) {
+	data, err := EncodeBytes(NewPixmap(image.Rect(0, 0, 4, 4), NRGBA8), "png", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bad := append([]byte(nil), data...)
+	bad[8+25+8] ^= 0xff // the first byte of the first chunk after IHDR
+	_, err = DecodeBytes(bad)
+	var fe *FormatError
+	if !errors.As(err, &fe) || !errors.Is(err, ErrFormat) {
+		t.Fatalf("got %v", err)
+	}
+	if fe.Offset != 8+25 {
+		t.Errorf("offset %d, want %d (%v)", fe.Offset, 8+25, err)
+	}
+}

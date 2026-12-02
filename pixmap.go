@@ -17,6 +17,8 @@ import (
 // [Pixmap.StrideBytes] gives the byte figure), and a row y starts at
 // (y-Rect.Min.Y)*Stride.
 //
+// The zero Pixmap is an empty image: reading it is safe and gives nothing.
+//
 // Reading a pixel through At returns a standard colour value: straight-alpha
 // formats give color.NRGBA/NRGBA64 (gray without alpha gives color.Gray and
 // Gray16), premultiplied ones give color.RGBA/RGBA64, 8-bit CMYK gives

@@ -73,8 +73,11 @@ type Image struct {
 }
 
 // NewImage returns a single-frame Image around img. If img is already an
-// *Image it is returned as is.
+// *Image it is returned as is, and a nil img gives nil, as [FromImage] does.
 func NewImage(img image.Image) *Image {
+	if img == nil {
+		return nil
+	}
 	if m, ok := img.(*Image); ok {
 		return m
 	}
