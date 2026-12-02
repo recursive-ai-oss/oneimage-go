@@ -460,6 +460,9 @@ type placed struct {
 	rot      float64
 	skip     bool
 	vertical bool
+	sideways bool
+	xs       float64 // horizontal glyph scale from textLength; 0 means 1
+	extra    float64 // advance added by textLength with lengthAdjust=spacing
 }
 
 func isSpaceRune(r rune) bool { return r == ' ' || r == 0xA0 }
@@ -501,6 +504,7 @@ func (r *renderer) layoutText(n *node, st *style, vp [2]float64) (*textLayout, e
 		if err != nil {
 			return nil, err
 		}
+		r.adjustTextLength(items, cs, vert)
 		// The current text position moves with every cluster; dx and dy shift it
 		// for good (SVG 1.1 section 10.5).
 		cx, cy := curX, curY
@@ -522,7 +526,7 @@ func (r *renderer) layoutText(n *node, st *style, vp [2]float64) (*textLayout, e
 			cy += c.dy
 			it.x, it.y = cx, cy
 			it.rot = c.rot
-			a := it.adv + ts.letterSp
+			a := it.adv + ts.letterSp + it.extra
 			if isSpaceRune(c.r) {
 				a += ts.wordSp
 			}
@@ -666,14 +670,15 @@ func (r *renderer) shapeChunk(cs []tchar) ([]placed, error) {
 			}
 			p := placed{ch: ci, adv: c.Advance, vertical: vert}
 			if vert {
-				p.adv = c.VerticalAdvance
+				p.adv = c.Advance
 				if ts.upright || text.IsUpright(cs[ci].r) {
+					p.adv = c.VerticalAdvance
 					if o, err := c.UprightOutline(); err == nil {
 						p.outline, p.hasOut = glyphPath(o)
 					}
 				} else if o, err := c.Outline(); err == nil {
 					p.outline, p.hasOut = glyphPath(o)
-					p.rot = 90
+					p.sideways = true
 				}
 			} else if o, err := c.Outline(); err == nil {
 				p.outline, p.hasOut = glyphPath(o)
@@ -716,9 +721,17 @@ func (r *renderer) baselineShift(c *tchar, f *text.Font) float64 {
 			if v, ok := e.get("baseline-shift"); ok {
 				switch k := keyword(v); k {
 				case "sub":
-					shift += -size * 0.2
+					if f != nil {
+						shift -= f.SubscriptDrop()
+					} else {
+						shift -= size * 0.2
+					}
 				case "super":
-					shift += size * 0.4
+					if f != nil {
+						shift += f.SuperscriptRaise()
+					} else {
+						shift += size * 0.4
+					}
 				case "baseline":
 				default:
 					if l, ok := parseLength(k); ok {
@@ -776,13 +789,22 @@ func (r *renderer) emitGlyph(lay *textLayout, it *placed, cs []tchar, m geom.Mat
 		f = fl[0]
 	}
 	vert := it.vertical
+	if it.xs != 0 && it.xs != 1 {
+		m = geom.Matrix(mat(m).mul(scaleM(it.xs, 1)))
+	}
 	// the glyph's own transform: rotation about the pen, then the move
 	mm := mat(m)
 	shiftY := r.baselineShift(c, f)
 	if vert {
 		// upright glyphs hang from the pen with their centre on the line
-		if it.rot == 90 {
-			mm = mm.mul(mat{0, 1, -1, 0, 0, 0}).mul(translate(-it.adv/2, 0))
+		if it.sideways {
+			// Sideways glyphs turn clockwise; the line box is centred on the pen's x.
+			mid := 0.0
+			if f != nil {
+				fm := f.Metrics()
+				mid = float64(fm.Ascender+fm.Descender) / float64(max(fm.UnitsPerEm, 1)) * c.st.fontSize / 2
+			}
+			mm = mm.mul(mat{0, 1, -1, 0, 0, 0}).mul(translate(0, mid))
 			_ = shiftY
 		} else {
 			mm = mm.mul(translate(-it.adv/2*0, 0))
@@ -1043,4 +1065,61 @@ func (r *renderer) textBBox(n *node, st *style, vp [2]float64, m mat) (rect, boo
 		}
 	}
 	return acc, has
+}
+
+// adjustTextLength stretches the clusters of every element with a textLength
+// attribute to that length: by spacing (the default) or by scaling the
+// glyphs (SVG 1.1 section 10.4).
+func (r *renderer) adjustTextLength(items []placed, cs []tchar, vert bool) {
+	groups := map[*node][]int{}
+	var order []*node
+	for i := range items {
+		for e := cs[items[i].ch].el; e != nil && e.name != "svg"; e = e.parent {
+			if _, ok := e.get("textLength"); ok {
+				if _, seen := groups[e]; !seen {
+					order = append(order, e)
+				}
+				groups[e] = append(groups[e], i)
+				break
+			}
+			if e.name == "text" {
+				break
+			}
+		}
+	}
+	for _, e := range order {
+		idx := groups[e]
+		v, _ := e.get("textLength")
+		l, ok := parseLength(v)
+		if !ok || l.v <= 0 {
+			continue
+		}
+		target := l.v
+		if l.unit == unitPct {
+			target = l.v / 100 * r.cfg.fontSize
+		}
+		natural := 0.0
+		for _, i := range idx {
+			ts := &cs[items[i].ch].st.textProps
+			natural += items[i].adv + ts.letterSp
+		}
+		if !(natural > 0) {
+			continue
+		}
+		adj, _ := e.get("lengthAdjust")
+		if keyword(adj) == "spacingandglyphs" {
+			k := target / natural
+			for _, i := range idx {
+				items[i].adv *= k
+				items[i].xs = k
+			}
+			continue
+		}
+		if len(idx) > 1 {
+			d := (target - natural) / float64(len(idx)-1)
+			for _, i := range idx[:len(idx)-1] {
+				items[i].extra = d
+			}
+		}
+	}
 }
