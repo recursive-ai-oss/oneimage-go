@@ -20,10 +20,36 @@ type RowDecoder interface {
 	// reuse its memory for the next one. An error from yield stops the decode
 	// and is returned unchanged.
 	//
+	// The core checks what it is given: a band that does not start at the
+	// next row, is not as wide as the region, is empty, or reaches past the
+	// region's last row makes yield return an error matching [ErrOperation];
+	// the decoder should return it.
+	//
 	// handled == false, with a nil error and before any yield, means this
 	// file cannot be streamed (interlaced PNG, animation frames that depend
 	// on earlier ones) and the caller should decode it another way.
 	DecodeRows(data []byte, req *DecodeRequest, frame, rows int, yield func(band *Pixmap) error) (handled bool, err error)
+}
+
+// rowsChecked wraps yield, for a region of w x h pixels, so that bands which
+// arrive out of order, overrun the region or have the wrong width are refused
+// with an [ErrOperation] error instead of being copied somewhere wrong.
+func rowsChecked(w, h int, yield func(*Pixmap) error) func(*Pixmap) error {
+	next := 0
+	return func(b *Pixmap) error {
+		switch {
+		case b == nil || b.Rect.Dy() < 1:
+			return fmt.Errorf("%w: a decoder delivered an empty band", ErrOperation)
+		case b.Rect.Dx() != w || b.Rect.Min.X != 0:
+			return fmt.Errorf("%w: a decoder delivered a band %d pixels wide at x=%d for a %d-pixel-wide region", ErrOperation, b.Rect.Dx(), b.Rect.Min.X, w)
+		case b.Rect.Min.Y != next:
+			return fmt.Errorf("%w: a decoder delivered rows out of order: a band at row %d, expected row %d", ErrOperation, b.Rect.Min.Y, next)
+		case b.Rect.Max.Y > h:
+			return fmt.Errorf("%w: a decoder delivered rows past the end: rows up to %d of %d", ErrOperation, b.Rect.Max.Y, h)
+		}
+		next = b.Rect.Max.Y
+		return yield(b)
+	}
 }
 
 func errRegionOutside(r, frame image.Rectangle) error {
@@ -58,7 +84,7 @@ func decodeRegionRows(f Format, rd RowDecoder, data []byte, req *DecodeRequest) 
 		return nil, true, errRegionOutside(r, image.Rect(0, 0, info.Width, info.Height))
 	}
 	var out *Pixmap
-	handled, err := rd.DecodeRows(data, req, 0, 256, func(b *Pixmap) error {
+	handled, err := rd.DecodeRows(data, req, 0, 256, rowsChecked(r.Dx(), r.Dy(), func(b *Pixmap) error {
 		if out == nil {
 			if err := req.Limits.CheckFrameBytes(f.Name, r.Dx(), r.Dy(), b.Format.BytesPerPixel()); err != nil {
 				return err
@@ -66,7 +92,7 @@ func decodeRegionRows(f Format, rd RowDecoder, data []byte, req *DecodeRequest) 
 			out = NewPixmap(image.Rect(0, 0, r.Dx(), r.Dy()), b.Format)
 		}
 		return out.CopyFromImage(b, 0, b.Rect.Min.Y)
-	})
+	}))
 	if !handled || err != nil {
 		return nil, handled, err
 	}
@@ -188,7 +214,7 @@ func (s *Source) rowsDirect(i int, r image.Rectangle, rows int, yield func(*Pixm
 	if err != nil {
 		return true, err
 	}
-	return rd.DecodeRows(data, &req, i, rows, yield)
+	return rd.DecodeRows(data, &req, i, rows, rowsChecked(r.Dx(), r.Dy(), yield))
 }
 
 var errStopBands = fmt.Errorf("oneimage: bands stopped")
