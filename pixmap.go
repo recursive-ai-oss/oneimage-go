@@ -4,6 +4,7 @@ import (
 	"image"
 	"image/color"
 	"math"
+	"slices"
 )
 
 // Pixmap is oneimage's concrete raster: a rectangle of interleaved samples in
@@ -283,8 +284,21 @@ func (p *Pixmap) SubImage(r image.Rectangle) image.Image {
 
 // Clone returns a deep copy with a tight stride.
 func (p *Pixmap) Clone() *Pixmap {
-	q := NewPixmap(p.Rect, p.Format)
 	w := p.Rect.Dx() * p.Format.Channels()
+	if p.Stride == w && p.Format.Valid() {
+		// Tightly packed: one copy into memory that is not cleared first.
+		q := &Pixmap{Rect: p.Rect, Format: p.Format, Stride: p.Stride}
+		switch {
+		case p.Pix8 != nil:
+			q.Pix8 = slices.Clone(p.Pix8)
+		case p.Pix16 != nil:
+			q.Pix16 = slices.Clone(p.Pix16)
+		default:
+			q.PixF = slices.Clone(p.PixF)
+		}
+		return q
+	}
+	q := NewPixmap(p.Rect, p.Format)
 	for y := 0; y < p.Rect.Dy(); y++ {
 		so, do := y*p.Stride, y*q.Stride
 		switch {

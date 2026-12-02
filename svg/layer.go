@@ -15,6 +15,10 @@ import (
 type layer struct {
 	r   image.Rectangle
 	pix []float32
+	// dirty bounds every pixel written through span; it is only a bound for
+	// layers made by getLayer, whose other writers all go through span too.
+	dirty  image.Rectangle
+	pooled bool
 }
 
 func newLayer(r image.Rectangle) *layer {
@@ -24,8 +28,41 @@ func newLayer(r image.Rectangle) *layer {
 
 // span returns the pixels of row y between x0 and x1 (within the layer).
 func (l *layer) span(y, x0, x1 int) []float32 {
+	if x0 < x1 {
+		l.dirty = l.dirty.Union(image.Rect(x0, y, x1, y+1))
+	}
 	o := 4 * ((y-l.r.Min.Y)*l.r.Dx() + x0 - l.r.Min.X)
 	return l.pix[o : o+4*(x1-x0)]
+}
+
+// getLayer returns a transparent layer over r, reusing a buffer given back
+// with putLayer. Buffers in the pool are all zero.
+func (r *renderer) getLayer(rc image.Rectangle) *layer {
+	rc = rc.Canon()
+	n := 4 * rc.Dx() * rc.Dy()
+	for i, b := range r.layerPool {
+		if cap(b) >= n {
+			r.layerPool = append(r.layerPool[:i], r.layerPool[i+1:]...)
+			return &layer{r: rc, pix: b[:n], pooled: true}
+		}
+	}
+	return &layer{r: rc, pix: make([]float32, n), pooled: true}
+}
+
+// putLayer gives a layer from getLayer back, clearing the rows it dirtied.
+// Layers that did not come from getLayer are left to the collector.
+func (r *renderer) putLayer(l *layer) {
+	if l == nil || !l.pooled || len(r.layerPool) >= 8 || cap(l.pix) > 1<<24 {
+		return
+	}
+	d := l.dirty.Intersect(l.r)
+	w := l.r.Dx()
+	for y := d.Min.Y; y < d.Max.Y; y++ {
+		o := 4 * ((y-l.r.Min.Y)*w + d.Min.X - l.r.Min.X)
+		clear(l.pix[o : o+4*d.Dx()])
+	}
+	l.pooled = false
+	r.layerPool = append(r.layerPool, l.pix[:cap(l.pix)])
 }
 
 // painter produces premultiplied source pixels for a row of device pixels.
@@ -191,6 +228,11 @@ func compositeLayer(dst, src *layer, opacity float32, mode uint8) {
 func compositeLayerComp(dst, src *layer, opacity float32, mode, comp uint8) {
 	x0, x1 := max(dst.r.Min.X, src.r.Min.X), min(dst.r.Max.X, src.r.Max.X)
 	y0, y1 := max(dst.r.Min.Y, src.r.Min.Y), min(dst.r.Max.Y, src.r.Max.Y)
+	if src.pooled && (comp == blend.CompSrcOver || comp == blend.CompDestOver || comp == blend.CompDest || comp == blend.CompSrcAtop || comp == blend.CompPlus) {
+		// Nothing outside the dirty bound was drawn, so nothing there changes dst.
+		x0, x1 = max(x0, src.dirty.Min.X), min(x1, src.dirty.Max.X)
+		y0, y1 = max(y0, src.dirty.Min.Y), min(y1, src.dirty.Max.Y)
+	}
 	if x0 >= x1 || y0 >= y1 {
 		return
 	}
