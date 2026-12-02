@@ -15,9 +15,12 @@ func WithValidate(v bool) DecodeOption {
 }
 
 // WithAutoOrient chooses whether the Exif orientation is applied to the
-// pixels. [Open] applies it by default; [Decode] does not (it returns pixels
-// as stored). With it applied, frames are upright, Width and Height are the
-// upright size and Metadata.Orientation is 1.
+// pixels. [Decode], [Open] and [Thumbnail] apply it by default; false returns
+// the pixels as stored, with Metadata.Orientation untouched. With it applied,
+// frames are upright, Width and Height are the upright size and
+// Metadata.Orientation is 1. A [Decode] that asks for a [WithRegion] or
+// [WithScale] keeps the stored orientation unless this is set to true, since
+// the region is in stored coordinates.
 func WithAutoOrient(v bool) DecodeOption {
 	return decodeOptFunc(func(c *decodeConfig) {
 		if v {

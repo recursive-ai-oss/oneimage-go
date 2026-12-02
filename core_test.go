@@ -412,12 +412,18 @@ func pngWithOrientation(t *testing.T, w, h, o int) []byte {
 
 func TestOpenAppliesOrientation(t *testing.T) {
 	data := pngWithOrientation(t, 5, 3, 6)
-	stored, err := DecodeBytes(data)
+	stored, err := DecodeBytes(data, WithAutoOrient(false))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if stored.Width() != 5 || stored.Metadata.Orientation != 6 {
-		t.Fatalf("Decode keeps the stored pixels: %dx%d orientation %d", stored.Width(), stored.Height(), stored.Metadata.Orientation)
+		t.Fatalf("WithAutoOrient(false) keeps the stored pixels: %dx%d orientation %d", stored.Width(), stored.Height(), stored.Metadata.Orientation)
+	}
+	if def, err := DecodeBytes(data); err != nil || def.Width() != 3 || def.Metadata.Orientation != 1 {
+		t.Fatalf("Decode is upright by default: %v %v", def, err)
+	}
+	if reg, err := DecodeBytes(data, WithRegion(image.Rect(0, 0, 2, 2))); err != nil || reg.Width() != 2 || reg.Metadata.Orientation != 6 {
+		t.Fatalf("a region decode stays in the stored frame: %v %v", reg.Metadata.Orientation, err)
 	}
 	s, err := Open(data)
 	if err != nil {

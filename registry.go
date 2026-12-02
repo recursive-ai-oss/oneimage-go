@@ -298,8 +298,13 @@ func (c *decodeConfig) pick(data []byte) (Format, error) {
 
 // Decode reads an image from r in any registered format, detected from its
 // first bytes. The whole input is read into memory first, up to
-// Limits.MaxInputBytes. Animated images give every frame. Pixels come as
-// stored; [WithAutoOrient] turns them upright (see also [Open]).
+// Limits.MaxInputBytes. Animated images give every frame.
+//
+// Pixels come upright, as from [Open] and [Thumbnail]: a stored Exif
+// orientation is applied and Metadata.Orientation reads 1 afterwards.
+// WithAutoOrient(false) returns the pixels as stored. A call that also asks
+// for a [WithRegion] or [WithScale] works in the stored frame, so it keeps
+// the stored orientation unless WithAutoOrient(true) is given.
 func Decode(r io.Reader, opts ...DecodeOption) (*Image, error) {
 	return DecodeContext(context.Background(), r, opts...)
 }
@@ -333,7 +338,13 @@ func DecodeBytesContext(ctx context.Context, data []byte, opts ...DecodeOption) 
 // [WithAutoOrient], turns the pixels upright.
 func decodeOriented(data []byte, c *decodeConfig) (*Image, error) {
 	img, err := decodeBytes(data, c)
-	if err != nil || c.orient <= 0 {
+	if err == nil && img.Metadata.Orientation == 0 {
+		img.Metadata.Orientation = exifOrientation(img.Metadata.Exif)
+	}
+	if err != nil || c.orient < 0 {
+		return img, err
+	}
+	if c.orient == 0 && (!c.req.Region.Empty() || c.req.ScaleDenominator > 1) {
 		return img, err
 	}
 	o := img.Metadata.Orientation

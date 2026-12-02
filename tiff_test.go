@@ -663,7 +663,7 @@ func TestTIFFIdentifyFrameInfoAndOrientation(t *testing.T) {
 	if info.Metadata.Orientation != 6 {
 		t.Fatalf("identify orientation %d", info.Metadata.Orientation)
 	}
-	img, err := oneimage.DecodeBytes(data)
+	img, err := oneimage.DecodeBytes(data, oneimage.WithAutoOrient(false))
 	if err != nil {
 		t.Fatal(err)
 	}
