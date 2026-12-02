@@ -598,3 +598,141 @@ func BenchmarkJPEGDecodeWhole(b *testing.B) {
 		}
 	}
 }
+
+func TestJPEGWriterMatchesRestartEncode(t *testing.T) {
+	cases := []struct {
+		model ColorModel
+		f     PixelFormat
+		sub   JPEGSubsampling
+		w, h  int
+	}{
+		{RGB, RGB8, JPEGSubsample420, 50, 200}, {RGB, RGB8, JPEGSubsample444, 33, 70}, {RGB, RGB8, JPEGSubsample422, 70, 130},
+		{RGB, RGB8, JPEGSubsample440, 21, 129}, {Gray, Gray8, 0, 40, 150}, {CMYK, CMYK8, 0, 17, 90}, {RGB, RGB8, JPEGSubsample420, 9, 10},
+	}
+	for _, c := range cases {
+		src := streamTestPixmap(c.w, c.h, c.f, 51)
+		for y := 0; y < c.h; y++ {
+			row := src.Row8(y)
+			for x := range row {
+				row[x] = byte((x*3 + y*5 + int(row[x])/16) % 256)
+			}
+		}
+		o := &JPEGOptions{Quality: 80, Subsampling: c.sub}
+		var buf bytes.Buffer
+		w, err := NewJPEGWriter(&buf, c.w, c.h, c.model, o, Metadata{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for y := 0; y < c.h; y += 37 {
+			if err := w.WriteRows(src.SubImage(image.Rect(0, y, c.w, min(y+37, c.h)))); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := w.Close(); err != nil {
+			t.Fatal(err)
+		}
+		got, err := DecodeBytes(buf.Bytes())
+		if err != nil {
+			t.Fatalf("%v %v: %v", c.model, c.sub, err)
+		}
+		mcuH := 8
+		if c.model == RGB && (c.sub == JPEGSubsample420 || c.sub == JPEGSubsample440) {
+			mcuH = 16
+		}
+		mcuW := 8
+		if c.model == RGB && (c.sub == JPEGSubsample420 || c.sub == JPEGSubsample422) {
+			mcuW = 16
+		}
+		ri := (c.w + mcuW - 1) / mcuW * (64 / mcuH)
+		whole, err := EncodeBytes(src, "jpeg", &JPEGOptions{Quality: 80, Subsampling: c.sub, StandardTables: true, RestartInterval: ri})
+		if err != nil {
+			t.Fatal(err)
+		}
+		want, err := DecodeBytes(whole)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.Frames[0].Image.Bounds() != want.Frames[0].Image.Bounds() {
+			t.Fatalf("%v: size %v vs %v", c.model, got.Bounds(), want.Bounds())
+		}
+		t.Logf("%v %v %dx%d", c.model, c.sub, c.w, c.h)
+		pixmapsEqual(t, FromImage(got), FromImage(want))
+	}
+	var buf bytes.Buffer
+	if _, err := NewJPEGWriter(&buf, 8, 8, RGB, &JPEGOptions{Progressive: true}, Metadata{}); err == nil {
+		t.Fatal("progressive accepted")
+	}
+	w, _ := NewJPEGWriter(&buf, 8, 8, RGB, nil, Metadata{})
+	if err := w.WriteRows(NewPixmap(image.Rect(0, 0, 9, 1), RGB8)); err == nil {
+		t.Fatal("wrong width accepted")
+	}
+	if err := w.Close(); err == nil {
+		t.Fatal("short image closed without error")
+	}
+}
+
+func TestJPEGWriterTallImage(t *testing.T) {
+	if testing.Short() {
+		t.Skip("tall JPEG")
+	}
+	w, h := 2000, 12000
+	var buf bytes.Buffer
+	jw, err := NewJPEGWriter(&buf, w, h, RGB, &JPEGOptions{Quality: 70}, Metadata{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	band := streamTestPixmap(w, 100, RGB8, 52)
+	base := liveHeap()
+	var maxLive uint64
+	for y := 0; y < h; y += 100 {
+		if err := jw.WriteRows(band); err != nil {
+			t.Fatal(err)
+		}
+		if y%3000 == 0 {
+			maxLive = max(maxLive, liveHeap()-base)
+		}
+	}
+	if err := jw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if maxLive > 40<<20 {
+		t.Fatalf("writer held %d bytes live while writing a %d MB picture", maxLive, w*h*3>>20)
+	}
+	// The result reads back through the streaming decoder, band by band.
+	s, err := Open(buf.Bytes(), WithAutoOrient(false))
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows := 0
+	for b, err := range s.Bands(0, image.Rectangle{}, 256) {
+		if err != nil {
+			t.Fatal(err)
+		}
+		rows += b.Rect.Dy()
+	}
+	if rows != h {
+		t.Fatalf("%d of %d rows", rows, h)
+	}
+}
+
+func TestJPEGWriterMetadataWithMarkerBytes(t *testing.T) {
+	// An Exif block that contains the bytes of a scan marker must not confuse
+	// the splice.
+	exif := append([]byte("II*\x00\x08\x00\x00\x00\x00\x00\x00\x00"), 0xFF, 0xDA, 0xFF, 0xD9, 0xFF, 0xC0)
+	src := streamTestPixmap(40, 150, RGB8, 61)
+	var buf bytes.Buffer
+	w, err := NewJPEGWriter(&buf, 40, 150, RGB, nil, Metadata{Exif: exif})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := w.WriteBands(func(yield func(*Pixmap, error) bool) { yield(src, nil) }); err != nil {
+		t.Fatal(err)
+	}
+	img, err := DecodeBytes(buf.Bytes())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(img.Metadata.Exif, exif) || img.Height() != 150 {
+		t.Fatalf("metadata or size lost: %d bytes of Exif, height %d", len(img.Metadata.Exif), img.Height())
+	}
+}

@@ -132,3 +132,21 @@ func ExampleNewPixmapFromBytes() {
 	fmt.Println(pm.At(0, 0), pm.At(1, 0))
 	// Output: {255 0 0 255} {0 255 0 255}
 }
+
+// JPEGWriter writes a JPEG as rows arrive, so a very tall picture never has to
+// be in memory.
+func ExampleJPEGWriter() {
+	var out bytes.Buffer
+	w, _ := oneimage.NewJPEGWriter(&out, 32, 200, oneimage.RGB, &oneimage.JPEGOptions{Quality: 90}, oneimage.Metadata{})
+	band := oneimage.NewPixmap(image.Rect(0, 0, 32, 50), oneimage.RGB8)
+	band.FillColor(color.NRGBA{R: 200, G: 100, B: 50, A: 255})
+	for y := 0; y < 200; y += 50 {
+		w.WriteRows(band)
+	}
+	fmt.Println(w.Close())
+	img, _ := oneimage.DecodeBytes(out.Bytes())
+	fmt.Println(img.Bounds().Size(), img.Format)
+	// Output:
+	// <nil>
+	// (32,200) jpeg
+}
