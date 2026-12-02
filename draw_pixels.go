@@ -28,9 +28,6 @@ func newDrawPix(p *Pixmap) (*drawPix, error) {
 		premul: f.Alpha == AlphaPremultiplied, gray: f.Model == Gray}, nil
 }
 
-func (d *drawPix) width() int  { return d.p.Rect.Dx() }
-func (d *drawPix) height() int { return d.p.Rect.Dy() }
-
 func (d *drawPix) rowOffset(y int) int { return y * d.p.Stride }
 
 // load reads n pixels of row y from column x0 into dst (4 floats each).
@@ -226,12 +223,6 @@ func drawLUT(t *[4097]float32, v float32) float32 {
 func drawToLinear(v float32) float32 {
 	drawCurveOnce.Do(drawInitCurves)
 	return drawLUT(&drawS2L, v)
-}
-
-// drawToEncoded converts linear light to encoded sRGB values.
-func drawToEncoded(v float32) float32 {
-	drawCurveOnce.Do(drawInitCurves)
-	return drawLUT(&drawL2S, v)
 }
 
 // drawRowToLinear converts the colour of straight RGBA floats in place.

@@ -280,6 +280,9 @@ func (p Path) SVG() string {
 	var buf []byte
 	pi := 0
 	f := func(v float64) {
+		if v == 0 {
+			v = 0 // no negative zero: it reads back as a plain zero
+		}
 		buf = append(buf, ' ')
 		buf = strconv.AppendFloat(buf, v, 'g', -1, 64)
 	}

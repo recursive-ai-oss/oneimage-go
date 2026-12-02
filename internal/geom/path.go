@@ -80,12 +80,11 @@ func (p Path) FigureCount() int {
 // followed by another move is dropped, and an arc is stored as cubics of at
 // most 90 degrees.
 type Builder struct {
-	p          Path
-	cx, cy     float64
-	sx, sy     float64
-	open       bool // a figure is open (a MoveTo has been issued and not closed)
-	hasSegment bool
-	err        error
+	p      Path
+	cx, cy float64
+	sx, sy float64
+	open   bool // a figure is open (a MoveTo has been issued and not closed)
+	err    error
 }
 
 // Err returns the first error (a non-finite coordinate, or a size bound).
