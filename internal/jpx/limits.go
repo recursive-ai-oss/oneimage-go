@@ -8,14 +8,17 @@ type Limits struct {
 	MaxPixels int64
 	// MaxDimension bounds width and height (default 65535).
 	MaxDimension int
-	// MaxComponents bounds the components (default 256).
+	// MaxComponents bounds the components (default 16384, the standard's own bound).
 	MaxComponents int
 	// MaxTiles bounds the tiles (default 65535, the standard's own bound).
 	MaxTiles int
-	// MaxBlocksPerTile bounds code-blocks plus precincts in one tile (default 1<<21).
+	// MaxBlocksPerTile bounds code-blocks plus precincts in one tile (default
+	// 1<<21). Whatever the setting, a stream may not have more than 1<<16 plus
+	// 256 per byte of input, so a short file cannot reserve a large tile
+	// structure.
 	MaxBlocksPerTile int
-	// MaxSamples bounds output samples (all components) per byte of input,
-	// above a floor of 64 Msamples (default ratio 1100).
+	// MaxExpansion bounds output samples (all components) per byte of input,
+	// above a floor of 4 Msamples (default ratio 1100).
 	MaxExpansion int64
 	// MaxWorkingBytes bounds planes and one tile's coefficients (default 1 GiB).
 	MaxWorkingBytes int64
@@ -43,7 +46,7 @@ func (l Limits) withDefaults() Limits {
 		l.MaxDimension = 65535
 	}
 	if l.MaxComponents <= 0 {
-		l.MaxComponents = 256
+		l.MaxComponents = 16384
 	}
 	if l.MaxTiles <= 0 {
 		l.MaxTiles = 65535

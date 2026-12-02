@@ -5,6 +5,12 @@ import "math"
 // Tile geometry (T.800 Annex B): components, resolutions, sub-bands,
 // precincts and code-blocks of one tile.
 
+// blockCap is the most code-blocks and precincts one tile may have: the
+// configured bound, and never more than a short stream could plausibly fill.
+func (cs *codestream) blockCap() int {
+	return int(min(int64(cs.lim.MaxBlocksPerTile), 1<<16+256*int64(cs.inputLen)))
+}
+
 func ceilDiv(a, b int) int { return (a + b - 1) / b }
 
 type tileComp struct {
@@ -14,7 +20,6 @@ type tileComp struct {
 	roi            int
 	depth          int
 	res            []*resolution
-	blocks         int
 }
 
 type resolution struct {
@@ -252,7 +257,7 @@ func (cs *codestream) buildTileComp(tc *tileComp, ci int, counter *int) error {
 			res.ph = ceilDiv(res.y1, 1<<uint(res.ppy)) - res.y0>>uint(res.ppy)
 		}
 		np := int64(res.pw) * int64(res.ph)
-		if np+int64(*counter) > int64(cs.lim.MaxBlocksPerTile) {
+		if np+int64(*counter) > int64(cs.blockCap()) {
 			return limitErr("too many precincts in a tile")
 		}
 		*counter += int(np)
@@ -281,7 +286,7 @@ func (cs *codestream) buildTileComp(tc *tileComp, ci int, counter *int) error {
 				pb := &prc.bands[bi]
 				pb.ncx, pb.ncy = cx1-cx0, cy1-cy0
 				n := pb.ncx * pb.ncy
-				if n+*counter > cs.lim.MaxBlocksPerTile {
+				if n+*counter > cs.blockCap() {
 					return limitErr("too many code-blocks in a tile")
 				}
 				*counter += n

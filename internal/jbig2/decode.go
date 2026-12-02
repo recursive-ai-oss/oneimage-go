@@ -13,9 +13,20 @@
 // refinement and aggregate symbols, user tables and context retention), text
 // regions (all corners, transposition, strips and combination operators),
 // pattern dictionaries and halftone regions, page striping and pages of
-// unknown height. The extended generic template of T.88 Amendment 2 is
-// refused with [ErrUnsupported]; colour extensions are not part of what PDF
-// uses and are skipped as extension segments.
+// unknown height. Colour extensions are not part of what PDF uses and are
+// skipped as extension segments.
+//
+// One thing is refused: a generic region that sets the extended-template bit
+// (the template with twelve adaptive pixels that Amendment 2 to T.88 added)
+// fails with [ErrUnsupported]. The specification text this decoder was written
+// from does not define that template, and a guess at its pixel layout would
+// paint wrong pages without notice.
+//
+// Entry points for a PDF /JBIG2Decode filter: [PageSize] gives the page size
+// from the stream's page information segment for allocation and limit checks;
+// [Decode] then returns the page, to which the PDF side applies /Decode and
+// /ImageMask (the bits are raw JBIG2: 1 = black, rows padded to whole bytes).
+// Pass the /JBIG2Globals stream as globals, nil when the image has none.
 //
 // Damaged data is an error ([ErrFormat]) rather than a partly painted page;
 // a caller that wants a partial page can catch the error. Streams that ask for
@@ -82,10 +93,6 @@ func PageSize(data, globals []byte, lim *Limits) (w, h int, err error) {
 type symbolDict struct {
 	syms   []*bitmap
 	gb, gr []uint8 // statistics retained for later dictionaries
-}
-
-type region struct {
-	bm *bitmap
 }
 
 type decoder struct {

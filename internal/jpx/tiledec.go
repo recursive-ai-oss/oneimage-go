@@ -28,7 +28,10 @@ type tileDecoder struct {
 	reduce       int
 	damaged      bool
 	strict       bool
-	passWork     int64
+	// packetSpan, when set, is told where each packet's header lies (EPH
+	// included) in the tile's data when the headers are not packed; tests
+	// use it to move headers into PPT and PPM segments.
+	packetSpan func(hdrStart, hdrEnd int)
 }
 
 func (cs *codestream) resolveCod(ti *tileInfo, c int) codParams {
@@ -116,6 +119,7 @@ func (td *tileDecoder) readPackets() error {
 			pos += 6
 		}
 		var hr *hdrBits
+		hdrStart := pos
 		if packed {
 			hr = &hdrBits{b: hdrs[hpos:]}
 		} else {
@@ -138,6 +142,9 @@ func (td *tileDecoder) readPackets() error {
 			pos += hr.pos
 			if pos+2 <= len(data) && data[pos] == 0xFF && data[pos+1] == 0x92 {
 				pos += 2
+			}
+			if td.packetSpan != nil {
+				td.packetSpan(hdrStart, pos)
 			}
 		}
 		for _, bp := range parts {

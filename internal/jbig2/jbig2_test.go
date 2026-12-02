@@ -70,7 +70,7 @@ func TestFileOrganisations(t *testing.T) {
 			pos = p + int(s.dataLen)
 		}
 		eof := seg(1000, segEndOfFile, 0, nil)
-		rnd = append(append(append(rnd, heads...), eof[:len(eof)]...), datas...)
+		rnd = append(append(append(rnd, heads...), eof...), datas...)
 		for org, file := range map[string][]byte{"sequential": seq, "random": rnd} {
 			got, err := DecodeFile(file, 1, nil)
 			if err != nil {

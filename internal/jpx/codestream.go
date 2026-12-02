@@ -88,10 +88,8 @@ type tilePart struct {
 }
 
 type tileInfo struct {
-	set    *codingSet
-	parts  []tilePart
-	ppm    [][]byte // packed packet headers of each tile-part from PPM
-	nparts int
+	set   *codingSet
+	parts []tilePart
 }
 
 type codestream struct {
@@ -99,15 +97,10 @@ type codestream struct {
 	main     *codingSet
 	tiles    map[int]*tileInfo
 	order    []int // tile indexes in order of first appearance
-	ppm      []byte
 	ppmParts [][]byte
 	damaged  bool
 	lim      Limits
-}
-
-type markerReader struct {
-	b   []byte
-	pos int
+	inputLen int
 }
 
 func (cs *codestream) parse(b []byte, strict bool) error {
@@ -115,6 +108,7 @@ func (cs *codestream) parse(b []byte, strict bool) error {
 		return formatErr("missing SOC marker")
 	}
 	pos := 2
+	cs.inputLen = len(b)
 	cs.main = newCodingSet()
 	cs.tiles = map[int]*tileInfo{}
 	haveSIZ := false
@@ -130,6 +124,11 @@ func (cs *codestream) parse(b []byte, strict bool) error {
 		}
 		if m == mEOC {
 			return formatErr("codestream has no tiles")
+		}
+		if m >= 0xFF30 && m <= 0xFF3F {
+			// A.1.1: markers FF30 to FF3F are reserved and carry no segment.
+			pos += 2
+			continue
 		}
 		if pos+4 > len(b) {
 			return formatErr("marker segment is cut short")
@@ -242,6 +241,10 @@ func (cs *codestream) parse(b []byte, strict bool) error {
 			if m == mSOD {
 				p += 2
 				break
+			}
+			if m >= 0xFF30 && m <= 0xFF3F {
+				p += 2
+				continue
 			}
 			if p+4 > end {
 				return formatErr("tile-part marker segment is cut short")

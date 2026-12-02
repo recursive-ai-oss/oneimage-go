@@ -23,6 +23,16 @@
 // same on every platform. A coefficient whose last bit-planes are missing is
 // reconstructed at the middle of its uncertainty interval.
 //
+// Entry points for a PDF /JPXDecode filter: [Identify] reads size, component
+// count, depths and colour space from the headers without decoding tiles, so
+// a caller can check its own limits first; [Decode] returns the finished
+// channels (a palette applied, channels ordered by their definitions, sYCC
+// converted to RGB), each with its depth, which the PDF side maps to the
+// image dictionary's /ColorSpace, /Decode and soft mask. When the dictionary
+// names a colour space, the file's own colour specification is only advice:
+// [Image.ColorSpace] and [Image.ICC] report it. [Options.Reduce] decodes a
+// small version of a large page image without the cost of the full one.
+//
 // Damaged or truncated tile data decodes as far as it goes and sets
 // [Image.Damaged]; with [Options.Strict] it is an [ErrFormat] error instead.
 // Streams that ask for more than [Limits] allow fail with [ErrLimit].
@@ -36,7 +46,7 @@ type Options struct {
 	// halved in each dimension per level. It is clamped to what the
 	// stream has.
 	Reduce int
-	// Region, when non-empty, limits decoding to the tiles that touch it
+	// Region, when not the zero Rect, limits decoding to the tiles that touch it
 	// (in pixels of the reduced output); the planes then cover the region
 	// only. The zero value decodes everything.
 	Region Rect
@@ -50,6 +60,10 @@ type Options struct {
 type Rect struct{ X0, Y0, X1, Y1 int }
 
 func (r Rect) empty() bool { return r.X1 <= r.X0 || r.Y1 <= r.Y0 }
+
+// set reports whether the rectangle asks for a window; the zero Rect asks for
+// the whole image, any other empty one for nothing.
+func (r Rect) set() bool { return r != Rect{} }
 
 // ColorSpace is the colour space the file declares.
 type ColorSpace int
@@ -233,7 +247,7 @@ func (cs *codestream) decodeComponents(o *Options, reduce int, region Rect) ([]*
 			fx1: ceilDiv(cx1, 1<<uint(reduce)), fy1: ceilDiv(cy1, 1<<uint(reduce)),
 		}
 		p.x0, p.y0, p.x1, p.y1 = p.fx0, p.fy0, p.fx1, p.fy1
-		if !region.empty() {
+		if region.set() {
 			// Region is in output pixels; map it onto this component.
 			rx0, ry0 := region.X0*minDx/c.dx-1, region.Y0*minDy/c.dy-1
 			rx1, ry1 := ceilDiv(region.X1*minDx, c.dx)+1, ceilDiv(region.Y1*minDy, c.dy)+1
@@ -251,10 +265,22 @@ func (cs *codestream) decodeComponents(o *Options, reduce int, region Rect) ([]*
 		if total*4 > cs.lim.MaxWorkingBytes {
 			return nil, nil, false, limitErr("output planes need too much memory")
 		}
-		p.data = make([]int32, n)
 		planes = append(planes, p)
 		comps = append(comps, &Component{Width: p.x1 - p.x0, Height: p.y1 - p.y0, X0: p.x0, Y0: p.y0,
-			DX: c.dx, DY: c.dy, Depth: c.depth, Signed: c.signed, Samples: p.data})
+			DX: c.dx, DY: c.dy, Depth: c.depth, Signed: c.signed})
+	}
+	// The sample memory is reserved once the first tile's structure has passed
+	// its own limit checks, so a few bytes of header cannot make us reserve
+	// the whole image for nothing.
+	allocated := false
+	reserve := func() {
+		if !allocated {
+			allocated = true
+			for i, p := range planes {
+				p.data = make([]int32, (p.x1-p.x0)*(p.y1-p.y0))
+				comps[i].Samples = p.data
+			}
+		}
 	}
 	damaged := cs.damaged
 	for _, idx := range cs.order {
@@ -263,14 +289,16 @@ func (cs *codestream) decodeComponents(o *Options, reduce int, region Rect) ([]*
 		if err != nil {
 			return nil, nil, false, err
 		}
-		if !region.empty() && !td.touches(region, reduce, minDx, minDy) {
+		if region.set() && !td.touches(region, reduce, minDx, minDy) {
 			continue
 		}
+		reserve()
 		if err := td.decode(planes); err != nil {
 			return nil, nil, false, err
 		}
 		damaged = damaged || td.damaged
 	}
+	reserve()
 	return comps, planes, damaged, nil
 }
 
@@ -323,7 +351,7 @@ func (cs *codestream) checkBudget(inputLen int) error {
 	for _, c := range cs.siz.comps {
 		samples += int64(ceilDiv(cs.siz.x1, c.dx)-ceilDiv(cs.siz.x0, c.dx)) * int64(ceilDiv(cs.siz.y1, c.dy)-ceilDiv(cs.siz.y0, c.dy))
 	}
-	if samples > max(64<<20, cs.lim.MaxExpansion*int64(inputLen)) {
+	if samples > max(4<<20, cs.lim.MaxExpansion*int64(inputLen)) {
 		return limitErr("image declares too many samples for its data")
 	}
 	return nil
@@ -368,7 +396,7 @@ func (cs *codestream) assemble(info *jp2Info, comps []*Component, planes []*plan
 	oy1 := ceilDiv(ceilDiv(s.y1, minDy), sc)
 	W, H := ox1-ox0, oy1-oy0
 	rx0, ry0, rx1, ry1 := 0, 0, W, H
-	if !region.empty() {
+	if region.set() {
 		rx0, ry0 = max(0, region.X0), max(0, region.Y0)
 		rx1, ry1 = min(W, region.X1), min(H, region.Y1)
 		if rx1 < rx0 {

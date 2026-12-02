@@ -3,11 +3,6 @@ package jpx
 // Packet progression (T.800 B.12): the order in which the packets of a tile
 // follow one another.
 
-type progState struct {
-	td    *tileDecoder
-	count int64
-}
-
 // packets calls fn for every packet of the tile in codestream order.
 func (td *tileDecoder) packets(fn func(c, r, p, l int) (bool, error)) error {
 	entries := td.poc
