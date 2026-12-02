@@ -350,3 +350,19 @@ func dLong(v int64) *dnode                { return &dnode{typ: "long", i: v} }
 func dText(s string) *dnode               { return &dnode{typ: "TEXT", s: s} }
 func dEnum(t, v string) *dnode            { return &dnode{typ: "enum", enumT: t, enumV: v} }
 func dList(items ...*dnode) *dnode        { return &dnode{typ: "VlLs", list: items} }
+
+// enum returns the value of an enumerated item; a missing item has none.
+func (n *dnode) enum() string {
+	if n == nil {
+		return ""
+	}
+	return n.enumV
+}
+
+// str returns the value of a text item; a missing item has none.
+func (n *dnode) str() string {
+	if n == nil {
+		return ""
+	}
+	return n.s
+}

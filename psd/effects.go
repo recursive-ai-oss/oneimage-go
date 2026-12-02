@@ -33,7 +33,7 @@ func readBlend(n *dnode, def oneimage.BlendMode) (oneimage.BlendMode, bool) {
 	if n == nil || n.typ != "enum" {
 		return def, true
 	}
-	m, ok := blnM[n.enumV]
+	m, ok := blnM[n.enum()]
 	return m, ok
 }
 
@@ -169,7 +169,7 @@ func (s *styleReader) readEffects(key string, n *dnode) {
 		}
 		e := oneimage.NewInnerGlow()
 		e.EffectCommon, e.Size, e.Choke, e.Range, e.Gradient = ec, size, pct(n.get("Ckmt"), 0), rng, grad
-		if n.get("glwS").enumV == "SrcC" {
+		if n.get("glwS").enum() == "SrcC" {
 			e.Source = "center"
 		}
 		e.Contour = readContour(n)
@@ -185,13 +185,13 @@ func (s *styleReader) readEffects(key string, n *dnode) {
 		e := oneimage.NewStroke()
 		ok := s.common(n, &e.EffectCommon)
 		e.Size = min(max(n.get("Sz  ").numOr(3), 0), 250)
-		switch n.get("Styl").enumV {
+		switch n.get("Styl").enum() {
 		case "InsF":
 			e.Position = "inside"
 		case "CtrF":
 			e.Position = "center"
 		}
-		switch n.get("PntT").enumV {
+		switch n.get("PntT").enum() {
 		case "GrFl":
 			gf, gok := readGradientFill(n)
 			ok = ok && gok
@@ -256,7 +256,7 @@ func (s *styleReader) readBevel(n *dnode) {
 	e.HighlightOpacity = min(max(n.get("hglO").numOr(75)/100, 0), 1)
 	e.ShadowOpacity = min(max(n.get("sdwO").numOr(75)/100, 0), 1)
 	e.Disabled = !n.get("enab").boolOr(true)
-	switch n.get("bvlS").enumV {
+	switch n.get("bvlS").enum() {
 	case "OtrB":
 		e.Style = "outer-bevel"
 	case "Embs":
@@ -266,7 +266,7 @@ func (s *styleReader) readBevel(n *dnode) {
 	case "strokeEmboss":
 		e.Style = "stroke-emboss"
 	}
-	switch n.get("bvlT").enumV {
+	switch n.get("bvlT").enum() {
 	case "PrBL":
 		e.Technique = "chisel-hard"
 	case "SfBL":
@@ -278,7 +278,7 @@ func (s *styleReader) readBevel(n *dnode) {
 	e.Size = min(max(n.get("blur").numOr(5), 0), 250)
 	e.Soften = min(max(n.get("Sftn").numOr(0), 0), 16)
 	e.Angle, e.Altitude = s.angle(n), n.get("Lald").numOr(30)
-	e.Up = n.get("bvlD").enumV != "Out "
+	e.Up = n.get("bvlD").enum() != "Out "
 	e.Contour = readContour(n)
 	if !ok {
 		s.bad++
@@ -289,7 +289,7 @@ func (s *styleReader) readBevel(n *dnode) {
 
 func (s *styleReader) readPatternFill(n *dnode) *oneimage.PatternFill {
 	p := n.get("Ptrn")
-	id := p.get("Idnt").s
+	id := p.get("Idnt").str()
 	pat := s.patterns[id]
 	if pat == nil {
 		return nil
@@ -302,12 +302,12 @@ func (s *styleReader) readPatternFill(n *dnode) *oneimage.PatternFill {
 }
 
 func readGradient(g *dnode) (*oneimage.EffectGradient, bool) {
-	if g.get("GrdF").enumV == "ClNs" || g.get("Clrs") == nil {
+	if g.get("GrdF").enum() == "ClNs" || g.get("Clrs") == nil {
 		return nil, false
 	}
 	eg := &oneimage.EffectGradient{Smoothness: min(max(g.get("Intr").numOr(4096)/4096, 0), 1)}
 	for _, st := range g.get("Clrs").list {
-		if st.get("Type").enumV != "UsrS" && st.get("Type") != nil {
+		if st.get("Type").enum() != "UsrS" && st.get("Type") != nil {
 			return nil, false
 		}
 		c, ok := descColor(st.get("Clr "))
@@ -342,7 +342,7 @@ func readGradientFill(n *dnode) (*oneimage.GradientFill, bool) {
 		return nil, false
 	}
 	gf := oneimage.NewGradientFill(*eg)
-	if st, ok := gradTypes[n.get("Type").enumV]; ok {
+	if st, ok := gradTypes[n.get("Type").enum()]; ok {
 		gf.Style = st
 	}
 	gf.Angle = n.get("Angl").numOr(90)

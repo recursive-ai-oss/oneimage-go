@@ -267,7 +267,7 @@ func buildFile(p *parsed, c *readConfig) (*File, error) {
 	f := &File{doc: doc, mode: h.mode, depth: h.depth, large: h.large, resources: p.resources, resTail: p.resTail,
 		docBlocks: p.docBlocks, docTail: p.docTail, globalMask: p.globalMask, colorData: p.colorData,
 		info: map[oneimage.Layer]*layerState{}, lim: c.lim}
-	f.profile = validProfile(iccOf(p.resources))
+	f.profile = validProfile(h.mode, iccOf(p.resources))
 	var cmykProf *oneimage.Profile
 	if h.mode == ModeCMYK {
 		cmykProf = cmykProfile(p.resources)
@@ -475,7 +475,7 @@ func (f *File) buildLayer(rec *rawLayer, p *parsed, c *readConfig, prof *oneimag
 		}
 	case KindGradientOrPatternFill:
 		if c.drawFills {
-			if fl := f.gradientFill(rec, p, c); fl != nil {
+			if fl := f.gradientFill(rec, p, c, prof); fl != nil {
 				st.fillBrush = fl.Brush()
 				l = fl
 			}

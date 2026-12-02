@@ -13,11 +13,22 @@ import (
 // deviation sigma: exact up to sigma 2.5, three box blurs beyond. Edges
 // clamp.
 func layerGauss(a []float32, w, h int, sigma float64) {
+	layerGaussSized(a, w, h, sigma, 2.5)
+}
+
+// layerGaussExact blurs with a sampled Gaussian up to sigma 16, where three
+// box passes would no longer be indistinguishable from it; mask feather uses
+// it so the result follows the documented formula.
+func layerGaussExact(a []float32, w, h int, sigma float64) {
+	layerGaussSized(a, w, h, sigma, 16)
+}
+
+func layerGaussSized(a []float32, w, h int, sigma, boxAbove float64) {
 	if sigma <= 0 || w == 0 || h == 0 {
 		return
 	}
 	tmp := make([]float32, max(w, h))
-	if sigma > 2.5 {
+	if sigma > boxAbove {
 		for _, r := range layerBoxRadii(sigma) {
 			for y := 0; y < h; y++ {
 				layerBox(a[y*w:(y+1)*w], tmp, 1, w, r)
@@ -307,11 +318,14 @@ func (c *lctx) drawStyled(n *rnode, s *surf) {
 	for _, e := range fx {
 		switch t := e.(type) {
 		case *ColorOverlay:
-			atop(c.solidPaint(shape, t.Color), t.Blend, t.Opacity*float64(n.fill))
+			// the overlay recolours: the layer's own alpha (already in L, and
+			// atop keeps it) is the only coverage, so the paint is not shaped
+			// by it a second time
+			atop(c.solidPaint(c.ones(len(shape)), t.Color), t.Blend, t.Opacity)
 		case *GradientOverlay:
-			atop(c.gradientPaint(n, &t.Fill, shape, nil, 0), t.Blend, t.Opacity*float64(n.fill))
+			atop(c.gradientPaint(n, &t.Fill, shape, nil, 0), t.Blend, t.Opacity)
 		case *PatternOverlay:
-			atop(c.patternPaint(n, &t.Fill, shape), t.Blend, t.Opacity*float64(n.fill))
+			atop(c.patternPaint(n, &t.Fill, shape), t.Blend, t.Opacity)
 		}
 	}
 	for _, e := range fx {
@@ -371,8 +385,8 @@ func lightOffset(angle, dist float64) (int, int) {
 
 // blurredShape returns the blur of the inverse (or the shape) of n over the
 // tile shifted by (ox, oy), as a tile-sized slice.
-func (c *lctx) blurredShape(n *rnode, invert bool, ox, oy int, sigma float64) []float32 {
-	margin := int(math.Ceil(3*sigma)) + 2
+func (c *lctx) blurredShape(n *rnode, invert bool, ox, oy int, sigma, grow float64) []float32 {
+	margin := int(math.Ceil(3*sigma)) + 2 + int(math.Ceil(grow))
 	win := c.rect.Sub(image.Pt(ox, oy)).Inset(-margin)
 	a := c.shapeAt(n, win)
 	if invert {
@@ -381,6 +395,9 @@ func (c *lctx) blurredShape(n *rnode, invert bool, ox, oy int, sigma float64) []
 		}
 	}
 	ww := win.Dx()
+	if grow > 0 {
+		layerGrow(a, ww, win.Dy(), grow)
+	}
 	layerGauss(a, ww, win.Dy(), sigma)
 	out := make([]float32, c.w*c.h)
 	for y := 0; y < c.h; y++ {
@@ -391,24 +408,67 @@ func (c *lctx) blurredShape(n *rnode, invert bool, ox, oy int, sigma float64) []
 	return out
 }
 
-func spreadAlpha(a float32, spread float64) float32 {
-	if spread <= 0 {
-		return a
-	}
-	if spread >= 1 {
-		if a > 0 {
-			return 1
+// layerGrow dilates the shape a by r pixels, measured from its edge. A pixel
+// outside the shape is covered when the distance from its centre to the
+// nearest pixel square of the shape is within r; the edge is hard and the
+// blur that follows softens it. Spread and choke grow the shape before the
+// blur, so the half-strength contour of a full spread lies size pixels from
+// the edge.
+func layerGrow(a []float32, w, h int, r float64) {
+	k := int(math.Ceil(r)) + 1   // farther pixels stay uncovered
+	gap := func(t int) float32 { // distance from a centre to the near side of a pixel t away
+		if t <= 0 {
+			return 0
 		}
-		return 0
+		return float32(t) - 0.5
 	}
-	return layerClamp01(a / float32(1-spread))
+	const inf = float32(1e30)
+	// g[y*w+x] = squared vertical gap from (x, y) to the nearest shape pixel in its column
+	g := make([]float32, len(a))
+	for x := 0; x < w; x++ {
+		for y := 0; y < h; y++ {
+			best := inf
+			for t := 0; t <= k && best > 0; t++ {
+				v := gap(t)
+				v *= v
+				if v >= best {
+					break
+				}
+				if (y-t >= 0 && a[(y-t)*w+x] >= 0.5) || (y+t < h && a[(y+t)*w+x] >= 0.5) {
+					best = v
+				}
+			}
+			g[y*w+x] = best
+		}
+	}
+	r2 := float32(r)
+	for y := 0; y < h; y++ {
+		row := g[y*w : (y+1)*w]
+		for x := 0; x < w; x++ {
+			if a[y*w+x] >= 0.5 {
+				continue
+			}
+			best := inf
+			for t := max(x-k, 0); t <= min(x+k, w-1); t++ {
+				dx := gap(max(x-t, t-x))
+				if v := dx*dx + row[t]; v < best {
+					best = v
+				}
+			}
+			if best < inf {
+				if float32(math.Sqrt(float64(best))) <= r2 {
+					a[y*w+x] = 1
+				}
+			}
+		}
+	}
 }
 
 func (c *lctx) dropShadow(n *rnode, e *DropShadow, shape []float32) []float32 {
 	ox, oy := lightOffset(e.Angle, e.Distance)
-	a := c.blurredShape(n, false, ox, oy, 0.41*e.Size)
+	a := c.blurredShape(n, false, ox, oy, 0.41*e.Size, e.Spread*e.Size)
 	for i := range a {
-		v := e.Contour.eval(spreadAlpha(a[i], e.Spread))
+		v := e.Contour.eval(a[i])
 		if e.KnockedOut {
 			v *= 1 - shape[i]
 		}
@@ -419,17 +479,17 @@ func (c *lctx) dropShadow(n *rnode, e *DropShadow, shape []float32) []float32 {
 
 func (c *lctx) innerShadow(n *rnode, e *InnerShadow, shape []float32) []float32 {
 	ox, oy := lightOffset(e.Angle, e.Distance)
-	a := c.blurredShape(n, true, ox, oy, 0.41*e.Size)
+	a := c.blurredShape(n, true, ox, oy, 0.41*e.Size, e.Choke*e.Size)
 	for i := range a {
-		a[i] = e.Contour.eval(spreadAlpha(a[i], e.Choke)) * shape[i]
+		a[i] = e.Contour.eval(a[i]) * shape[i]
 	}
 	return c.solidPaint(a, e.Color)
 }
 
 func (c *lctx) outerGlow(n *rnode, e *OuterGlow, shape []float32) []float32 {
-	a := c.blurredShape(n, false, 0, 0, 0.41*e.Size)
+	a := c.blurredShape(n, false, 0, 0, 0.41*e.Size, e.Spread*e.Size)
 	for i := range a {
-		v := spreadAlpha(a[i], e.Spread)
+		v := a[i]
 		if e.Range > 0 && e.Range < 1 {
 			v = layerClamp01(v / float32(e.Range))
 		}
@@ -455,10 +515,10 @@ func (c *lctx) outerGlow(n *rnode, e *OuterGlow, shape []float32) []float32 {
 }
 
 func (c *lctx) innerGlow(n *rnode, e *InnerGlow, shape []float32) []float32 {
-	edge := c.blurredShape(n, true, 0, 0, 0.41*e.Size)
+	edge := c.blurredShape(n, true, 0, 0, 0.41*e.Size, e.Choke*e.Size)
 	a := make([]float32, len(edge))
 	for i := range a {
-		v := spreadAlpha(edge[i], e.Choke)
+		v := edge[i]
 		if e.Range > 0 && e.Range < 1 {
 			v = layerClamp01(v / float32(e.Range))
 		}
@@ -490,8 +550,8 @@ func (c *lctx) innerGlow(n *rnode, e *InnerGlow, shape []float32) []float32 {
 
 func (c *lctx) satin(n *rnode, e *Satin, shape []float32) []float32 {
 	ox, oy := lightOffset(e.Angle+180, e.Distance)
-	a1 := c.blurredShape(n, false, ox, oy, 0.41*e.Size)
-	a2 := c.blurredShape(n, false, -ox, -oy, 0.41*e.Size)
+	a1 := c.blurredShape(n, false, ox, oy, 0.41*e.Size, 0)
+	a2 := c.blurredShape(n, false, -ox, -oy, 0.41*e.Size, 0)
 	a := make([]float32, len(a1))
 	for i := range a {
 		v := a1[i] - a2[i]
@@ -769,4 +829,13 @@ func (c *lctx) bevel(n *rnode, e *BevelEmboss, inside bool) (hl, sh []float32) {
 		}
 	}
 	return hl, sh
+}
+
+// ones returns n full-coverage samples.
+func (c *lctx) ones(n int) []float32 {
+	a := make([]float32, n)
+	for i := range a {
+		a[i] = 1
+	}
+	return a
 }

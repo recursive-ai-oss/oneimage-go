@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"image"
+	"image/color"
 
 	"recursiveai.org/go/oneimage"
 )
@@ -116,7 +117,7 @@ func parsePattern(d []byte) (string, *oneimage.EffectPattern) {
 	if len(planes) < want {
 		return "", nil
 	}
-	pat := &oneimage.EffectPattern{Width: w, Height: h, RGBA: make([]uint8, w*h*4)}
+	pat := &oneimage.EffectPattern{ID: id, Width: w, Height: h, RGBA: make([]uint8, w*h*4)}
 	for i := 0; i < w*h; i++ {
 		if want == 3 {
 			pat.RGBA[i*4], pat.RGBA[i*4+1], pat.RGBA[i*4+2] = planes[0][i], planes[1][i], planes[2][i]
@@ -148,7 +149,7 @@ func (f *File) patternMap() map[string]*oneimage.EffectPattern { return f.patter
 
 // gradientFill draws a GdFl or PtFl layer from its settings; nil falls back
 // to the stored pixels.
-func (f *File) gradientFill(rec *rawLayer, p *parsed, c *readConfig) *oneimage.FillLayer {
+func (f *File) gradientFill(rec *rawLayer, p *parsed, c *readConfig, prof *oneimage.Profile) *oneimage.FillLayer {
 	b := rec.block("GdFl")
 	if b == nil {
 		b = rec.block("PtFl")
@@ -199,11 +200,66 @@ func (f *File) gradientFill(rec *rawLayer, p *parsed, c *readConfig) *oneimage.F
 		}
 		brush = &oneimage.PatternFillBrush{Fill: *pf, Origin: origin}
 	}
+	brush = f.storedColours(rec, p, c, prof, brush)
 	fl, err := f.doc.NewFillLayer(f.layerName(rec), brush)
 	if err != nil {
 		return nil
 	}
 	return fl
+}
+
+// storedColours lets the raster Photoshop stored with a fill layer supply
+// the colours, so the common case matches what Photoshop drew and the
+// settings only supply what the raster does not cover: the alpha, and any
+// area beyond the stored rectangle.
+func (f *File) storedColours(rec *rawLayer, p *parsed, c *readConfig, prof *oneimage.Profile, inner oneimage.Brush) oneimage.Brush {
+	if rec.w() <= 0 || rec.h() <= 0 || p.hdr.mode == ModeBitmap {
+		return inner
+	}
+	has := false
+	for _, ch := range rec.chans {
+		if ch.id == 0 && len(ch.data) > 2 {
+			has = true
+		}
+	}
+	if !has {
+		return inner
+	}
+	s, err := f.layerSamples(rec, p, c, prof)
+	if err != nil {
+		return inner
+	}
+	pm, err := s.pixmap(false, false)
+	if err != nil {
+		return inner
+	}
+	return &storedColourBrush{inner: inner, pm: pm, at: image.Pt(rec.left, rec.top)}
+}
+
+// storedColourBrush paints inner's alpha with the colours of a stored raster
+// wherever the raster lies.
+type storedColourBrush struct {
+	inner oneimage.Brush
+	pm    *oneimage.Pixmap
+	at    image.Point
+}
+
+// FillRow implements [oneimage.Brush].
+func (b *storedColourBrush) FillRow(x, y int, rgba []float32) {
+	b.inner.FillRow(x, y, rgba)
+	r := b.pm.Bounds()
+	py := y - b.at.Y + r.Min.Y
+	if py < r.Min.Y || py >= r.Max.Y {
+		return
+	}
+	for i := 0; i+3 < len(rgba); i += 4 {
+		px := x + i/4 - b.at.X + r.Min.X
+		if px < r.Min.X || px >= r.Max.X {
+			continue
+		}
+		c := color.NRGBA64Model.Convert(b.pm.At(px, py)).(color.NRGBA64)
+		rgba[i], rgba[i+1], rgba[i+2] = float32(c.R)/65535, float32(c.G)/65535, float32(c.B)/65535
+	}
 }
 
 // patternItem registers a pattern to be written and adds the descriptor
@@ -225,8 +281,11 @@ func (f *File) patternItem(pf *oneimage.PatternFill, l *itemList) (*dnode, error
 	return nil, nil
 }
 
-// patternID names a pattern by its pixels, in the UUID layout Photoshop uses.
+// patternID names a pattern by its ID, or when it has none by its pixels, in the UUID layout Photoshop uses.
 func patternID(p *oneimage.EffectPattern) string {
+	if p.ID != "" {
+		return p.ID
+	}
 	h := sha256.New()
 	_ = binary.Write(h, binary.BigEndian, [2]uint32{uint32(p.Width), uint32(p.Height)})
 	h.Write(p.RGBA)

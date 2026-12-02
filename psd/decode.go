@@ -26,9 +26,12 @@ type Details struct {
 	Profile []byte
 }
 
-// validProfile returns b when it is a readable ICC profile.
-func validProfile(b []byte) []byte {
-	if b == nil {
+// validProfile returns b when it is the readable CMYK or Lab profile of a
+// file in that colour mode. The source profile is the one the colour
+// conversion needs; an RGB or gray file's embedded profile stays in the
+// metadata only.
+func validProfile(mode ColorMode, b []byte) []byte {
+	if b == nil || (mode != ModeCMYK && mode != ModeLab) {
 		return nil
 	}
 	if _, err := oneimage.ParseProfile(b); err != nil {
@@ -96,7 +99,7 @@ func (d Decoder) Identify(data []byte, lim oneimage.Limits) (oneimage.Info, erro
 	return oneimage.Info{Format: Name, Width: p.hdr.w, Height: p.hdr.h, Frames: 1, BitDepth: depth, HasAlpha: alpha,
 		HasICC: len(icc) > 0, Metadata: oneimage.Metadata{ICC: icc},
 		Details: &Details{ColorMode: p.hdr.mode, SourceBitDepth: p.hdr.depth, Large: p.hdr.large, Channels: p.hdr.channels,
-			Profile: validProfile(icc)}}, nil
+			Profile: validProfile(p.hdr.mode, icc)}}, nil
 }
 
 // iccOf returns the ICC profile resource (id 1039).
@@ -143,7 +146,7 @@ func (d Decoder) Decode(data []byte, req *oneimage.DecodeRequest) (*oneimage.Ima
 	}
 	img := &oneimage.Image{Format: Name, Frames: []oneimage.Frame{{Image: pm}},
 		Details: &Details{ColorMode: p.hdr.mode, SourceBitDepth: p.hdr.depth, Large: p.hdr.large, Channels: p.hdr.channels,
-			Profile: validProfile(iccOf(p.resources))}}
+			Profile: validProfile(p.hdr.mode, iccOf(p.resources))}}
 	img.Metadata.ICC = iccOf(p.resources)
 	img.Metadata.XMP = resourceData(p.resources, 1060)
 	img.Metadata.Exif = exifTIFF(resourceData(p.resources, 1058))
