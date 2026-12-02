@@ -215,6 +215,8 @@ func adjustBlocks(op oneimage.Op) ([]Block, bool) {
 	}
 	be := binary.BigEndian
 	switch op.Name() {
+	case "levels", "curves", "psd_chain":
+		return levelsOrCurvesBlock(op)
 	case "invert":
 		return []Block{{Key: "nvrt"}}, true
 	case "posterize":
@@ -266,4 +268,117 @@ func hueBlock(h, s, l float64) []byte {
 		d = append(d, 0, 0, 0, 0, 0, 0)
 	}
 	return d
+}
+
+// adjustChannelIndex maps a channel parameter to the record of a levels or
+// curves block: 0 is the master, 1 to 3 red, green and blue.
+func adjustChannelIndex(v any) (int, bool) {
+	name, _ := v.(string)
+	ch, err := oneimage.ParseChannel(name)
+	if err != nil {
+		return 0, false
+	}
+	for i, c := range levelChannels {
+		if c == ch {
+			return i, true
+		}
+	}
+	return 0, false
+}
+
+// levelsOrCurvesBlock writes a levels or curves layer, or a chain of
+// per-channel steps of one of them, as the block Photoshop reads back.
+func levelsOrCurvesBlock(op oneimage.Op) ([]Block, bool) {
+	var ops []oneimage.Op
+	if c, ok := op.(chainOp); ok {
+		ops = c.ops
+	} else {
+		ops = []oneimage.Op{op}
+	}
+	if len(ops) == 0 {
+		return nil, false
+	}
+	be := binary.BigEndian
+	round := func(v float64) uint16 { return uint16(math.Min(math.Max(math.Round(v*255), 0), 255)) }
+	switch ops[0].Name() {
+	case "levels":
+		recs := [4][5]uint16{{0, 255, 0, 255, 100}, {0, 255, 0, 255, 100}, {0, 255, 0, 255, 100}, {0, 255, 0, 255, 100}}
+		for _, o := range ops {
+			if o.Name() != "levels" {
+				return nil, false
+			}
+			p := map[string]any{}
+			for _, q := range o.Params() {
+				p[q.Name] = q.Value
+			}
+			idx, ok := adjustChannelIndex(p["channel"])
+			if !ok {
+				return nil, false
+			}
+			if lin, _ := p["linear"].(bool); lin {
+				return nil, false
+			}
+			ib, _ := p["in_black"].(float64)
+			iw, _ := p["in_white"].(float64)
+			g, _ := p["gamma"].(float64)
+			ob, _ := p["out_black"].(float64)
+			ow, _ := p["out_white"].(float64)
+			recs[idx] = [5]uint16{round(ib), round(iw), round(ob), round(ow), uint16(math.Min(math.Max(math.Round(g*100), 10), 999))}
+		}
+		d := be.AppendUint16(nil, 2)
+		for i := 0; i < 29; i++ {
+			r := [5]uint16{0, 255, 0, 255, 100}
+			if i < 4 {
+				r = recs[i]
+			}
+			for _, v := range r {
+				d = be.AppendUint16(d, v)
+			}
+		}
+		return []Block{{Key: "levl", Data: d}}, true
+	case "curves":
+		var pts [4][]float64
+		for _, o := range ops {
+			if o.Name() != "curves" {
+				return nil, false
+			}
+			p := map[string]any{}
+			for _, q := range o.Params() {
+				p[q.Name] = q.Value
+			}
+			idx, ok := adjustChannelIndex(p["channel"])
+			if !ok {
+				return nil, false
+			}
+			if lin, _ := p["linear"].(bool); lin {
+				return nil, false
+			}
+			if in, _ := p["interpolation"].(string); in != oneimage.CurveNatural.String() {
+				return nil, false
+			}
+			flat, _ := p["points"].([]float64)
+			if len(flat) < 4 || len(flat)%2 != 0 {
+				return nil, false
+			}
+			pts[idx] = flat
+		}
+		var mask uint32
+		var body []byte
+		for c := range pts {
+			if pts[c] == nil {
+				continue
+			}
+			mask |= 1 << uint(c)
+			body = be.AppendUint16(body, uint16(len(pts[c])/2))
+			for i := 0; i < len(pts[c]); i += 2 {
+				body = be.AppendUint16(body, round(pts[c][i+1]))
+				body = be.AppendUint16(body, round(pts[c][i]))
+			}
+		}
+		d := []byte{0}
+		d = be.AppendUint16(d, 1)
+		d = be.AppendUint32(d, mask)
+		return []Block{{Key: "curv", Data: append(d, body...)}}, true
+	}
+	return nil, false
 }

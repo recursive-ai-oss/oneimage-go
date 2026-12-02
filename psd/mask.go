@@ -109,6 +109,10 @@ func (f *File) readMask(l oneimage.Layer, rec *rawLayer, p *parsed, c *readConfi
 			}
 		}
 	}
+	if vm != nil && flags&8 != 0 && raster != nil {
+		// the raster is already the rendered path; remember it for writing
+		st.vectorMask = true
+	}
 	if raster == nil {
 		return nil
 	}

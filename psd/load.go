@@ -142,16 +142,13 @@ type layerState struct {
 	blocks     []Block
 	pascal     []byte
 	ranges     []byte
-	rectOrig   image.Rectangle
 	name       string
 	id         int
 	fill       float64
 	locks      oneimage.LayerLocks
 	sect       int // the lsct type read (0 none)
 	adjOp      oneimage.Op
-	style      *oneimage.LayerStyle
 	styleRead  *oneimage.LayerStyle // an independent copy of the style as read
-	styleBlks  []Block              // the effects blocks as read
 	styleDesc  *dnode
 	fillBrush  oneimage.Brush
 	maskFlags  uint8
@@ -625,7 +622,7 @@ func parseMaskHeader(d []byte) (m maskHeader, ok bool) {
 		save := r.p
 		params()
 		rest := r.left()
-		if rest != 2 && rest < 18 && rest != 0 || r.err != nil {
+		if (rest > 3 && rest < 18) || r.err != nil {
 			r.p, r.err = save, nil
 			m.density, m.feather = 255, 0
 			if real() {
