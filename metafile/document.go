@@ -1,6 +1,7 @@
 package metafile
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -101,9 +102,39 @@ func (l Limits) resolved() Limits {
 type Option func(*readConfig)
 
 type readConfig struct {
+	ctx        context.Context
 	limits     Limits
 	noEmbedded bool
 	measure    func(f FontSpec, text string) float64
+}
+
+// cancelled reports the context's error, wrapped, once it is done.
+func (c *readConfig) cancelled() error {
+	if c.ctx == nil {
+		return nil
+	}
+	return ctxErr(c.ctx)
+}
+
+// ctxErr reports the context's error, wrapped, once it is done.
+func ctxErr(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("metafile: %w", err)
+	}
+	return nil
+}
+
+// ctxReader fails reads once its context is done.
+type ctxReader struct {
+	ctx context.Context
+	r   io.Reader
+}
+
+func (c ctxReader) Read(p []byte) (int, error) {
+	if err := ctxErr(c.ctx); err != nil {
+		return 0, err
+	}
+	return c.r.Read(p)
 }
 
 // WithLimits sets the limits; zero fields keep their defaults.
@@ -186,7 +217,17 @@ type Visitor struct {
 
 // Play calls the visitor's function for each command in order.
 func (d *Document) Play(v Visitor) {
+	_ = d.PlayContext(context.Background(), v)
+}
+
+// PlayContext is [Document.Play] that checks ctx before each command and
+// stops with an error wrapping ctx.Err() once it is done, so a visitor that
+// does real work per command can be interrupted between commands.
+func (d *Document) PlayContext(ctx context.Context, v Visitor) error {
 	for _, c := range d.cmds {
+		if err := ctxErr(ctx); err != nil {
+			return err
+		}
 		switch c := c.(type) {
 		case BeginPicture:
 			if v.BeginPicture != nil {
@@ -262,6 +303,7 @@ func (d *Document) Play(v Visitor) {
 			}
 		}
 	}
+	return nil
 }
 
 // IsEMF reports whether head, the leading bytes of a file, starts an EMF:
@@ -307,12 +349,22 @@ func limitErr(what string, value, max int64) error {
 
 // Read reads at most MaxFileBytes from r and parses them.
 func Read(r io.Reader, opts ...Option) (*Document, error) {
+	return ReadContext(context.Background(), r, opts...)
+}
+
+// ReadContext is [Read] that stops when ctx is done: it fails the read in
+// progress and checks again before each record is interpreted. The error
+// wraps ctx.Err(), so errors.Is(err, context.Canceled) holds.
+func ReadContext(ctx context.Context, r io.Reader, opts ...Option) (*Document, error) {
 	c := newConfig(opts)
-	data, err := io.ReadAll(io.LimitReader(r, int64(c.limits.MaxFileBytes)+1))
+	if err := ctxErr(ctx); err != nil {
+		return nil, err
+	}
+	data, err := io.ReadAll(io.LimitReader(ctxReader{ctx, r}, int64(c.limits.MaxFileBytes)+1))
 	if err != nil {
 		return nil, err
 	}
-	return Parse(data, opts...)
+	return ParseContext(ctx, data, opts...)
 }
 
 // Parse interprets a metafile. The kind (EMF or WMF) is detected from the
@@ -321,7 +373,19 @@ func Read(r io.Reader, opts ...Option) (*Document, error) {
 // Anything wrong inside the records is a [Diagnostic] and the rest of the
 // file is still read.
 func Parse(data []byte, opts ...Option) (doc *Document, err error) {
+	return ParseContext(context.Background(), data, opts...)
+}
+
+// ParseContext is [Parse] that stops when ctx is done. The context is checked
+// before each record is interpreted (and before each EMF+ record inside a
+// comment), so a cancelled parse reads at most one more record; the error
+// wraps ctx.Err(), so errors.Is(err, context.Canceled) holds.
+func ParseContext(ctx context.Context, data []byte, opts ...Option) (doc *Document, err error) {
 	c := newConfig(opts)
+	c.ctx = ctx
+	if err := c.cancelled(); err != nil {
+		return nil, err
+	}
 	if len(data) > c.limits.MaxFileBytes {
 		return nil, limitErr("file bytes", int64(len(data)), int64(c.limits.MaxFileBytes))
 	}

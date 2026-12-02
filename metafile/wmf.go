@@ -257,7 +257,11 @@ func parseWMF(data []byte, cfg *readConfig, depth int) (*Document, error) {
 	if !cfg.noEmbedded {
 		emf, found, eerr := f.embedded(cfg.limits.MaxEmbeddedEMFBytes)
 		if found && eerr == nil {
-			if doc, perr := parseEMF(emf, cfg, depth); perr == nil {
+			doc, perr := parseEMF(emf, cfg, depth)
+			if cerr := cfg.cancelled(); cerr != nil {
+				return nil, cerr
+			}
+			if perr == nil {
 				doc.info.Kind = KindWMF
 				if len(doc.cmds) > 0 {
 					if bp, ok := doc.cmds[0].(BeginPicture); ok {

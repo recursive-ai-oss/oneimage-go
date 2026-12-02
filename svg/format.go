@@ -2,6 +2,7 @@ package svg
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"image"
 
@@ -126,9 +127,15 @@ func Format(opts ...Option) oneimage.Format {
 // Render parses data and draws it at width by height pixels (both zero for
 // the natural size).
 func Render(data []byte, width, height int, opts ...Option) (*oneimage.Pixmap, error) {
-	d, err := Parse(data, opts...)
+	return RenderContext(context.Background(), data, width, height, opts...)
+}
+
+// RenderContext is [Render] that stops when ctx is done; see
+// [Document.RenderContext].
+func RenderContext(ctx context.Context, data []byte, width, height int, opts ...Option) (*oneimage.Pixmap, error) {
+	d, err := ParseContext(ctx, data, opts...)
 	if err != nil {
 		return nil, err
 	}
-	return d.Render(width, height)
+	return d.RenderContext(ctx, width, height)
 }

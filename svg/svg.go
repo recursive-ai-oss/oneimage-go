@@ -11,7 +11,9 @@
 // or mask is ignored). Only data: URIs resolve.
 //
 // Two layers: [Parse], [Document.Render] and [Document.RenderRegion] are
-// the low level; [Render] and [Format] (registered as "svg" with the
+// the low level; each has a Context twin ([ParseContext],
+// [Document.RenderContext], [Document.RenderRegionContext], [RenderContext])
+// that stops when its context is done. [Render] and [Format] (registered as "svg" with the
 // oneimage registry when this package is imported) are the happy path.
 //
 // Static SVG 1.1 and the parts of SVG 2 and CSS that documents use are
@@ -51,6 +53,7 @@
 package svg
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"hash/crc32"
@@ -62,6 +65,7 @@ import (
 	"recursiveai.org/go/oneimage"
 	"recursiveai.org/go/oneimage/internal/flate"
 	"recursiveai.org/go/oneimage/internal/geom"
+	"recursiveai.org/go/oneimage/text"
 )
 
 const formatName = "svg"
@@ -185,6 +189,7 @@ type config struct {
 	languages  []string
 	noSystem   bool
 	fonts      [][]byte
+	colls      []*text.FontCollection
 	generic    map[string][]string
 	fallback   []string
 	imageDepth int
@@ -235,6 +240,19 @@ func WithSystemFonts(allow bool) Option { return func(c *config) { c.noSystem = 
 // WithFont registers a font file (TrueType, OpenType, TTC, WOFF) for text.
 func WithFont(data []byte) Option {
 	return func(c *config) { c.fonts = append(c.fonts, data) }
+}
+
+// WithFonts adds every face of a font collection to the fonts text can use,
+// after those given with [WithFont]; a collection filled with
+// [text.FontCollection.AddFS] serves a document that way. The collection is
+// read when the first text is drawn, so it should not change during a render.
+// A nil collection is ignored.
+func WithFonts(c *text.FontCollection) Option {
+	return func(cfg *config) {
+		if c != nil {
+			cfg.colls = append(cfg.colls, c)
+		}
+	}
 }
 
 // WithGenericFamily sets the families tried, in order, for a CSS generic
@@ -397,7 +415,26 @@ func isGzip(b []byte) bool { return len(b) >= 2 && b[0] == 0x1f && b[1] == 0x8b 
 
 // Parse reads a document: plain SVG or gzip-compressed (.svgz).
 func Parse(data []byte, opts ...Option) (*Document, error) {
+	return ParseContext(context.Background(), data, opts...)
+}
+
+// ParseContext is [Parse] that gives up when ctx is done: it checks before it
+// starts and returns an error wrapping ctx.Err(), so errors.Is(err,
+// context.Canceled) holds. Parsing is a single pass bounded by the limits and
+// is not interrupted midway.
+func ParseContext(ctx context.Context, data []byte, opts ...Option) (*Document, error) {
+	if err := ctxErr(ctx); err != nil {
+		return nil, err
+	}
 	return parseWith(data, newConfig(opts))
+}
+
+// ctxErr reports the context's error, wrapped, once it is done.
+func ctxErr(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("svg: %w", err)
+	}
+	return nil
 }
 
 func parseWith(data []byte, cfg *config) (*Document, error) {

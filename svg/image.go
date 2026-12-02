@@ -273,6 +273,7 @@ func (r *renderer) drawImage(n *node, c *rctx) error {
 		draw := func(lc *rctx) error {
 			sub := newRenderer(nested, nil)
 			sub.canvas = r.canvas
+			sub.ctx = r.ctx
 			return nested.drawOnto(sub, lc.dst, lc.ctm.mul(place))
 		}
 		if asp.slice {

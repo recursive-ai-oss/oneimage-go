@@ -388,6 +388,9 @@ func (r *renderer) runFilters(f *filterSpec, reg *filterRegion, c *rctx, l *laye
 }
 
 func (r *renderer) runFilterItem(it *filterItem, c *rctx, l *layer, bb func() (rect, bool)) (*layer, error) {
+	if err := r.cancelled(); err != nil {
+		return nil, err
+	}
 	if r.filtDepth+1 > r.lim.MaxFilterDepth {
 		return nil, errLimit("filter depth", int64(r.filtDepth+1), int64(r.lim.MaxFilterDepth))
 	}
@@ -481,6 +484,9 @@ func (fc *fctx) runElement(fe *node) (*fimg, error) {
 	for _, k := range content.kids {
 		if k.isText() || k.ns != nsSVG || !strings.HasPrefix(k.name, "fe") {
 			continue
+		}
+		if err := r.cancelled(); err != nil {
+			return nil, err
 		}
 		fc.prim = k
 		fc.pst = r.resolveStyle(k, fst)

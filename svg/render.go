@@ -1,6 +1,7 @@
 package svg
 
 import (
+	"context"
 	"image"
 	"math"
 	"strings"
@@ -22,6 +23,8 @@ func (a rect) union(b rect) rect {
 // renderer is the state of one render: the budgets and the chain of
 // references being followed.
 type renderer struct {
+	// ctx is the render call's context; nil when nothing can cancel it.
+	ctx      context.Context
 	doc      *Document
 	cfg      *config
 	lim      *Limits
@@ -42,6 +45,14 @@ type renderer struct {
 	layerPool   [][]float32     // zeroed buffers of finished layers
 	filterOwner *node           // the element whose filter is running
 	canvas      image.Rectangle // the whole render, for work that must not depend on the band
+}
+
+// cancelled reports the render context's error, wrapped, once it is done.
+func (r *renderer) cancelled() error {
+	if r.ctx == nil {
+		return nil
+	}
+	return ctxErr(r.ctx)
 }
 
 func newRenderer(d *Document, _ any) *renderer {
@@ -95,15 +106,29 @@ func checkOutput(w, h int, lim oneimage.Limits) error {
 // stretching is wanted. The result is straight-alpha RGBA, transparent
 // where nothing is drawn.
 func (d *Document) Render(width, height int) (*oneimage.Pixmap, error) {
+	return d.RenderContext(context.Background(), width, height)
+}
+
+// RenderContext is [Document.Render] that stops when ctx is done. The context
+// is checked before each element is drawn, before each filter primitive and
+// between the bands of the render, so a cancelled render does at most one
+// element's more work; the error wraps ctx.Err().
+func (d *Document) RenderContext(ctx context.Context, width, height int) (*oneimage.Pixmap, error) {
 	if width == 0 && height == 0 {
 		width, height = d.PixelSize()
 	}
-	return d.RenderRegion(width, height, image.Rect(0, 0, width, height))
+	return d.RenderRegionContext(ctx, width, height, image.Rect(0, 0, width, height))
 }
 
 // RenderRegion draws only region of the width by height render. The result
 // has the region's size and its pixels equal that part of a whole render.
 func (d *Document) RenderRegion(width, height int, region image.Rectangle) (*oneimage.Pixmap, error) {
+	return d.RenderRegionContext(context.Background(), width, height, region)
+}
+
+// RenderRegionContext is [Document.RenderRegion] that stops when ctx is done;
+// see [Document.RenderContext].
+func (d *Document) RenderRegionContext(ctx context.Context, width, height int, region image.Rectangle) (*oneimage.Pixmap, error) {
 	if err := checkOutput(width, height, d.cfg.imgLimits); err != nil {
 		return nil, err
 	}
@@ -118,8 +143,11 @@ func (d *Document) RenderRegion(width, height int, region image.Rectangle) (*one
 	// Offscreen work goes band by band so memory follows the region's width.
 	bandRows := max(1, min(region.Dy(), (4<<20)/region.Dx()))
 	for y := region.Min.Y; y < region.Max.Y; y += bandRows {
+		if err := ctxErr(ctx); err != nil {
+			return nil, err
+		}
 		band := image.Rect(region.Min.X, y, region.Max.X, min(y+bandRows, region.Max.Y))
-		l, err := d.renderBand(width, height, band)
+		l, err := d.renderBand(ctx, width, height, band)
 		if err != nil {
 			return nil, err
 		}
@@ -129,8 +157,9 @@ func (d *Document) RenderRegion(width, height int, region image.Rectangle) (*one
 	return out, nil
 }
 
-func (d *Document) renderBand(width, height int, band image.Rectangle) (*layer, error) {
+func (d *Document) renderBand(ctx context.Context, width, height int, band image.Rectangle) (*layer, error) {
 	r := newRenderer(d, nil)
+	r.ctx = ctx
 	r.canvas = image.Rect(0, 0, width, height)
 	l := newLayer(band)
 	if err := d.drawOnto(r, l, scaleM(float64(width)/d.w, float64(height)/d.h)); err != nil {
@@ -243,6 +272,9 @@ func isDisplayNone(n *node) bool {
 
 // renderElement draws one element with its transform and group effects.
 func (r *renderer) renderElement(n *node, c *rctx) error {
+	if err := r.cancelled(); err != nil {
+		return err
+	}
 	if !isGraphic(n.name) || isDisplayNone(n) || !r.conditionsPass(n) {
 		return nil
 	}

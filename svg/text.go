@@ -226,12 +226,19 @@ func (c *config) fontSet() *fontSet {
 		fs := &fontSet{byName: map[string][]faceEnt{}}
 		// Every font file gets a collection of its own: faces of one family
 		// that differ only in weight would otherwise share a style slot.
+		var sources [][]*text.FontFamily
 		for _, data := range c.fonts {
 			coll := text.NewFontCollection()
 			fl, err := coll.AddCollection(data)
 			if err != nil {
 				continue
 			}
+			sources = append(sources, fl)
+		}
+		for _, coll := range c.colls {
+			sources = append(sources, coll.Families())
+		}
+		for _, fl := range sources {
 			for _, f := range fl {
 				for _, st := range f.Styles() {
 					fo, err := f.Font(12, st)

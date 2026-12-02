@@ -177,6 +177,7 @@ func (r *renderer) strokeOutline(c *rctx, path geom.Path) (*geom.Flat, bool) {
 		if err != nil {
 			return nil, false
 		}
+		gs.Cull = cull
 		outline, err = geom.Stroke(&fl, gs)
 		if err != nil {
 			return nil, false
@@ -193,6 +194,7 @@ func (r *renderer) strokeOutline(c *rctx, path geom.Path) (*geom.Flat, bool) {
 		if err != nil {
 			return nil, false
 		}
+		gs.Cull = m.PreimageBox(*cull)
 		outline, err = geom.Stroke(&fl, gs)
 		if err != nil {
 			return nil, false
