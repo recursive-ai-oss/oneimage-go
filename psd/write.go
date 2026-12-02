@@ -24,7 +24,8 @@ type writeConfig struct {
 	ctx   context.Context
 }
 
-// WithCompression sets how channels are stored (default [RLE]).
+// WithCompression sets how channels are stored. The default, and
+// [CompressionDefault], is [RLE].
 func WithCompression(c Compression) WriteOption { return func(w *writeConfig) { w.comp = c } }
 
 // WithLarge forces a PSB (true) or a PSD (false). By default a document wider
@@ -35,7 +36,9 @@ func WithLarge(on bool) WriteOption { return func(w *writeConfig) { w.large = &o
 // EncodeOptions are the options of the registered encoder (pass a pointer to
 // [oneimage.Encode]): a flat document of the image's pixels.
 type EncodeOptions struct {
-	// Compression is how channels are stored (default RLE).
+	// Compression is how channels are stored. The zero value is
+	// [CompressionDefault], which is [RLE]; set [Raw] to store samples as they
+	// are.
 	Compression Compression
 	// Large forces a PSB (true) or PSD (false); nil chooses by size.
 	Large *bool
@@ -86,7 +89,7 @@ type flatConfig struct {
 
 func newWriteConfig(opts []WriteOption) *flatConfig {
 	c := &flatConfig{}
-	c.comp = RLE
+	c.comp = CompressionDefault
 	for _, o := range opts {
 		o(&c.writeConfig)
 	}
@@ -252,11 +255,12 @@ func zlibBytes(b []byte) []byte {
 
 // encodeChannel returns a layer channel: the compression code and data.
 func encodeChannel(comp Compression, plane []byte, w, h, depth int, large bool) []byte {
-	out := binary.BigEndian.AppendUint16(nil, uint16(comp))
+	out := binary.BigEndian.AppendUint16(nil, comp.code())
 	if len(plane) == 0 {
 		return binary.BigEndian.AppendUint16(nil, 0)
 	}
 	rb := rowBytes(w, depth)
+	comp = comp.resolved()
 	switch comp {
 	case RLE:
 		var rows []byte
@@ -1021,8 +1025,9 @@ func blendWhite(pl [4][]byte, n, depth int) {
 // every channel.
 func mergedSection(planes [][]byte, comp Compression, w, h, depth int, large bool) []byte {
 	be := binary.BigEndian
-	out := be.AppendUint16(nil, uint16(comp))
+	out := be.AppendUint16(nil, comp.code())
 	rb := rowBytes(w, depth)
+	comp = comp.resolved()
 	switch comp {
 	case RLE:
 		var rows []byte

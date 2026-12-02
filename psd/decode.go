@@ -47,20 +47,28 @@ var errNoComposite = errors.New("psd: no usable merged image")
 
 // The format the package registers: the default limits, white matte removed
 // from a merged image with transparency.
-func init() { oneimage.RegisterFormat(NewFormat(Limits{}, true)) }
+func init() { oneimage.RegisterFormat(NewFormat()) }
 
 // NewFormat returns the PSD format for registries of your own
-// ([oneimage.NewRegistry]). lim bounds the reader (zero fields are the
-// defaults). unmatte removes the white matte Photoshop blends a merged
-// image's transparency with, so the result has straight alpha; false returns
-// the stored samples with that alpha.
-func NewFormat(lim Limits, unmatte bool) oneimage.Format {
+// ([oneimage.NewRegistry]). Of the read options it uses [WithLimits], which
+// bounds the reader (zero fields are the defaults), and [WithKeepMatte]; the
+// others configure [Parse] and are ignored here (a decode takes its image
+// limits, parallelism and context from the [oneimage.DecodeRequest]). By
+// default the format removes the white matte Photoshop blends a merged
+// image's transparency with, so the result has straight alpha.
+func NewFormat(opts ...ReadOption) oneimage.Format {
+	var cfg readConfig
+	for _, o := range opts {
+		if o != nil {
+			o(&cfg)
+		}
+	}
 	return oneimage.Format{
 		Name:       Name,
 		MIMEType:   "image/vnd.adobe.photoshop",
 		Extensions: []string{".psd", ".psb"},
 		Sniff:      sniff,
-		Decoder:    Decoder{Limits: lim, KeepMatte: !unmatte},
+		Decoder:    Decoder{Limits: cfg.lim, KeepMatte: cfg.keepMatte},
 		Encoder:    encoder{},
 	}
 }
@@ -69,8 +77,10 @@ func sniff(head []byte) bool {
 	return len(head) >= 6 && string(head[:4]) == "8BPS" && head[4] == 0 && (head[5] == 1 || head[5] == 2)
 }
 
-// Decoder reads the merged image of a PSD or PSB. Its zero value uses the
-// default limits and removes the white matte.
+// Decoder reads the merged image of a PSD or PSB. It is the decoder of the
+// format [NewFormat] returns, which a program can reach through
+// [oneimage.Format.Decoder] to see how the format was configured. Its zero
+// value uses the default limits and removes the white matte.
 type Decoder struct {
 	// Limits bound the reader; zero fields are the defaults.
 	Limits Limits
@@ -82,6 +92,10 @@ type Decoder struct {
 // Capabilities reports none: the whole merged image is decoded.
 func (Decoder) Capabilities() oneimage.Capabilities { return 0 }
 
+// Identify reads the header, resources and layer-and-mask structure of data
+// and reports the merged image's size, depth, colour mode and ICC profile
+// (in [Details]) without decoding pixels. Structure limits come from d.Limits
+// and the size limits from lim.
 func (d Decoder) Identify(data []byte, lim oneimage.Limits) (oneimage.Info, error) {
 	lim = lim.Resolved()
 	p, err := parseContainer(data, d.Limits.Resolved(), lim, false)
@@ -123,6 +137,9 @@ func resourceData(rs []Resource, id int) []byte {
 	return nil
 }
 
+// Decode decodes the merged image of data (or, for a file without one, the
+// flattened layers) at the size the file declares. The request's context,
+// limits and parallelism apply; its region and render-size hints are ignored.
 func (d Decoder) Decode(data []byte, req *oneimage.DecodeRequest) (*oneimage.Image, error) {
 	var lim oneimage.Limits
 	ctx, par := context.Background(), 0

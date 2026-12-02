@@ -24,6 +24,7 @@ import (
 	"math"
 
 	"recursiveai.org/go/oneimage"
+	"recursiveai.org/go/oneimage/layers"
 )
 
 // Name is the registered format name.
@@ -68,26 +69,54 @@ func (m ColorMode) String() string {
 	return fmt.Sprintf("ColorMode(%d)", int(m))
 }
 
-// Compression is how channel data is stored.
+// Compression is how channel data is stored. The zero value is
+// [CompressionDefault], so an options value that does not mention compression
+// stores channels run-length encoded, as Photoshop does by default.
 type Compression int
 
-// The compression methods. The zero value is [Raw]; writers default to
-// [RLE] through [WriteOptions].
+// The compression methods. The values are the library's own; the codes of the
+// file format (0 to 3) are written by the encoder.
 const (
+	// CompressionDefault lets the writer choose; it stores [RLE].
+	CompressionDefault Compression = iota
 	// Raw stores samples as they are.
-	Raw Compression = 0
+	Raw
 	// RLE is PackBits per row.
-	RLE Compression = 1
+	RLE
 	// ZIP is a zlib stream.
-	ZIP Compression = 2
+	ZIP
 	// ZIPPrediction is a zlib stream of rows stored as differences between
 	// neighbouring samples.
-	ZIPPrediction Compression = 3
+	ZIPPrediction
 )
 
-// String returns "raw", "rle", "zip" or "zip-prediction".
+// resolved turns CompressionDefault into the method it stands for.
+func (c Compression) resolved() Compression {
+	if c == CompressionDefault {
+		return RLE
+	}
+	return c
+}
+
+// code is the compression code of the file format (Adobe PSD format,
+// "Image Data Section").
+func (c Compression) code() uint16 {
+	switch c.resolved() {
+	case RLE:
+		return 1
+	case ZIP:
+		return 2
+	case ZIPPrediction:
+		return 3
+	}
+	return 0
+}
+
+// String returns "default", "raw", "rle", "zip" or "zip-prediction".
 func (c Compression) String() string {
 	switch c {
+	case CompressionDefault:
+		return "default"
 	case Raw:
 		return "raw"
 	case RLE:
@@ -130,6 +159,14 @@ type Limits struct {
 	// MaxEffectsPerLayer is the most layer effects read from one layer
 	// (default 32). Further effects are kept in the file but not drawn.
 	MaxEffectsPerLayer int
+}
+
+// UnrestrictedLimits returns limits that are all off (negative), for files you
+// trust: a crafted file can then use as much memory and time as it declares.
+func UnrestrictedLimits() Limits {
+	return Limits{MaxLayers: -1, MaxNesting: -1, MaxBlobBytes: -1, MaxTotalBlobBytes: -1,
+		MaxChannelBytes: -1, MaxDecodedChannelBytes: -1, MaxDescriptorDepth: -1,
+		MaxDescriptorItems: -1, MaxEffectsPerLayer: -1}
 }
 
 // DefaultLimits returns the limits a zero [Limits] stands for.
@@ -199,19 +236,23 @@ type Block struct {
 }
 
 // Kind classifies a layer by the blocks it carries, in the specification's
-// terms.
-type Kind string
+// terms. It is [layers.LayerKind]: the kinds the layer model has keep its
+// values, and the PSD-only ones are added here.
+type Kind = layers.LayerKind
 
-// The layer kinds.
+// The layer kinds. KindPixel, KindGroup and KindAdjustment are those of the
+// layer model; the others refine its fill kind or name layers the model draws
+// from stored pixels.
 const (
-	KindPixel                 Kind = "pixel"
-	KindGroup                 Kind = "group"
+	KindPixel      = layers.KindPixel
+	KindGroup      = layers.KindGroup
+	KindAdjustment = layers.KindAdjustment
+
 	KindText                  Kind = "text"
 	KindSmartObject           Kind = "smart-object"
 	KindSolidColorFill        Kind = "solid-color-fill"
 	KindGradientOrPatternFill Kind = "gradient-or-pattern-fill"
 	KindShape                 Kind = "shape"
-	KindAdjustment            Kind = "adjustment"
 	KindUnsupportedAdjustment Kind = "unsupported-adjustment"
 )
 
@@ -229,7 +270,8 @@ type LayerInfo struct {
 	GroupOpen bool
 	// LayerID is the layer identifier the file stored ("lyid"), valid when
 	// HasLayerID is set.
-	LayerID    int
+	LayerID int
+	// HasLayerID reports that the file stored a layer identifier.
 	HasLayerID bool
 	// EffectsApproximated counts effects drawn only approximately (grain or
 	// noise in a shadow or glow). EffectsNotDrawn counts effects the file
