@@ -1,0 +1,393 @@
+package vp8
+
+// Frame assembly: loop filter choice, probability statistics and the two
+// partitions (RFC 6386 sections 9 and 19).
+
+import "math"
+
+// tokSink either writes bits or counts them for the probability statistics.
+type tokSink struct {
+	w     *boolWriter
+	stats *[1056][2]uint32
+}
+
+func (s *tokSink) bit(idx int, p uint8, v int) {
+	if s.w != nil {
+		s.w.bit(p, v)
+	}
+	if s.stats != nil && idx >= 0 {
+		s.stats[idx][v]++
+	}
+}
+
+// emitBlock writes the tokens of one block (section 13) and reports whether
+// it holds any level at or after first.
+func emitBlock(s *tokSink, probs *[1056]uint8, lv *[16]int16, btype, first int, ctx uint8) uint8 {
+	last := -1
+	for i := 15; i >= first; i-- {
+		if lv[i] != 0 {
+			last = i
+			break
+		}
+	}
+	i := first
+	for i < 16 {
+		base := ((btype*8+int(coefBnd[i]))*3 + int(ctx)) * 11
+		if i > last {
+			s.bit(base, probs[base], 0)
+			break
+		}
+		s.bit(base, probs[base], 1)
+		for lv[i] == 0 {
+			s.bit(base+1, probs[base+1], 0)
+			i++
+			base = ((btype*8 + int(coefBnd[i])) * 3) * 11
+		}
+		s.bit(base+1, probs[base+1], 1)
+		v := int(lv[i])
+		neg := v < 0
+		if neg {
+			v = -v
+		}
+		nctx := uint8(2)
+		if v == 1 {
+			s.bit(base+2, probs[base+2], 0)
+			nctx = 1
+		} else {
+			s.bit(base+2, probs[base+2], 1)
+			if v <= 4 {
+				s.bit(base+3, probs[base+3], 0)
+				if v == 2 {
+					s.bit(base+4, probs[base+4], 0)
+				} else {
+					s.bit(base+4, probs[base+4], 1)
+					s.bit(base+5, probs[base+5], v-3)
+				}
+			} else if v <= 10 {
+				s.bit(base+3, probs[base+3], 1)
+				s.bit(base+6, probs[base+6], 0)
+				if v <= 6 {
+					s.bit(base+7, probs[base+7], 0)
+					s.bit(-1, 159, v-5)
+				} else {
+					s.bit(base+7, probs[base+7], 1)
+					s.bit(-1, 165, (v-7)>>1)
+					s.bit(-1, 145, (v-7)&1)
+				}
+			} else {
+				s.bit(base+3, probs[base+3], 1)
+				s.bit(base+6, probs[base+6], 1)
+				cat := 2
+				switch {
+				case v >= catBase[5]:
+					cat = 5
+				case v >= catBase[4]:
+					cat = 4
+				case v >= catBase[3]:
+					cat = 3
+				}
+				b1, b0 := (cat-2)>>1, (cat-2)&1
+				s.bit(base+8, probs[base+8], b1)
+				s.bit(base+9+b1, probs[base+9+b1], b0)
+				extra := v - catBase[cat]
+				n := len(catProbs[cat])
+				for k, pr := range catProbs[cat] {
+					s.bit(-1, pr, extra>>uint(n-1-k)&1)
+				}
+			}
+		}
+		if neg {
+			s.bit(-1, 128, 1)
+		} else {
+			s.bit(-1, 128, 0)
+		}
+		i++
+		ctx = nctx
+		if i < 16 {
+			continue
+		}
+	}
+	if last >= first {
+		return 1
+	}
+	return 0
+}
+
+// emitTokens walks every macroblock in order, writing or counting tokens.
+func (e *encoder) emitTokens(s *tokSink, probs *[1056]uint8, useSkip bool) {
+	above := make([][9]uint8, e.mbw)
+	for my := 0; my < e.mbh; my++ {
+		var left [9]uint8
+		for mx := 0; mx < e.mbw; mx++ {
+			mb := &e.mbs[my*e.mbw+mx]
+			an, ln := &above[mx], &left
+			hasY2 := mb.ymode != bPred
+			if useSkip && mb.empty {
+				for k := 0; k < 8; k++ {
+					an[k], ln[k] = 0, 0
+				}
+				if hasY2 {
+					an[8], ln[8] = 0, 0
+				}
+				continue
+			}
+			first, btype := 0, 3
+			if hasY2 {
+				v := emitBlock(s, probs, &mb.lv[24], 1, 0, an[8]+ln[8])
+				an[8], ln[8] = v, v
+				first, btype = 1, 0
+			}
+			for j := 0; j < 16; j++ {
+				bx, by := j&3, j>>2
+				v := emitBlock(s, probs, &mb.lv[j], btype, first, an[bx]+ln[by])
+				an[bx], ln[by] = v, v
+			}
+			for pl := 0; pl < 2; pl++ {
+				for j := 0; j < 4; j++ {
+					ai, li := 4+pl*2+j&1, 4+pl*2+j>>1
+					v := emitBlock(s, probs, &mb.lv[16+pl*4+j], 2, 0, an[ai]+ln[li])
+					an[ai], ln[li] = v, v
+				}
+			}
+		}
+	}
+}
+
+// chooseFilter picks the loop filter level that gives the best PSNR on the
+// reconstruction, unless the options fix it.
+func (e *encoder) chooseFilter() (int, bool) {
+	if e.opt.FilterStrength >= 0 && e.opt.FilterStrength != autoFilter {
+		return e.opt.FilterStrength * 63 / 100, false
+	}
+	e.filters = make([]mbFilter, len(e.mbs))
+	sse := func(level int) float64 {
+		for i := range e.mbs {
+			mb := &e.mbs[i]
+			e.filters[i] = makeFilter(level, e.opt.Sharpness, mb.ymode == bPred || mb.nonzero)
+		}
+		f := *e.f
+		f.Y = append([]byte(nil), e.f.Y...)
+		f.U = append([]byte(nil), e.f.U...)
+		f.V = append([]byte(nil), e.f.V...)
+		if level > 0 {
+			applyLoopFilter(&f, e.mbw, e.mbh, e.filters, false)
+		}
+		return e.errorOf(&f)
+	}
+	best, bestErr := 0, sse(0)
+	try := func(l int) {
+		if l < 1 || l > 63 {
+			return
+		}
+		if v := sse(l); v < bestErr {
+			best, bestErr = l, v
+		}
+	}
+	for _, l := range []int{6, 12, 18, 24, 32, 42, 52} {
+		try(l)
+	}
+	if best > 0 {
+		c := best
+		for _, d := range []int{-3, 3, -1, 1} {
+			try(c + d)
+		}
+	}
+	return best, false
+}
+
+// autoFilter is the FilterStrength value that asks for the PSNR search.
+const autoFilter = -1
+
+func (e *encoder) errorOf(f *Frame) float64 {
+	var s float64
+	sq := func(a, b []byte, w, h, as, bs int) {
+		for y := 0; y < h; y++ {
+			ra := a[y*as : y*as+w]
+			rb := b[y*bs : y*bs+w]
+			for x := range ra {
+				d := int(ra[x]) - int(rb[x])
+				s += float64(d * d)
+			}
+		}
+	}
+	sq(f.Y, e.src.Y, e.w, e.h, f.YStride, e.src.YStride)
+	cw, ch := (e.w+1)>>1, (e.h+1)>>1
+	sq(f.U, e.src.U, cw, ch, f.UVStride, e.src.UVStride)
+	sq(f.V, e.src.V, cw, ch, f.UVStride, e.src.UVStride)
+	return s
+}
+
+func clampProb(v int) uint8 {
+	if v < 1 {
+		return 1
+	}
+	if v > 255 {
+		return 255
+	}
+	return uint8(v)
+}
+
+// write produces the frame bytes for the chosen filter level.
+func (e *encoder) write(level int, simple bool) ([]byte, error) {
+	// Which macroblocks can be skipped.
+	skipped := 0
+	for i := range e.mbs {
+		if e.mbs[i].empty {
+			skipped++
+		}
+	}
+	useSkip := skipped > 0
+	skipProb := uint8(0)
+	if useSkip {
+		skipProb = clampProb((len(e.mbs) - skipped) * 256 / len(e.mbs))
+	}
+	// Token probabilities: count, then update where it pays.
+	probs := defaultCoeffProbs
+	var stats [1056][2]uint32
+	e.emitTokens(&tokSink{stats: &stats}, &probs, useSkip)
+	var upd [1056]bool
+	for i := range probs {
+		c0, c1 := float64(stats[i][0]), float64(stats[i][1])
+		if c0+c1 == 0 {
+			continue
+		}
+		np := clampProb(int(math.Round(256 * c0 / (c0 + c1))))
+		op := probs[i]
+		old := c0*float64(bitCost(op, 0)) + c1*float64(bitCost(op, 1))
+		cur := c0*float64(bitCost(np, 0)) + c1*float64(bitCost(np, 1))
+		flagGain := float64(bitCost(coeffUpdateProbs[i], 0) - bitCost(coeffUpdateProbs[i], 1) - 8)
+		if old-cur+flagGain > 0 && np != op {
+			upd[i] = true
+			probs[i] = np
+		}
+	}
+	// First partition: header and modes.
+	bw := newBoolWriter()
+	bw.literal(0, 2)
+	if e.nseg > 1 {
+		bw.flag(true)  // segmentation on
+		bw.flag(true)  // update the map
+		bw.flag(true)  // update the quantizer and filter data
+		bw.flag(false) // deltas from the frame values
+		for s := 0; s < 4; s++ {
+			d := 0
+			if s < e.nseg {
+				d = e.qs[s].index - e.q0
+			}
+			bw.optSigned(d, 7)
+		}
+		for s := 0; s < 4; s++ {
+			bw.optSigned(0, 6)
+		}
+		for _, p := range e.segProbs() {
+			bw.flag(p != 255)
+			if p != 255 {
+				bw.literal(int(p), 8)
+			}
+		}
+	} else {
+		bw.flag(false) // no segments
+	}
+	bw.flag(simple)
+	bw.literal(level, 6)
+	bw.literal(e.opt.Sharpness, 3)
+	bw.flag(false) // no filter deltas
+	bw.literal(0, 2)
+	bw.literal(e.q0, 7)
+	for i, d := range [5]int{0, 0, 0, uvDCDelta, 0} {
+		_ = i
+		bw.optSigned(d, 4)
+	}
+	bw.flag(false)
+	for i := range probs {
+		if upd[i] {
+			bw.bit(coeffUpdateProbs[i], 1)
+			bw.literal(int(probs[i]), 8)
+		} else {
+			bw.bit(coeffUpdateProbs[i], 0)
+		}
+	}
+	bw.flag(useSkip)
+	if useSkip {
+		bw.literal(int(skipProb), 8)
+	}
+	e.writeModes(bw, useSkip, skipProb)
+	first := bw.finish()
+	if len(first) >= 1<<19 {
+		return nil, ErrTooLarge
+	}
+	tw := newBoolWriter()
+	e.emitTokens(&tokSink{w: tw}, &probs, useSkip)
+	tokens := tw.finish()
+	out := make([]byte, 0, 10+len(first)+len(tokens))
+	tag := uint32(0) | 0<<1 | 1<<4 | uint32(len(first))<<5
+	out = append(out, byte(tag), byte(tag>>8), byte(tag>>16), 0x9d, 0x01, 0x2a,
+		byte(e.w), byte(e.w>>8), byte(e.h), byte(e.h>>8))
+	out = append(out, first...)
+	out = append(out, tokens...)
+	return out, nil
+}
+
+// writeModes writes the per-macroblock headers (section 19.3).
+func (e *encoder) writeModes(bw *boolWriter, useSkip bool, skipProb uint8) {
+	sp := e.segProbs()
+	above := make([][4]uint8, e.mbw)
+	for i := range above {
+		above[i] = [4]uint8{bDC, bDC, bDC, bDC}
+	}
+	for my := 0; my < e.mbh; my++ {
+		left := [4]uint8{bDC, bDC, bDC, bDC}
+		for mx := 0; mx < e.mbw; mx++ {
+			mb := &e.mbs[my*e.mbw+mx]
+			if e.nseg > 1 {
+				bw.tree(segmentTree[:], sp[:], int(e.seg[my*e.mbw+mx]))
+			}
+			if useSkip {
+				v := 0
+				if mb.empty {
+					v = 1
+				}
+				bw.bit(skipProb, v)
+			}
+			bw.tree(kfYModeTree[:], kfYModeProbs[:], int(mb.ymode))
+			if mb.ymode == bPred {
+				for j := 0; j < 16; j++ {
+					var a, l uint8
+					if j < 4 {
+						a = above[mx][j]
+					} else {
+						a = mb.bmodes[j-4]
+					}
+					if j&3 == 0 {
+						l = left[j>>2]
+					} else {
+						l = mb.bmodes[j-1]
+					}
+					bw.tree(bModeTree[:], kfBModeProbs[(int(a)*10+int(l))*9:][:9], int(mb.bmodes[j]))
+				}
+				copy(above[mx][:], mb.bmodes[12:16])
+				left = [4]uint8{mb.bmodes[3], mb.bmodes[7], mb.bmodes[11], mb.bmodes[15]}
+			} else {
+				m := impliedBMode[mb.ymode]
+				above[mx] = [4]uint8{m, m, m, m}
+				left = [4]uint8{m, m, m, m}
+			}
+			bw.tree(uvModeTree[:], kfUVProbs[:], int(mb.uvmode))
+		}
+	}
+}
+
+// segProbs returns the probabilities of the segment tree's three branches.
+func (e *encoder) segProbs() [3]uint8 {
+	var c [4]int
+	for _, s := range e.seg {
+		c[s]++
+	}
+	p := func(a, b int) uint8 {
+		if a+b == 0 {
+			return 255
+		}
+		return clampProb(a * 256 / (a + b))
+	}
+	return [3]uint8{p(c[0]+c[1], c[2]+c[3]), p(c[0], c[1]), p(c[2], c[3])}
+}
