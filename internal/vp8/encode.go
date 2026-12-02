@@ -1,0 +1,211 @@
+package vp8
+
+import (
+	"errors"
+	"math"
+)
+
+// ErrTooLarge reports a frame whose first partition cannot be described in
+// the 19 bits the frame tag allows.
+var ErrTooLarge = errors.New("VP8 frame too large to encode")
+
+// Source is a YUV 4:2:0 picture whose planes are padded to whole macroblocks
+// (the padding repeats the edge pixels).
+type Source struct {
+	Width, Height     int
+	Y, U, V           []byte
+	YStride, UVStride int
+}
+
+// EncodeOptions controls the lossy encoder.
+type EncodeOptions struct {
+	// Quality is 0 (smallest) to 100 (best).
+	Quality int
+	// Effort is 0 (fastest) to 6 (best compression).
+	Effort int
+	// FilterStrength is the loop filter strength 0..100, or -1 to pick the
+	// level that gives the best PSNR.
+	FilterStrength int
+	// Sharpness is the loop filter sharpness 0..7.
+	Sharpness int
+	// Segments is the number of quantizer segments, 1 to 4. Macroblocks are
+	// grouped by how busy they are, and busier groups are quantized more
+	// coarsely (flat areas show quantization error more).
+	Segments int
+	// SNS is the strength 0..100 of that spread: the quantizer index of the
+	// busiest segment is raised, and the flattest lowered, by up to SNS*16/100.
+	SNS int
+}
+
+// NewSource converts RGBA pixels (straight alpha, rows stride bytes apart) to
+// padded YUV 4:2:0. Chroma averages the four pixels of each 2x2 block, weighted
+// by alpha when weightAlpha is set so transparent pixels do not bleed colour.
+func NewSource(rgba []byte, stride, w, h int, weightAlpha bool) *Source {
+	mbw, mbh := (w+15)>>4, (h+15)>>4
+	s := &Source{Width: w, Height: h, YStride: mbw * 16, UVStride: mbw * 8}
+	s.Y = make([]byte, s.YStride*mbh*16)
+	s.U = make([]byte, s.UVStride*mbh*8)
+	s.V = make([]byte, s.UVStride*mbh*8)
+	px := func(x, y int) (r, g, b, a int) {
+		if x >= w {
+			x = w - 1
+		}
+		if y >= h {
+			y = h - 1
+		}
+		p := rgba[y*stride+x*4:]
+		return int(p[0]), int(p[1]), int(p[2]), int(p[3])
+	}
+	for y := 0; y < mbh*16; y++ {
+		for x := 0; x < mbw*16; x++ {
+			r, g, b, _ := px(x, y)
+			s.Y[y*s.YStride+x] = byte((16839*r + 33059*g + 6420*b + 1<<15 + 16<<16) >> 16)
+		}
+	}
+	for y := 0; y < mbh*8; y++ {
+		for x := 0; x < mbw*8; x++ {
+			var rs, gs, bs, as int
+			for k := 0; k < 4; k++ {
+				r, g, b, a := px(2*x+k&1, 2*y+k>>1)
+				if weightAlpha {
+					rs, gs, bs, as = rs+r*a, gs+g*a, bs+b*a, as+a
+				} else {
+					rs, gs, bs, as = rs+r, gs+g, bs+b, as+1
+				}
+			}
+			if as == 0 { // fully transparent block: use the plain average
+				for k := 0; k < 4; k++ {
+					r, g, b, _ := px(2*x+k&1, 2*y+k>>1)
+					rs, gs, bs = rs+r, gs+g, bs+b
+				}
+				as = 4
+			}
+			// as scales the sums; bring them to a sum of four pixels.
+			rs, gs, bs = rs*4/as, gs*4/as, bs*4/as
+			s.U[y*s.UVStride+x] = clip255((-9719*rs - 19081*gs + 28800*bs + 128<<18 + 1<<17) >> 18)
+			s.V[y*s.UVStride+x] = clip255((28800*rs - 24116*gs - 4684*bs + 128<<18 + 1<<17) >> 18)
+		}
+	}
+	return s
+}
+
+// quantizer steps of one frame
+type quantSet struct {
+	index      int
+	y1, y2, uv [2]int32
+	lambda     float32
+}
+
+// qualityToIndex maps the 0..100 quality scale to a quantizer index.
+func qualityToIndex(quality int) int {
+	if quality < 0 {
+		quality = 0
+	}
+	if quality > 100 {
+		quality = 100
+	}
+	c := float64(quality) / 100
+	lin := c * 2 / 3
+	if c >= 0.75 {
+		lin = 2*c - 1
+	}
+	v := math.Cbrt(lin)
+	return int(math.Round(127 * (1 - v)))
+}
+
+func newQuantSet(index int) quantSet {
+	q := quantSet{index: index}
+	ac := func(i int) int32 { return acQLookup[clampQ(i)] }
+	dc := func(i int) int32 { return dcQLookup[clampQ(i)] }
+	q.y1 = [2]int32{dc(index), ac(index)}
+	y2ac := ac(index) * 155 / 100
+	if y2ac < 8 {
+		y2ac = 8
+	}
+	q.y2 = [2]int32{dc(index) * 2, y2ac}
+	uvdc := dc(index + uvDCDelta)
+	if uvdc > 132 {
+		uvdc = 132
+	}
+	q.uv = [2]int32{uvdc, ac(index)}
+	l := float32(q.y1[1])
+	q.lambda = lamScale * l * l
+	return q
+}
+
+// Tuning constants of the mode decision.
+// uvDCDelta lowers the chroma DC step: flat colour areas then keep their
+// colour more exactly for few extra bits.
+const uvDCDelta = -4
+
+const (
+	lamScale = 0.02 // Lagrangian multiplier relative to the squared AC step
+	biasDC   = 0.5
+	biasAC   = 0.42
+)
+
+type encMB struct {
+	ymode, uvmode uint8
+	bmodes        [16]uint8
+	lv            [25][16]int16 // levels in token order
+	nonzero       bool          // the decoder will see a nonzero coefficient
+	empty         bool          // no block has a token, so the macroblock can be skipped
+}
+
+type encoder struct {
+	work
+	opt        EncodeOptions
+	src        *Source
+	w, h       int
+	mbw, mbh   int
+	q          quantSet
+	qs         [4]quantSet // per segment
+	nseg       int
+	seg        []uint8 // segment of every macroblock
+	q0         int     // frame quantizer index; segment deltas are relative to it
+	mbs        []encMB
+	aboveModes [][4]uint8
+	leftModes  [4]uint8
+	filters    []mbFilter
+}
+
+// Encode compresses src as one key frame and returns the VP8 chunk payload.
+func Encode(src *Source, opt EncodeOptions) ([]byte, error) {
+	_, data, err := encodeFrame(src, opt)
+	return data, err
+}
+
+func encodeFrame(src *Source, opt EncodeOptions) (*encoder, []byte, error) {
+	if opt.Effort < 0 {
+		opt.Effort = 0
+	}
+	if opt.Effort > 6 {
+		opt.Effort = 6
+	}
+	e := &encoder{opt: opt, src: src, w: src.Width, h: src.Height}
+	e.mbw, e.mbh = (e.w+15)>>4, (e.h+15)>>4
+	base := qualityToIndex(opt.Quality)
+	e.q = newQuantSet(base)
+	e.work.mbw = e.mbw
+	e.f = &Frame{Width: e.w, Height: e.h, YStride: e.mbw * 16, UVStride: e.mbw * 8}
+	e.f.Y = make([]byte, e.f.YStride*e.mbh*16)
+	e.f.U = make([]byte, e.f.UVStride*e.mbh*8)
+	e.f.V = make([]byte, e.f.UVStride*e.mbh*8)
+	e.mbs = make([]encMB, e.mbw*e.mbh)
+	e.q0 = base
+	e.assignSegments(base)
+	e.aboveModes = make([][4]uint8, e.mbw)
+	for i := range e.aboveModes {
+		e.aboveModes[i] = [4]uint8{bDC, bDC, bDC, bDC}
+	}
+	for my := 0; my < e.mbh; my++ {
+		e.leftModes = [4]uint8{bDC, bDC, bDC, bDC}
+		for mx := 0; mx < e.mbw; mx++ {
+			e.q = e.qs[e.seg[my*e.mbw+mx]]
+			e.encodeMB(mx, my)
+		}
+	}
+	level, simple := e.chooseFilter()
+	data, err := e.write(level, simple)
+	return e, data, err
+}

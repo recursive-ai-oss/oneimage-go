@@ -1,0 +1,512 @@
+package vp8
+
+// Forward transforms and quantization.
+
+// fdct is the forward DCT of a 4x4 residual (row-major in, coefficients
+// row-major out), scaled to match the inverse of section 14.4.
+func fdct(in *[16]int, out *[16]int) {
+	var t [16]int
+	for i := 0; i < 4; i++ {
+		a1 := (in[4*i] + in[4*i+3]) * 8
+		b1 := (in[4*i+1] + in[4*i+2]) * 8
+		c1 := (in[4*i+1] - in[4*i+2]) * 8
+		d1 := (in[4*i] - in[4*i+3]) * 8
+		t[4*i] = a1 + b1
+		t[4*i+2] = a1 - b1
+		t[4*i+1] = (c1*2217 + d1*5352 + 14500) >> 12
+		t[4*i+3] = (d1*2217 - c1*5352 + 7500) >> 12
+	}
+	for i := 0; i < 4; i++ {
+		a1 := t[i] + t[12+i]
+		b1 := t[4+i] + t[8+i]
+		c1 := t[4+i] - t[8+i]
+		d1 := t[i] - t[12+i]
+		out[i] = (a1 + b1 + 7) >> 4
+		out[8+i] = (a1 - b1 + 7) >> 4
+		out[4+i] = (c1*2217+d1*5352+12000)>>16 + b2i(d1 != 0)
+		out[12+i] = (d1*2217 - c1*5352 + 51000) >> 16
+	}
+}
+
+func b2i(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
+}
+
+// fwht is the forward Walsh-Hadamard transform of the sixteen luma DC values,
+// the inverse of iwht up to rounding.
+func fwht(in *[16]int, out *[16]int) {
+	var t [16]int
+	for i := 0; i < 4; i++ {
+		a, b, c, d := in[4*i], in[4*i+1], in[4*i+2], in[4*i+3]
+		t[4*i] = a + b + c + d
+		t[4*i+1] = a + b - c - d
+		t[4*i+2] = a - b - c + d
+		t[4*i+3] = a - b + c - d
+	}
+	for i := 0; i < 4; i++ {
+		a, b, c, d := t[i], t[4+i], t[8+i], t[12+i]
+		out[i] = half(a + b + c + d)
+		out[4+i] = half(a + b - c - d)
+		out[8+i] = half(a - b - c + d)
+		out[12+i] = half(a - b + c - d)
+	}
+}
+
+// half divides by two, rounding half away from zero.
+func half(v int) int {
+	if v < 0 {
+		return -((-v + 1) >> 1)
+	}
+	return (v + 1) >> 1
+}
+
+// levelBits estimates the bits of a coefficient level.
+var levelBits = func() (t [2200]float32) {
+	for v := 1; v < len(t); v++ {
+		n := 0
+		for x := v; x > 1; x >>= 1 {
+			n++
+		}
+		t[v] = 3 + 2*float32(n)
+	}
+	return
+}()
+
+func lvBits(v int) float32 {
+	if v < 0 {
+		v = -v
+	}
+	if v >= len(levelBits) {
+		v = len(levelBits) - 1
+	}
+	return levelBits[v]
+}
+
+// quantize quantizes coef (row-major) into levels in token order from
+// position first, fills deq with the dequantized coefficients (row-major)
+// and returns the position after the last nonzero level (first when none)
+// together with an estimate of the bits the block takes.
+func quantize(coef *[16]int, first int, q [2]int32, lv *[16]int16, deq *[16]int16) (end int, bits float32) {
+	end = first
+	for i := first; i < 16; i++ {
+		r := zigzag[i]
+		c := coef[r]
+		step := q[1]
+		bias := biasAC
+		if i == 0 {
+			step, bias = q[0], biasDC
+		}
+		a := c
+		if a < 0 {
+			a = -a
+		}
+		l := int((float32(a) + float32(step)*float32(bias)) / float32(step))
+		if l > 2047 {
+			l = 2047
+		}
+		if c < 0 {
+			l = -l
+		}
+		lv[i] = int16(l)
+		deq[r] = int16(l * int(step))
+		if l != 0 {
+			end = i + 1
+		}
+	}
+	for i := first; i < end; i++ {
+		if lv[i] == 0 {
+			bits++
+		} else {
+			bits += lvBits(int(lv[i]))
+		}
+	}
+	bits += 0.5
+	return
+}
+
+// blockBits estimates the bits of levels lv[first:end].
+func blockBits(lv *[16]int16, first, end int) float32 {
+	var bits float32 = 0.5
+	for i := first; i < end; i++ {
+		if lv[i] == 0 {
+			bits++
+		} else {
+			bits += lvBits(int(lv[i]))
+		}
+	}
+	return bits
+}
+
+// recon4 adds the inverse transform of deq to a copy of the 4x4 prediction.
+func recon4(pred []byte, po, ps int, deq *[16]int16, end int, out *[16]byte) {
+	for r := 0; r < 4; r++ {
+		copy(out[r*4:r*4+4], pred[po+r*ps:po+r*ps+4])
+	}
+	if end > 1 {
+		idctAdd(out[:], 0, 4, deq)
+	} else if deq[0] != 0 {
+		dc := (int(deq[0]) + 4) >> 3
+		for i := range out {
+			out[i] = clip255(int(out[i]) + dc)
+		}
+	}
+}
+
+// refineDC tries the DC level one step either side of the quantized one and
+// keeps the cheapest by distortion plus rate. It returns the new end.
+func refineDC(lv, deq *[16]int16, end int, dcq int32, lambda float32, pred []byte, po, ps int, src []byte, ss int) int {
+	var rec [16]byte
+	bestLv := lv[0]
+	bestEnd := end
+	recon4(pred, po, ps, deq, end, &rec)
+	bestJ := float32(ssd4(src, ss, rec[:], 4)) + lambda*blockBits(lv, 0, end)
+	orig := lv[0]
+	for _, d := range [2]int16{-1, 1} {
+		l := orig + d
+		if l > 2047 || l < -2047 {
+			continue
+		}
+		lv[0] = l
+		deq[0] = int16(int32(l) * dcq)
+		e := 0
+		for i := 15; i >= 0; i-- {
+			if lv[i] != 0 {
+				e = i + 1
+				break
+			}
+		}
+		recon4(pred, po, ps, deq, e, &rec)
+		j := float32(ssd4(src, ss, rec[:], 4)) + lambda*blockBits(lv, 0, e)
+		if j < bestJ {
+			bestJ, bestLv, bestEnd = j, l, e
+		}
+	}
+	lv[0] = bestLv
+	deq[0] = int16(int32(bestLv) * dcq)
+	return bestEnd
+}
+
+// residual4 computes src-pred of a 4x4 block.
+func residual4(src []byte, sstride int, pred []byte, pstride int, out *[16]int) {
+	for r := 0; r < 4; r++ {
+		for c := 0; c < 4; c++ {
+			out[4*r+c] = int(src[r*sstride+c]) - int(pred[r*pstride+c])
+		}
+	}
+}
+
+// ssd4 is the squared error between a source block and a reconstructed one.
+func ssd4(src []byte, sstride int, rec []byte, rstride int) int {
+	s := 0
+	for r := 0; r < 4; r++ {
+		for c := 0; c < 4; c++ {
+			d := int(src[r*sstride+c]) - int(rec[r*rstride+c])
+			s += d * d
+		}
+	}
+	return s
+}
+
+// srcBlock returns the source pixels of a macroblock plane region.
+func (e *encoder) srcY(mx, my int) ([]byte, int) {
+	return e.src.Y[my*16*e.src.YStride+mx*16:], e.src.YStride
+}
+
+func (e *encoder) srcUV(plane []byte, mx, my int) ([]byte, int) {
+	return plane[my*8*e.src.UVStride+mx*8:], e.src.UVStride
+}
+
+type candidate struct {
+	score float32
+	lv    [25][16]int16
+	ends  [25]uint8
+	mode  uint8
+	bm    [16]uint8
+}
+
+// encodeMB chooses the prediction modes and quantized levels of one
+// macroblock and reconstructs it into the frame.
+func (e *encoder) encodeMB(mx, my int) {
+	mb := &e.mbs[my*e.mbw+mx]
+	e.fillBorders(mx, my)
+	eff := e.opt.Effort
+	// Luma: whole-macroblock modes, then (at higher effort) subblock modes.
+	best := e.tryI16(mx, my, mb)
+	if eff >= 2 {
+		c4 := e.tryI4(mx, my, mb)
+		if c4.score < best.score {
+			best = c4
+		}
+	}
+	mb.ymode = best.mode
+	mb.bmodes = best.bm
+	for j := 0; j < 16; j++ {
+		mb.lv[j] = best.lv[j]
+	}
+	mb.lv[24] = best.lv[24]
+	uv := e.tryUV(mx, my, mb)
+	mb.uvmode = uv.mode
+	for j := 16; j < 24; j++ {
+		mb.lv[j] = uv.lv[j]
+	}
+	ends := best.ends
+	for j := 16; j < 24; j++ {
+		ends[j] = uv.ends[j]
+	}
+	// Context for the neighbours' subblock modes.
+	if mb.ymode == bPred {
+		copy(e.aboveModes[mx][:], mb.bmodes[12:16])
+		e.leftModes = [4]uint8{mb.bmodes[3], mb.bmodes[7], mb.bmodes[11], mb.bmodes[15]}
+	} else {
+		m := impliedBMode[mb.ymode]
+		e.aboveModes[mx] = [4]uint8{m, m, m, m}
+		e.leftModes = [4]uint8{m, m, m, m}
+	}
+	e.reconFromLevels(mb, &ends, mx, my)
+}
+
+// reconFromLevels dequantizes the chosen levels and reconstructs the
+// macroblock exactly as a decoder will.
+func (e *encoder) reconFromLevels(mb *encMB, ends *[25]uint8, mx, my int) {
+	e.clearBlocks()
+	q := e.q
+	hasY2 := mb.ymode != bPred
+	first := 0
+	if hasY2 {
+		first = 1
+		for i := 0; i < 16; i++ {
+			e.blk[24][zigzag[i]] = int16(int32(mb.lv[24][i]) * q.y2[b2idx(i)])
+		}
+		iwht(&e.blk[24], &e.blk)
+	}
+	for j := 0; j < 16; j++ {
+		for i := first; i < 16; i++ {
+			e.blk[j][zigzag[i]] = int16(int32(mb.lv[j][i]) * q.y1[b2idx(i)])
+		}
+		e.ends[j] = ends[j]
+	}
+	for j := 16; j < 24; j++ {
+		for i := 0; i < 16; i++ {
+			e.blk[j][zigzag[i]] = int16(int32(mb.lv[j][i]) * q.uv[b2idx(i)])
+		}
+		e.ends[j] = ends[j]
+	}
+	mb.empty = true
+	for j := 0; j < 25; j++ {
+		start := 0
+		if j < 16 && hasY2 {
+			start = 1
+		}
+		if j == 24 && !hasY2 {
+			continue
+		}
+		for i := start; i < 16; i++ {
+			if mb.lv[j][i] != 0 {
+				mb.empty = false
+			}
+		}
+	}
+	mbi := mbInfo{ymode: mb.ymode, uvmode: mb.uvmode, bmodes: mb.bmodes}
+	mb.nonzero = false
+	for i := 0; i < 24; i++ {
+		if e.ends[i] > 1 || e.blk[i][0] != 0 {
+			mb.nonzero = true
+			break
+		}
+	}
+	// A macroblock without coefficients can be coded as skipped.
+	e.reconstruct(&mbi, mx, my)
+}
+
+func b2idx(i int) int {
+	if i == 0 {
+		return 0
+	}
+	return 1
+}
+
+// tryI16 evaluates the four whole-macroblock luma modes.
+func (e *encoder) tryI16(mx, my int, mb *encMB) candidate {
+	src, ss := e.srcY(mx, my)
+	var best candidate
+	best.score = 1e30
+	modes := []int{dcPred, tmPred, vPred, hPred}
+	if e.opt.Effort == 0 {
+		modes = modes[:2]
+	}
+	q := e.q
+	for _, m := range modes {
+		predictBlock(e.yw[:], ybps, 16, m, mx > 0, my > 0)
+		var c candidate
+		c.mode = uint8(m)
+		var coefs [16][16]int
+		var dcs, y2 [16]int
+		for j := 0; j < 16; j++ {
+			o := (j>>2*4+1)*ybps + (j&3)*4 + 1
+			var res [16]int
+			residual4(src[(j>>2)*4*ss+(j&3)*4:], ss, e.yw[o:], ybps, &res)
+			fdct(&res, &coefs[j])
+			dcs[j] = coefs[j][0]
+		}
+		fwht(&dcs, &y2)
+		var deq24 [16]int16
+		_, bits := quantize(&y2, 0, q.y2, &c.lv[24], &deq24)
+		var tmp [16 * 16]byte
+		for r := 0; r < 16; r++ {
+			copy(tmp[r*16:], e.yw[(r+1)*ybps+1:(r+1)*ybps+17])
+		}
+		var blk [25][16]int16
+		blk[24] = deq24
+		iwht(&blk[24], &blk)
+		ssd := 0
+		for j := 0; j < 16; j++ {
+			var deq [16]int16
+			end, b := quantize(&coefs[j], 1, q.y1, &c.lv[j], &deq)
+			deq[0] = blk[j][0]
+			bits += b
+			c.ends[j] = uint8(end)
+			o := (j>>2)*4*16 + (j&3)*4
+			if end > 1 {
+				idctAdd(tmp[:], o, 16, &deq)
+			} else if deq[0] != 0 {
+				dc := (int(deq[0]) + 4) >> 3
+				for r := 0; r < 4; r++ {
+					for cc := 0; cc < 4; cc++ {
+						tmp[o+r*16+cc] = clip255(int(tmp[o+r*16+cc]) + dc)
+					}
+				}
+			}
+			ssd += ssd4(src[(j>>2)*4*ss+(j&3)*4:], ss, tmp[o:], 16)
+		}
+		c.score = float32(ssd) + q.lambda*(bits+treeCost(kfYModeTree[:], kfYModeProbs[:], m))
+		if c.score < best.score {
+			best = c
+		}
+	}
+	return best
+}
+
+// tryI4 evaluates subblock prediction: each of the 16 blocks takes its best
+// of ten modes given the reconstruction of the blocks before it.
+func (e *encoder) tryI4(mx, my int, mb *encMB) candidate {
+	src, ss := e.srcY(mx, my)
+	q := e.q
+	var c candidate
+	c.mode = bPred
+	yw := e.yw[:]
+	for by := 1; by < 4; by++ {
+		copy(yw[by*4*ybps+17:by*4*ybps+21], yw[17:21])
+	}
+	nmodes := 10
+	order := [10]uint8{bDC, bTM, bVE, bHE, bLD, bRD, bVR, bVL, bHD, bHU}
+	if e.opt.Effort < 3 {
+		nmodes = 4
+	}
+	total := float32(0)
+	for j := 0; j < 16; j++ {
+		o := (j>>2*4+1)*ybps + (j&3)*4 + 1
+		bx, by := j&3, j>>2
+		var a, l uint8
+		if by == 0 {
+			a = e.aboveModes[mx][bx]
+		} else {
+			a = c.bm[j-4]
+		}
+		if bx == 0 {
+			l = e.leftModes[by]
+		} else {
+			l = c.bm[j-1]
+		}
+		probs := kfBModeProbs[(int(a)*10+int(l))*9:][:9]
+		sp := src[by*4*ss+bx*4:]
+		bestScore := float32(1e30)
+		var bestRec [16]byte
+		var bestLv [16]int16
+		var bestEnd int
+		var bestMode uint8
+		for mi := 0; mi < nmodes; mi++ {
+			m := order[mi]
+			predict4(m, yw, o, ybps)
+			var res, co [16]int
+			residual4(sp, ss, yw[o:], ybps, &res)
+			fdct(&res, &co)
+			var lv, deq [16]int16
+			end, bits := quantize(&co, 0, q.y1, &lv, &deq)
+			if e.opt.Effort >= 4 {
+				end = refineDC(&lv, &deq, end, q.y1[0], q.lambda, yw, o, ybps, sp, ss)
+				bits = blockBits(&lv, 0, end)
+			}
+			var rec [16]byte
+			recon4(yw, o, ybps, &deq, end, &rec)
+			ssd := ssd4(sp, ss, rec[:], 4)
+			score := float32(ssd) + q.lambda*(bits+treeCost(bModeTree[:], probs, int(m)))
+			if score < bestScore {
+				bestScore, bestRec, bestLv, bestEnd, bestMode = score, rec, lv, end, m
+			}
+		}
+		total += bestScore
+		c.bm[j] = bestMode
+		c.lv[j] = bestLv
+		c.ends[j] = uint8(bestEnd)
+		for r := 0; r < 4; r++ {
+			copy(yw[o+r*ybps:o+r*ybps+4], bestRec[r*4:r*4+4])
+		}
+	}
+	c.score = total
+	return c
+}
+
+// tryUV picks the chroma mode shared by both planes.
+func (e *encoder) tryUV(mx, my int, mb *encMB) candidate {
+	q := e.q
+	var best candidate
+	best.score = 1e30
+	for _, m := range []int{dcPred, tmPred, vPred, hPred} {
+		predictBlock(e.uw[:], cbps, 8, m, mx > 0, my > 0)
+		predictBlock(e.vw[:], cbps, 8, m, mx > 0, my > 0)
+		var c candidate
+		c.mode = uint8(m)
+		ssd := 0
+		bits := float32(0)
+		for pl := 0; pl < 2; pl++ {
+			wb := e.uw[:]
+			plane := e.src.U
+			if pl == 1 {
+				wb, plane = e.vw[:], e.src.V
+			}
+			src, ss := e.srcUV(plane, mx, my)
+			var tmp [64]byte
+			for r := 0; r < 8; r++ {
+				copy(tmp[r*8:], wb[(r+1)*cbps+1:(r+1)*cbps+9])
+			}
+			for j := 0; j < 4; j++ {
+				o := (j>>1*4+1)*cbps + (j&1)*4 + 1
+				t := (j>>1)*4*8 + (j&1)*4
+				sp := src[(j>>1)*4*ss+(j&1)*4:]
+				var res, co [16]int
+				residual4(sp, ss, wb[o:], cbps, &res)
+				fdct(&res, &co)
+				var deq [16]int16
+				k := 16 + pl*4 + j
+				end, b := quantize(&co, 0, q.uv, &c.lv[k], &deq)
+				if e.opt.Effort >= 3 {
+					end = refineDC(&c.lv[k], &deq, end, q.uv[0], q.lambda, tmp[:], t, 8, sp, ss)
+					b = blockBits(&c.lv[k], 0, end)
+				}
+				c.ends[k] = uint8(end)
+				bits += b
+				var rec [16]byte
+				recon4(tmp[:], t, 8, &deq, end, &rec)
+				ssd += ssd4(sp, ss, rec[:], 4)
+			}
+		}
+		c.score = float32(ssd) + q.lambda*(bits+treeCost(uvModeTree[:], kfUVProbs[:], m))
+		if c.score < best.score {
+			best = c
+		}
+	}
+	return best
+}
