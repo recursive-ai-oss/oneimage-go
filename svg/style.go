@@ -57,8 +57,11 @@ func (r *renderer) rootStyle() *style {
 
 func keyword(s string) string { return asciiLower(strings.TrimSpace(s)) }
 
+// fontSizeKeywords are the absolute size keywords as multiples of medium,
+// each step a factor of 1.2 (CSS Fonts 3 section 3.5, scaling factor).
 var fontSizeKeywords = map[string]float64{
-	"xx-small": 9, "x-small": 10, "small": 13, "medium": 16, "large": 18, "x-large": 24, "xx-large": 32,
+	"xx-small": 1 / (1.2 * 1.2 * 1.2), "x-small": 1 / (1.2 * 1.2), "small": 1 / 1.2, "medium": 1,
+	"large": 1.2, "x-large": 1.2 * 1.2, "xx-large": 1.2 * 1.2 * 1.2,
 }
 
 // resolveStyle computes the style of n given its parent's.
@@ -76,7 +79,7 @@ func (r *renderer) resolveStyle(n *node, parent *style) *style {
 			s.fontSize = parent.fontSize * 1.2
 		default:
 			if k, ok := fontSizeKeywords[v]; ok {
-				s.fontSize = k * r.cfg.fontSize / 16
+				s.fontSize = k * r.cfg.fontSize
 			} else if l, ok := parseLength(v); ok {
 				switch l.unit {
 				case unitNone:
