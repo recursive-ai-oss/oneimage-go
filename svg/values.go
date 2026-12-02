@@ -45,9 +45,6 @@ func (m mat) invert() (mat, bool) {
 func translate(x, y float64) mat { return mat{1, 0, 0, 1, x, y} }
 func scaleM(x, y float64) mat    { return mat{x, 0, 0, y, 0, 0} }
 
-// meanScale is the geometric mean of the matrix's axis scales.
-func (m mat) meanScale() float64 { return math.Sqrt(math.Abs(m.det())) }
-
 // scanner is a cursor over an attribute value.
 type scanner struct {
 	s string

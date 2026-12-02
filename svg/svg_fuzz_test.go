@@ -1,0 +1,105 @@
+package svg
+
+import (
+	"bytes"
+	"errors"
+	"testing"
+
+	"recursiveai.org/go/oneimage"
+)
+
+// fuzzLimits keeps one fuzz iteration small and fast.
+func fuzzLimits() Limits {
+	return Limits{
+		MaxDocumentBytes: 1 << 16, MaxElements: 2000, MaxDepth: 32, MaxPathSegments: 20000,
+		MaxCSSBytes: 1 << 15, MaxCSSRules: 500, MaxCSSMatchSteps: 200000, MaxInstances: 2000,
+		MaxTextCharacters: 2000, MaxFilterPrimitives: 16,
+	}
+}
+
+// ok reports whether err is nil or one of the errors a hostile document may
+// legitimately cause.
+func fuzzErr(t *testing.T, err error) {
+	t.Helper()
+	if err == nil {
+		return
+	}
+	var fe *oneimage.FormatError
+	var le *oneimage.LimitError
+	if errors.As(err, &fe) || errors.As(err, &le) || errors.Is(err, oneimage.ErrUnsupported) {
+		return
+	}
+	t.Fatalf("unexpected error type %T: %v", err, err)
+}
+
+func FuzzXML(f *testing.F) {
+	f.Add([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="4" height="4"><g a="&amp;&#65;"><!-- c --><![CDATA[x]]></g></svg>`))
+	f.Add([]byte("\xff\xfe<\x00s\x00v\x00g\x00/\x00>\x00"))
+	f.Add([]byte(`<?xml version="1.0" encoding="ISO-8859-1"?><svg xmlns="http://www.w3.org/2000/svg"/>`))
+	f.Add([]byte(`<!DOCTYPE svg [<!ENTITY a "b">]><svg>&a;</svg>`))
+	f.Fuzz(func(t *testing.T, data []byte) {
+		lim := fuzzLimits()
+		a, err1 := parseXML(data, &lim)
+		b, err2 := parseXML(data, &lim)
+		if (err1 == nil) != (err2 == nil) {
+			t.Fatalf("parse is not deterministic: %v / %v", err1, err2)
+		}
+		if err1 == nil && (a == nil || b == nil || a.name != b.name || len(a.kids) != len(b.kids)) {
+			t.Fatalf("parse results differ")
+		}
+	})
+}
+
+func FuzzCSS(f *testing.F) {
+	f.Add(`rect { fill: red } .a, #b > g:first-child { stroke: url(#x) blue !important }`, `fill:green;opacity:.5`)
+	f.Add(`@media print { * { display:none } } @import "x"; a[b~="c"]::before{}`, `;;:`)
+	f.Add(`rect:not(.a):nth-child(2n+1) + circle ~ path { transform: rotate(3deg) }`, `filter: blur(2px) drop-shadow(1px 1px red)`)
+	f.Fuzz(func(t *testing.T, sheet, inline string) {
+		if len(sheet) > 4000 || len(inline) > 1000 {
+			return
+		}
+		var doc bytes.Buffer
+		doc.WriteString(`<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><style><![CDATA[`)
+		doc.WriteString(sheet)
+		doc.WriteString(`]]></style><g class="a" id="b"><rect class="a" width="4" height="4" style="`)
+		for _, c := range []byte(inline) { // keep the attribute well formed
+			if c != '"' && c != '<' && c != '&' {
+				doc.WriteByte(c)
+			}
+		}
+		doc.WriteString(`"/><circle r="2"/></g></svg>`)
+		lim := fuzzLimits()
+		root, err := parseXML(doc.Bytes(), &lim)
+		if err != nil {
+			return
+		}
+		fuzzErr(t, applyStyles(root, &lim))
+	})
+}
+
+func FuzzDocument(f *testing.F) {
+	f.Add([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><rect width="8" height="8" fill="red"/></svg>`))
+	f.Add([]byte(`<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="8" height="8"><defs><linearGradient id="g"><stop offset="0"/><stop offset="1" stop-color="#fff"/></linearGradient><filter id="f"><feGaussianBlur stdDeviation="1"/><feOffset dx="2"/></filter><marker id="m" markerWidth="2" markerHeight="2"><path d="M0 0L2 1L0 2z"/></marker></defs><path d="M1 1 C 4 0 6 6 7 7 A 2 2 0 1 1 1 7z" fill="url(#g)" stroke="#000" filter="url(#f)" marker-end="url(#m)"/><use xlink:href="#m"/></svg>`))
+	f.Add([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><mask id="a"><rect width="8" height="8" mask="url(#b)"/></mask><mask id="b"><rect width="8" height="8" mask="url(#a)"/></mask><rect width="8" height="8" mask="url(#a)"/></svg>`))
+	f.Fuzz(func(t *testing.T, data []byte) {
+		lim := fuzzLimits()
+		d, err := Parse(data, WithLimits(lim), WithSystemFonts(false))
+		if err != nil {
+			fuzzErr(t, err)
+			return
+		}
+		w, h := d.PixelSize()
+		if w > 64 || h > 64 || w < 1 || h < 1 {
+			w, h = 16, 16
+		}
+		a, err := d.Render(w, h)
+		if err != nil {
+			fuzzErr(t, err)
+			return
+		}
+		b, err := d.Render(w, h)
+		if err != nil || !bytes.Equal(a.Pix8, b.Pix8) {
+			t.Fatalf("rendering twice differs (err %v)", err)
+		}
+	})
+}

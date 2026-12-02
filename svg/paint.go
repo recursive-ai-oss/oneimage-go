@@ -138,6 +138,9 @@ func (r *renderer) strokePathWith(c *rctx, path geom.Path, bb rect) error {
 	return r.fillFlat(c.dst, ofl, raster.NonZero, !st.crisp, p)
 }
 
+// strokeResolveMaxPoints is the largest stroke outline whose overlaps are resolved.
+const strokeResolveMaxPoints = 1 << 19
+
 // strokeOutline returns the device-space outline of the stroke of path.
 func (r *renderer) strokeOutline(c *rctx, path geom.Path) (*geom.Flat, bool) {
 	st := c.st
@@ -203,8 +206,13 @@ func (r *renderer) strokeOutline(c *rctx, path geom.Path) (*geom.Flat, bool) {
 	if err != nil {
 		return nil, false
 	}
-	if res, err := boolean.Resolve(&ofl, boolean.NonZero); err == nil {
-		ofl = res
+	// Resolving overlaps keeps joins and self-crossings from double counting
+	// coverage. It needs memory in proportion to the outline, so the outline
+	// of a path with millions of segments is rasterised as it is.
+	if len(ofl.Pts) <= 2*strokeResolveMaxPoints {
+		if res, err := boolean.Resolve(&ofl, boolean.NonZero); err == nil {
+			ofl = res
+		}
 	}
 	return &ofl, true
 }
