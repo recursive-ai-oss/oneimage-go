@@ -333,12 +333,6 @@ func (x *exifBlock) gps(es []exifEntry) *GPS {
 	return g
 }
 
-// TryParseExif is [ParseExif] reporting failure as ok == false.
-func TryParseExif(exif []byte) (f ExifFields, ok bool) {
-	f, err := ParseExif(exif)
-	return f, err == nil
-}
-
 // ExifForOutput returns a copy of an Exif block with its size and orientation
 // tags set for an image of the given size and orientation: Orientation in the
 // first IFD and PixelXDimension and PixelYDimension in the Exif IFD, each

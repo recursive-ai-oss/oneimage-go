@@ -195,9 +195,6 @@ func TestParseExifLeniency(t *testing.T) {
 		if _, err := ParseExif(bad); !errors.Is(err, ErrFormat) {
 			t.Errorf("%q: %v", bad, err)
 		}
-		if _, ok := TryParseExif(bad); ok {
-			t.Errorf("%q parsed", bad)
-		}
 	}
 }
 
