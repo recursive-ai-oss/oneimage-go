@@ -1,0 +1,615 @@
+package oneimage
+
+import (
+	"bytes"
+	"encoding/binary"
+	"fmt"
+	"image"
+	"io"
+	"math"
+	"sort"
+
+	"recursiveai.org/go/oneimage/internal/flate"
+	"recursiveai.org/go/oneimage/internal/lzw"
+)
+
+// tiffEncoder writes TIFF 6.0 and BigTIFF files, one page per frame; see
+// [TIFFOptions].
+//
+// Gray, RGB and CMYK pixmaps of 8 or 16 bits and 32-bit floats are written as
+// they are; straight alpha becomes an unassociated extra sample and
+// premultiplied alpha an associated one, so the pixels read back exactly.
+// Half-float pixmaps are widened to 32-bit floats. An *image.Paletted frame
+// is written as a palette image. Other image types are converted to 8-bit
+// RGBA. Lab pixmaps are an [ErrUnsupported] error.
+//
+// Samples are written in the byte order the options choose (little endian by
+// default), in strips of the chosen height. The ICC profile and XMP packet of
+// the image are written to the first page unless StripMetadata is set, and so
+// is its Exif block (the main directory's descriptive tags, the Exif and GPS
+// directories). A page's orientation is taken from the Exif block or from the
+// [TIFFInfo] of a decoded TIFF, and its resolution from the latter.
+type tiffEncoder struct{}
+
+// tiffOut is the page layout the encoder chose for one frame.
+type tiffOut struct {
+	w, h      int
+	bps       int
+	spp       int
+	photo     int
+	sampleFmt int
+	extra     int // ExtraSamples value, 0 for none
+	pix8      []uint8
+	pix16     []uint16
+	pixF      []float32
+	stride    int // samples
+	cmap      []uint16
+	orient    int
+	xres      float64
+	yres      float64
+	runit     int
+}
+
+func tiffPagePixmap(fr image.Image) (*tiffOut, error) {
+	if pal, ok := fr.(*image.Paletted); ok {
+		o := &tiffOut{w: pal.Rect.Dx(), h: pal.Rect.Dy(), bps: 8, spp: 1, photo: 3, sampleFmt: 1,
+			pix8: pal.Pix, stride: pal.Stride}
+		if len(pal.Palette) <= 256 {
+			o.cmap = make([]uint16, 3*256)
+			for i, c := range pal.Palette {
+				r, g, b, a := c.RGBA()
+				if a != 0xffff {
+					goto expand // a palette with transparency is written as RGBA
+				}
+				o.cmap[i], o.cmap[256+i], o.cmap[512+i] = uint16(r), uint16(g), uint16(b)
+			}
+			// Rows start at the rectangle's origin in Pix.
+			o.pix8 = pal.Pix[pal.PixOffset(pal.Rect.Min.X, pal.Rect.Min.Y):]
+			return o, nil
+		}
+	}
+expand:
+	var pm *Pixmap
+	switch v := fr.(type) {
+	case *Pixmap:
+		pm = v
+	default:
+		pm = FromImage(fr)
+	}
+	if pm == nil {
+		return nil, errNoPixels()
+	}
+	f := pm.Format
+	if f.Model == Lab {
+		return nil, tiffUnsupported("writing Lab pixels")
+	}
+	if f.Sample == Float16 {
+		q, err := pm.Convert(PixelFormat{f.Model, Float32, f.Alpha})
+		if err != nil {
+			return nil, err
+		}
+		pm, f = q, q.Format
+	}
+	o := &tiffOut{w: pm.Rect.Dx(), h: pm.Rect.Dy(), spp: f.Channels(), sampleFmt: 1,
+		pix8: pm.Pix8, pix16: pm.Pix16, pixF: pm.PixF, stride: pm.Stride}
+	switch f.Sample {
+	case Uint8:
+		o.bps = 8
+	case Uint16:
+		o.bps = 16
+	case Float32:
+		o.bps, o.sampleFmt = 32, 3
+	}
+	switch f.Model {
+	case Gray:
+		o.photo = 1
+	case RGB:
+		o.photo = 2
+	case CMYK:
+		o.photo = 5
+	}
+	switch f.Alpha {
+	case AlphaStraight:
+		o.extra = 2
+	case AlphaPremultiplied:
+		o.extra = 1
+	}
+	return o, nil
+}
+
+func (tiffEncoder) Encode(w io.Writer, img *Image, opts any) error {
+	var o TIFFOptions
+	switch v := opts.(type) {
+	case nil:
+	case *TIFFOptions:
+		if v != nil {
+			o = *v
+		}
+	case TIFFOptions:
+		o = v
+	default:
+		return errOptions(tiffName, opts)
+	}
+	if img == nil || len(img.Frames) == 0 {
+		return fmt.Errorf("%w: no image to encode", ErrOperation)
+	}
+	switch o.Compression {
+	case 0, TIFFCompressionNone, TIFFCompressionLZW, TIFFCompressionDeflate, TIFFCompressionPackBits:
+	default:
+		return tiffUnsupported("writing " + o.Compression.String() + " compression")
+	}
+	if o.Compression == 0 {
+		o.Compression = TIFFCompressionNone
+	}
+	if o.DeflateLevel < 0 || o.DeflateLevel > 9 {
+		return fmt.Errorf("%w: Deflate level %d is outside 1..9", ErrOperation, o.DeflateLevel)
+	}
+	if o.DeflateLevel == 0 {
+		o.DeflateLevel = 6
+	}
+	if o.RowsPerStrip < 0 {
+		return fmt.Errorf("%w: rows per strip %d", ErrOperation, o.RowsPerStrip)
+	}
+	e := &tiffWriter{o: o}
+	if o.BigEndian {
+		e.bo = binary.BigEndian
+	} else {
+		e.bo = binary.LittleEndian
+	}
+	var ti *TIFFInfo
+	if v, ok := img.Details.(*TIFFInfo); ok {
+		ti = v
+	}
+	if o.BigTIFF {
+		e.buf = append(e.buf, e.hdr(43)...)
+		e.buf = append(e.buf, make([]byte, 8)...) // first IFD offset, patched later
+	} else {
+		e.buf = append(e.buf, e.hdr(42)...)
+		e.buf = append(e.buf, make([]byte, 4)...)
+	}
+	patch := 4 // where the pointer to the next directory lives
+	if o.BigTIFF {
+		patch = 8
+	}
+	for i, fr := range img.Frames {
+		if fr.Image == nil {
+			return errNoPixels()
+		}
+		p, err := tiffPagePixmap(fr.Image)
+		if err != nil {
+			return err
+		}
+		if p.w <= 0 || p.h <= 0 {
+			return fmt.Errorf("%w: empty image", ErrOperation)
+		}
+		p.orient = 1
+		if ti != nil && i < len(ti.Pages) {
+			tp := ti.Pages[i]
+			p.orient, p.xres, p.yres, p.runit = tp.Orientation, tp.XResolution, tp.YResolution, tp.ResolutionUnit
+		} else if i == 0 && len(img.Metadata.Exif) > 0 {
+			p.orient = exifOrientation(img.Metadata.Exif)
+		}
+		off, next, err := e.page(p, i == 0, &img.Metadata)
+		if err != nil {
+			return err
+		}
+		e.putOffset(patch, off)
+		patch = next
+	}
+	if !o.BigTIFF && len(e.buf) > math.MaxUint32 {
+		return &LimitError{Format: tiffName, Limit: "classic TIFF file size (use BigTIFF)", Value: int64(len(e.buf)), Max: math.MaxUint32}
+	}
+	_, err := w.Write(e.buf)
+	return err
+}
+
+// tiffOrder is a byte order that can also append.
+type tiffOrder interface {
+	binary.ByteOrder
+	binary.AppendByteOrder
+}
+
+type tiffWriter struct {
+	o   TIFFOptions
+	bo  tiffOrder
+	buf []byte
+	zw  *flate.Writer
+}
+
+func (e *tiffWriter) hdr(version int) []byte {
+	b := make([]byte, 4)
+	if e.o.BigEndian {
+		b[0], b[1] = 'M', 'M'
+	} else {
+		b[0], b[1] = 'I', 'I'
+	}
+	e.bo.PutUint16(b[2:], uint16(version))
+	if version == 43 {
+		b = append(b, 0, 0, 0, 0)
+		e.bo.PutUint16(b[4:], 8)
+	}
+	return b
+}
+
+func (e *tiffWriter) putOffset(at int, off int) {
+	if e.o.BigTIFF {
+		e.bo.PutUint64(e.buf[at:], uint64(off))
+	} else {
+		e.bo.PutUint32(e.buf[at:], uint32(off))
+	}
+}
+
+type tiffTag struct {
+	tag, typ uint16
+	count    int
+	val      []byte // value bytes in the file's byte order
+}
+
+func (e *tiffWriter) short(tag uint16, vs ...int) tiffTag {
+	b := make([]byte, 2*len(vs))
+	for i, v := range vs {
+		e.bo.PutUint16(b[2*i:], uint16(v))
+	}
+	return tiffTag{tag, tiffShort, len(vs), b}
+}
+
+func (e *tiffWriter) long(tag uint16, vs ...int) tiffTag {
+	b := make([]byte, 4*len(vs))
+	for i, v := range vs {
+		e.bo.PutUint32(b[4*i:], uint32(v))
+	}
+	return tiffTag{tag, tiffLong, len(vs), b}
+}
+
+func (e *tiffWriter) offsets(tag uint16, vs []int) tiffTag {
+	if e.o.BigTIFF {
+		b := make([]byte, 8*len(vs))
+		for i, v := range vs {
+			e.bo.PutUint64(b[8*i:], uint64(v))
+		}
+		return tiffTag{tag, tiffLong8, len(vs), b}
+	}
+	return e.long(tag, vs...)
+}
+
+func (e *tiffWriter) rational(tag uint16, v float64) tiffTag {
+	const den = 10000
+	b := make([]byte, 8)
+	e.bo.PutUint32(b, uint32(math.Min(math.Round(v*den), math.MaxUint32)))
+	e.bo.PutUint32(b[4:], den)
+	return tiffTag{tag, tiffRational, 1, b}
+}
+
+// page writes one page and returns the offset of its directory and the
+// position of its next-directory pointer.
+func (e *tiffWriter) page(p *tiffOut, first bool, md *Metadata) (ifdOff, nextAt int, err error) {
+	o := e.o
+	bytesPerRow := (p.w*p.spp*p.bps + 7) / 8
+	rps := o.RowsPerStrip
+	if rps == 0 {
+		rps = max(1, (64<<10)/max(bytesPerRow, 1))
+	}
+	rps = min(rps, p.h)
+	pred := 1
+	if o.Predictor && (o.Compression == TIFFCompressionLZW || o.Compression == TIFFCompressionDeflate) {
+		switch p.bps {
+		case 8, 16:
+			pred = 2
+		case 32:
+			pred = 3
+		}
+	}
+	nStrips := (p.h + rps - 1) / rps
+	offs := make([]int, nStrips)
+	cnts := make([]int, nStrips)
+	raw := make([]byte, 0, bytesPerRow*rps)
+	var tmp []byte
+	for s := 0; s < nStrips; s++ {
+		y0 := s * rps
+		rows := min(rps, p.h-y0)
+		raw = raw[:0]
+		for y := y0; y < y0+rows; y++ {
+			raw = e.appendRow(raw, p, y, pred)
+		}
+		var data []byte
+		switch o.Compression {
+		case TIFFCompressionNone:
+			data = raw
+		case TIFFCompressionPackBits:
+			tmp = tmp[:0]
+			for y := 0; y < rows; y++ {
+				tmp = tiffPackBitsRow(tmp, raw[y*bytesPerRow:(y+1)*bytesPerRow])
+			}
+			data = tmp
+		case TIFFCompressionLZW:
+			tmp, err = lzw.Append(tmp[:0], raw, lzw.Config{LitWidth: 8, Order: lzw.MSB, EarlyChange: true})
+			if err != nil {
+				return 0, 0, err
+			}
+			data = tmp
+		case TIFFCompressionDeflate:
+			var bb bytes.Buffer
+			if e.zw == nil {
+				e.zw = flate.NewZlibWriter(&bb, o.DeflateLevel)
+			} else {
+				e.zw.Reset(&bb, o.DeflateLevel, true)
+			}
+			if _, err = e.zw.Write(raw); err == nil {
+				err = e.zw.Close()
+			}
+			if err != nil {
+				return 0, 0, err
+			}
+			data = bb.Bytes()
+		}
+		offs[s], cnts[s] = len(e.buf), len(data)
+		e.buf = append(e.buf, data...)
+		if len(e.buf)&1 != 0 {
+			e.buf = append(e.buf, 0)
+		}
+	}
+
+	var tags []tiffTag
+	tags = append(tags,
+		e.long(tagImageWidth, p.w), e.long(tagImageLength, p.h),
+		e.short(tagBitsPerSample, repeatInt(p.bps, p.spp)...),
+		e.short(tagCompression, int(o.Compression)),
+		e.short(tagPhotometric, p.photo),
+		e.offsets(tagStripOffsets, offs),
+	)
+	if p.orient > 1 && p.orient <= 8 {
+		tags = append(tags, e.short(tagOrientation, p.orient))
+	}
+	tags = append(tags, e.short(tagSamplesPerPixel, p.spp), e.long(tagRowsPerStrip, rps), e.offsets(tagStripByteCounts, cnts))
+	if p.xres > 0 && p.yres > 0 {
+		tags = append(tags, e.rational(tagXResolution, p.xres), e.rational(tagYResolution, p.yres))
+		if p.runit >= 1 && p.runit <= 3 {
+			tags = append(tags, e.short(tagResolutionUnit, p.runit))
+		}
+	}
+	tags = append(tags, e.short(tagPlanarConfig, 1))
+	if pred != 1 {
+		tags = append(tags, e.short(tagPredictor, pred))
+	}
+	if p.cmap != nil {
+		tags = append(tags, e.short(tagColorMap, intsOf(p.cmap)...))
+	}
+	if p.extra != 0 {
+		tags = append(tags, e.short(tagExtraSamples, p.extra))
+	}
+	tags = append(tags, e.short(tagSampleFormat, repeatInt(p.sampleFmt, p.spp)...))
+	if first && !o.StripMetadata {
+		if len(md.XMP) > 0 {
+			tags = append(tags, tiffTag{tagXMP, tiffByte, len(md.XMP), md.XMP})
+		}
+		if len(md.ICC) > 0 {
+			tags = append(tags, tiffTag{tagICCProfile, tiffUndefined, len(md.ICC), md.ICC})
+		}
+		tags = append(tags, e.exifTags(md.Exif)...)
+	}
+	sort.SliceStable(tags, func(i, j int) bool { return tags[i].tag < tags[j].tag })
+	return e.writeIFD(tags)
+}
+
+func repeatInt(v, n int) []int {
+	s := make([]int, n)
+	for i := range s {
+		s[i] = v
+	}
+	return s
+}
+
+func intsOf(v []uint16) []int {
+	s := make([]int, len(v))
+	for i, x := range v {
+		s[i] = int(x)
+	}
+	return s
+}
+
+// writeIFD appends a directory (TIFF 6.0 section 2) with its out-of-line
+// values and returns its offset and the position of its next pointer.
+func (e *tiffWriter) writeIFD(tags []tiffTag) (off, nextAt int, err error) {
+	big := e.o.BigTIFF
+	inline, entSize := 4, 12
+	if big {
+		inline, entSize = 8, 20
+	}
+	if len(e.buf)&1 != 0 {
+		e.buf = append(e.buf, 0)
+	}
+	off = len(e.buf)
+	head := 2
+	if big {
+		head = 8
+	}
+	n := len(tags)
+	e.buf = append(e.buf, make([]byte, head+entSize*n+inline)...)
+	if big {
+		e.bo.PutUint64(e.buf[off:], uint64(n))
+	} else {
+		e.bo.PutUint16(e.buf[off:], uint16(n))
+	}
+	nextAt = off + head + entSize*n
+	for i, t := range tags {
+		eo := off + head + entSize*i
+		e.bo.PutUint16(e.buf[eo:], t.tag)
+		e.bo.PutUint16(e.buf[eo+2:], t.typ)
+		if big {
+			e.bo.PutUint64(e.buf[eo+4:], uint64(t.count))
+		} else {
+			e.bo.PutUint32(e.buf[eo+4:], uint32(t.count))
+		}
+		vf := eo + 4 + inline
+		if len(t.val) <= inline {
+			copy(e.buf[vf:vf+inline], t.val)
+			continue
+		}
+		if len(e.buf)&1 != 0 {
+			e.buf = append(e.buf, 0)
+		}
+		if big {
+			e.bo.PutUint64(e.buf[vf:], uint64(len(e.buf)))
+		} else {
+			if len(e.buf) > math.MaxUint32 {
+				return 0, 0, &LimitError{Format: tiffName, Limit: "classic TIFF file size (use BigTIFF)", Value: int64(len(e.buf)), Max: math.MaxUint32}
+			}
+			e.bo.PutUint32(e.buf[vf:], uint32(len(e.buf)))
+		}
+		e.buf = append(e.buf, t.val...)
+	}
+	return off, nextAt, nil
+}
+
+// appendRow appends the file bytes of row y, with the predictor applied.
+func (e *tiffWriter) appendRow(dst []byte, p *tiffOut, y, pred int) []byte {
+	n := p.w * p.spp
+	start := len(dst)
+	switch p.bps {
+	case 8:
+		dst = append(dst, p.pix8[y*p.stride:y*p.stride+n]...)
+		if pred == 2 {
+			row := dst[start:]
+			for i := len(row) - 1; i >= p.spp; i-- {
+				row[i] -= row[i-p.spp]
+			}
+		}
+	case 16:
+		src := p.pix16[y*p.stride : y*p.stride+n]
+		if pred == 2 {
+			for i := range src {
+				v := src[i]
+				if i >= p.spp {
+					v -= src[i-p.spp]
+				}
+				dst = e.bo.AppendUint16(dst, v)
+			}
+		} else {
+			for _, v := range src {
+				dst = e.bo.AppendUint16(dst, v)
+			}
+		}
+	default: // float32
+		src := p.pixF[y*p.stride : y*p.stride+n]
+		if pred == 3 {
+			// Technical Note 3: the bytes of the row's floats are regrouped
+			// into planes from the most significant down, then differenced
+			// with a stride of one pixel.
+			dst = append(dst, make([]byte, 4*n)...)
+			row := dst[start:]
+			for k, f := range src {
+				b := math.Float32bits(f)
+				row[k], row[n+k], row[2*n+k], row[3*n+k] = byte(b>>24), byte(b>>16), byte(b>>8), byte(b)
+			}
+			for i := len(row) - 1; i >= p.spp; i-- {
+				row[i] -= row[i-p.spp]
+			}
+		} else {
+			for _, f := range src {
+				dst = e.bo.AppendUint32(dst, math.Float32bits(f))
+			}
+		}
+	}
+	return dst
+}
+
+// tiffPackBitsRow appends the PackBits coding of one row (TIFF 6.0 section
+// 9): runs of three or more equal bytes as repeat codes, the rest as literal
+// runs, none longer than 128 bytes.
+func tiffPackBitsRow(dst, src []byte) []byte {
+	i := 0
+	for i < len(src) {
+		run := 1
+		for i+run < len(src) && src[i+run] == src[i] && run < 128 {
+			run++
+		}
+		if run >= 3 {
+			dst = append(dst, byte(int8(1-run)), src[i])
+			i += run
+			continue
+		}
+		j := i
+		for j < len(src) && j-i < 128 {
+			if j+2 < len(src) && src[j] == src[j+1] && src[j] == src[j+2] {
+				break
+			}
+			j++
+		}
+		dst = append(dst, byte(j-i-1))
+		dst = append(dst, src[i:j]...)
+		i = j
+	}
+	return dst
+}
+
+// exifTags writes the Exif and GPS directories of an Exif block as separate
+// directories and returns the main-directory tags that describe the image and
+// point at them. The orientation is written by the caller from the block.
+func (e *tiffWriter) exifTags(exif []byte) []tiffTag {
+	if len(exif) < 8 {
+		return nil
+	}
+	f, first, err := parseTIFFHeader(exif, DefaultLimits().Resolved())
+	if err != nil || f.big {
+		return nil
+	}
+	main, _, err := f.readIFD(first)
+	if err != nil {
+		return nil
+	}
+	be := e.o.BigEndian
+	copyEntry := func(t *tiffEntry) (tiffTag, bool) {
+		v := f.valueOrder(t, be)
+		if v == nil {
+			return tiffTag{}, false
+		}
+		return tiffTag{t.tag, t.typ, int(t.count), v}, true
+	}
+	var out []tiffTag
+	for _, tag := range tiffExifMainTags {
+		if tag == tagOrientation {
+			continue
+		}
+		if t := main.find(tag); t != nil {
+			if tt, ok := copyEntry(t); ok {
+				out = append(out, tt)
+			}
+		}
+	}
+	for _, ptr := range []uint16{tagExifIFD, tagGPSIFD} {
+		pe := main.find(ptr)
+		if pe == nil {
+			continue
+		}
+		sub := f.readSubIFD(pe)
+		if sub == nil {
+			continue
+		}
+		var tags []tiffTag
+		for i := range sub.entries {
+			t := &sub.entries[i]
+			if t.tag == 40965 || t.tag == tagExifIFD || t.tag == tagGPSIFD {
+				continue
+			}
+			if tt, ok := copyEntry(t); ok {
+				tags = append(tags, tt)
+			}
+		}
+		if len(tags) == 0 {
+			continue
+		}
+		sort.SliceStable(tags, func(i, j int) bool { return tags[i].tag < tags[j].tag })
+		off, _, err := e.writeIFD(tags)
+		if err != nil {
+			return out
+		}
+		if e.o.BigTIFF {
+			b := make([]byte, 8)
+			e.bo.PutUint64(b, uint64(off))
+			out = append(out, tiffTag{ptr, tiffTIFD8, 1, b})
+		} else {
+			out = append(out, e.long(ptr, off))
+		}
+	}
+	return out
+}

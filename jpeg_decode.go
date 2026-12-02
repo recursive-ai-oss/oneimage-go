@@ -122,6 +122,12 @@ type jpegDec struct {
 	xmp      []byte
 	meta     int64
 	scans    int
+
+	// tiffMode is set when the stream is JPEG data inside a TIFF file: the
+	// colour space then comes from the TIFF directory, not from markers.
+	// tiffRGB says three components are RGB rather than YCbCr; four are
+	// returned as stored.
+	tiffMode, tiffRGB bool
 }
 
 func newJPEGDec(data []byte, lim Limits, req *DecodeRequest) *jpegDec {
