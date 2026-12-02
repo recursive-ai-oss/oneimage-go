@@ -98,8 +98,8 @@ type Writer struct {
 	pos        int // next position to process
 	blockEnd   int // end of the bytes covered by tokens
 	blockStart int
-	head       []int32
-	prev       []int32
+	head       *[1 << hashBits]int32
+	prev       *[windowSize]int32
 	toks       []uint32
 
 	pending bool // byte at pos-1 awaits the lazy decision
@@ -170,13 +170,13 @@ func (w *Writer) Reset(dst io.Writer, level int, zlib bool) {
 			w.buf = make([]byte, wbufSize)
 		}
 		if w.head == nil {
-			w.head = make([]int32, 1<<hashBits)
-			w.prev = make([]int32, windowSize)
+			w.head = new([1 << hashBits]int32)
+			w.prev = new([windowSize]int32)
 		}
-		for i := range w.head {
+		for i := range w.head[:] {
 			w.head[i] = -1
 		}
-		for i := range w.prev {
+		for i := range w.prev[:] {
 			w.prev[i] = -1
 		}
 	} else if len(w.buf) < 65535 {
@@ -341,14 +341,14 @@ func (w *Writer) slide() {
 	w.blockEnd -= shift
 	w.blockStart -= shift
 	s := int32(shift)
-	for i, v := range w.head {
+	for i, v := range w.head[:] {
 		if v >= s {
 			w.head[i] = v - s
 		} else {
 			w.head[i] = -1
 		}
 	}
-	for i, v := range w.prev {
+	for i, v := range w.prev[:] {
 		if v >= s {
 			w.prev[i] = v - s
 		} else {
@@ -400,7 +400,7 @@ func (w *Writer) longest(pos int, cand int32, prevLen int) (int, int) {
 		chain >>= 2
 	}
 	nice := min(w.lp.nice, maxLen)
-	prev := w.prev[:windowSize]
+	prev := w.prev
 	first := binary.LittleEndian.Uint32(buf[pos:])
 	for ; chain > 0 && cand >= 0; chain-- {
 		c := int(cand)

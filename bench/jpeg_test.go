@@ -25,6 +25,10 @@ func BenchmarkJPEGDecode(b *testing.B) {
 			data []byte
 		}{
 			{"420", memo("jpg420"+sz.name, func() []byte { return std420(src, 90) })},
+			{"420ri", memo("jpg420ri"+sz.name, func() []byte {
+				// One restart interval per MCU row, as cameras and some encoders write.
+				return oneEncode(b, src, "jpeg", &oneimage.JPEGOptions{Quality: 90, RestartInterval: (sz.w + 15) / 16})
+			})},
 			{"444", memo("jpg444"+sz.name, func() []byte {
 				return oneEncode(b, src, "jpeg", &oneimage.JPEGOptions{Quality: 90, Subsampling: oneimage.JPEGSubsample444, StandardTables: true})
 			})},

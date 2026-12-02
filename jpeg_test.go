@@ -348,9 +348,29 @@ func FuzzJPEGDecode(f *testing.F) {
 		data, _ := oneimage.EncodeBytes(jpegTestImage(19, 13), "jpeg", &o)
 		f.Add(data)
 	}
+	// Large and flat, so the file stays small but has enough restart
+	// intervals for the parallel interval decoder.
+	flat := image.NewGray(image.Rect(0, 0, 400, 400))
+	for i := range flat.Pix {
+		flat.Pix[i] = 120 + uint8(i/(400*50))
+	}
+	for _, ri := range []int{3, 40} {
+		data, _ := oneimage.EncodeBytes(flat, "jpeg", &oneimage.JPEGOptions{RestartInterval: ri})
+		f.Add(data)
+	}
 	f.Fuzz(func(t *testing.T, data []byte) {
 		lim := oneimage.Limits{MaxPixels: 1 << 20, MaxMetadataBytes: 1 << 20}
 		a, err := oneimage.DecodeBytes(data, oneimage.WithLimits(lim))
+		// One processor takes the sequential path; its outcome must match.
+		old := runtime.GOMAXPROCS(1)
+		seq, serr := oneimage.DecodeBytes(data, oneimage.WithLimits(lim))
+		runtime.GOMAXPROCS(old)
+		if (err == nil) != (serr == nil) || (err != nil && err.Error() != serr.Error()) {
+			t.Fatalf("parallel decode: %v, sequential decode: %v", err, serr)
+		}
+		if err == nil && !bytes.Equal(a.Frames[0].Image.(*oneimage.Pixmap).Pix8, seq.Frames[0].Image.(*oneimage.Pixmap).Pix8) {
+			t.Fatal("parallel and sequential decodes differ")
+		}
 		_, _ = oneimage.DecodeBytes(data, oneimage.WithLimits(lim), oneimage.WithScale(4))
 		if err != nil {
 			return

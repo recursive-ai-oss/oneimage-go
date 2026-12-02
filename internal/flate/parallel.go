@@ -86,13 +86,13 @@ func (w *Writer) compressChunk(sink *sliceSink, level int, hist, data []byte, fi
 	copy(w.buf, hist)
 	copy(w.buf[len(hist):], data)
 	if w.head == nil {
-		w.head = make([]int32, 1<<hashBits)
-		w.prev = make([]int32, windowSize)
+		w.head = new([1 << hashBits]int32)
+		w.prev = new([windowSize]int32)
 	}
-	for i := range w.head {
+	for i := range w.head[:] {
 		w.head[i] = -1
 	}
-	for i := range w.prev {
+	for i := range w.prev[:] {
 		w.prev[i] = -1
 	}
 	w.n, w.pos = total, len(hist)

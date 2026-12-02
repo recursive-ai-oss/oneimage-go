@@ -229,6 +229,9 @@ func (d *jpegDec) scan(b []byte) error {
 	ri := d.restart
 	rst := 0
 	total := mcuW * mcuH
+	if !d.prog && !d.arith && ri > 0 && runtime.GOMAXPROCS(0) > 1 && d.scanRestartParallel(sc, mcuW, mcuH, single) {
+		return nil
+	}
 	if !d.prog && total >= 1024 && runtime.GOMAXPROCS(0) > 1 {
 		d.def = newJPEGDefer(d)
 		// Every transform queued below must finish before the planes are
