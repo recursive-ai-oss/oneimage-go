@@ -10,6 +10,29 @@ import (
 // outline is a glyph's outline in design units, y up, shared by every use.
 type outline struct{ segs []onefont.PathSegment }
 
+type glyphBox struct {
+	tight onefont.Rect
+	err   error
+}
+
+// glyphBounds returns the tight ink box of a glyph in font units, cached per
+// face: laying text out asks for it once per glyph of every line.
+func (fc *face) glyphBounds(g onefont.GlyphID) (onefont.Rect, error) {
+	fc.mu.Lock()
+	defer fc.mu.Unlock()
+	if b, ok := fc.boxes[g]; ok {
+		return b.tight, b.err
+	}
+	tight, _, err := fc.f.GlyphBounds(g)
+	if fc.boxes == nil {
+		fc.boxes = map[onefont.GlyphID]glyphBox{}
+	}
+	if len(fc.boxes) < 1<<16 {
+		fc.boxes[g] = glyphBox{tight, err}
+	}
+	return tight, err
+}
+
 // glyphOutline returns the cached outline of a glyph; a glyph whose data is
 // damaged has none.
 func (fc *face) glyphOutline(g onefont.GlyphID) *outline {
@@ -74,7 +97,7 @@ func (l *layout) cellInk(c *cell) box {
 	pen := 0.0
 	for gi := range c.glyphs {
 		g := &c.glyphs[gi]
-		tight, _, err := g.face.f.GlyphBounds(g.gid)
+		tight, err := g.face.glyphBounds(g.gid)
 		if err == nil && !tight.Empty() {
 			m := l.glyphMatrix(c, g, pen)
 			for _, p := range [4][2]float32{{tight.MinX, tight.MinY}, {tight.MaxX, tight.MinY}, {tight.MaxX, tight.MaxY}, {tight.MinX, tight.MaxY}} {

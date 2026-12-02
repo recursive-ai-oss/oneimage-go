@@ -20,13 +20,18 @@ func (l *layout) shapeSegment(sh *onefont.Shaper, run *onefont.Run, script *stri
 	if rtl && !st.face.rtlm() {
 		// Mirror paired characters by code point, as rule L4 says, unless the
 		// font does it through its own rtlm feature.
-		var buf []byte
+		// Only same-length replacements, in place, so cluster offsets still
+		// index the original text (invalid bytes are runes of one byte).
+		buf := []byte(seg)
 		changed := false
-		for _, r := range runes[a:b] {
-			if m, ok := onefont.BidiMirror(r); ok && utf8.RuneLen(m) == utf8.RuneLen(r) {
-				r, changed = m, true
+		for k, r := range runes[a:b] {
+			if r == utf8.RuneError {
+				continue
 			}
-			buf = utf8.AppendRune(buf, r)
+			if m, ok := onefont.BidiMirror(r); ok && utf8.RuneLen(m) == utf8.RuneLen(r) {
+				utf8.EncodeRune(buf[starts[a+k]-sa:], m)
+				changed = true
+			}
 		}
 		if changed {
 			seg = string(buf)
@@ -123,6 +128,7 @@ func (l *layout) shapeSegment(sh *onefont.Shaper, run *onefont.Run, script *stri
 		if (r == ' ' || r == 0xA0) && end-start == size {
 			c.kind = cellSpace
 		}
+		c.glyphs = make([]placedGlyph, 0, g.g1-g.g0)
 		for i := g.g0; i < g.g1; i++ {
 			gid := run.Glyphs[i]
 			if int(gid) >= ng {

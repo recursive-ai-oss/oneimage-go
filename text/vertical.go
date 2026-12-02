@@ -74,7 +74,7 @@ func (fc *face) vertOrigin(g onefont.GlyphID) float64 {
 		return float64(vt.defOrg)
 	}
 	if vt.numLong > 0 {
-		if tight, _, err := fc.f.GlyphBounds(g); err == nil {
+		if tight, err := fc.glyphBounds(g); err == nil {
 			i := int(g)
 			var tsb int
 			if i < vt.numLong {
@@ -121,7 +121,7 @@ func (l *layout) uprightMatrix(c *cell, g *placedGlyph, pen, colCenter, top floa
 	var x0 float64
 	if IsUpright(c.r) {
 		x0 = colCenter - float64(fc.f.Advance(g.gid))*st.sx/2
-	} else if tight, _, err := fc.f.GlyphBounds(g.gid); err == nil && !tight.Empty() {
+	} else if tight, err := fc.glyphBounds(g.gid); err == nil && !tight.Empty() {
 		x0 = colCenter - float64(tight.MinX+tight.MaxX)/2*st.sx
 	} else {
 		x0 = colCenter - float64(fc.f.Advance(g.gid))*st.sx/2

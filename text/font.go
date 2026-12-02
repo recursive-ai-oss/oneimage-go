@@ -104,6 +104,7 @@ type face struct {
 
 	mu       sync.Mutex
 	outlines map[onefont.GlyphID]*outline
+	boxes    map[onefont.GlyphID]glyphBox
 	colrOnce sync.Once
 	colr     *colrTable
 	graphs   map[onefont.GlyphID]*colrGraph
@@ -225,6 +226,9 @@ func (f *FontFamily) pick(s FontStyle) *face {
 func (f *FontFamily) Font(size float64, style FontStyle) (*Font, error) {
 	if !(size > 0) || size > 1e6 {
 		return nil, fmt.Errorf("text: font size %v is not a positive number", size)
+	}
+	if f == nil {
+		return nil, fmt.Errorf("%w: no font family", ErrNotFound)
 	}
 	fc := f.pick(style)
 	if fc == nil {
