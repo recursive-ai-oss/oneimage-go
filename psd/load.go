@@ -1,6 +1,7 @@
 package psd
 
 import (
+	"context"
 	"encoding/binary"
 	"image"
 	"image/color"
@@ -18,7 +19,13 @@ type readConfig struct {
 	ilim      oneimage.Limits
 	drawFills bool
 	spill     *oneimage.SpillOptions
+	ctx       context.Context
 }
+
+// WithContext makes [Load] and [Read] stop with ctx.Err() once ctx is
+// cancelled: it is checked while a reader is drained, before parsing, and
+// before each layer is built.
+func WithContext(ctx context.Context) ReadOption { return func(c *readConfig) { c.ctx = ctx } }
 
 // WithLimits sets the PSD structure limits (default [DefaultLimits]).
 func WithLimits(l Limits) ReadOption { return func(c *readConfig) { c.lim = l } }
@@ -109,6 +116,9 @@ func Read(r io.Reader, opts ...ReadOption) (*File, error) {
 		o(&c)
 	}
 	max := c.ilim.Resolved().MaxInputBytes
+	if c.ctx != nil {
+		r = &ctxReader{ctx: c.ctx, r: r}
+	}
 	b, err := io.ReadAll(io.LimitReader(r, max+1))
 	if err != nil {
 		return nil, err
@@ -128,6 +138,11 @@ func Load(data []byte, opts ...ReadOption) (*File, error) {
 	}
 	c.lim = c.lim.Resolved()
 	c.ilim = c.ilim.Resolved()
+	if c.ctx != nil {
+		if err := c.ctx.Err(); err != nil {
+			return nil, err
+		}
+	}
 	p, err := parseContainer(data, c.lim, c.ilim, true)
 	if err != nil {
 		return nil, err
@@ -274,6 +289,11 @@ func buildFile(p *parsed, c *readConfig) (*File, error) {
 	var budgetPix int64
 	_ = budgetPix
 	for i := range p.layers {
+		if c.ctx != nil {
+			if err := c.ctx.Err(); err != nil {
+				return nil, err
+			}
+		}
 		rec := &p.layers[i]
 		sect := 0
 		if v, ok := blockU32(rec.block("lsct")); ok {
@@ -636,4 +656,16 @@ func parseMaskHeader(d []byte) (m maskHeader, ok bool) {
 	}
 	r.err = nil
 	return m, true
+}
+
+type ctxReader struct {
+	ctx context.Context
+	r   io.Reader
+}
+
+func (r *ctxReader) Read(p []byte) (int, error) {
+	if err := r.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return r.r.Read(p)
 }

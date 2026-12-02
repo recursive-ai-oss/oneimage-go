@@ -23,12 +23,23 @@ func Thumbnail(r io.Reader, width, height int, opts ...OpOption) (*Image, error)
 	if width < 0 || height < 0 || (width == 0 && height == 0) {
 		return nil, fmt.Errorf("%w: thumbnail needs a width or a height", ErrOperation)
 	}
-	dec := &decodeConfig{}
-	dec.req.Limits = c.limits
+	if c.ctx != nil {
+		r = &ctxReader{ctx: c.ctx, r: r}
+	}
 	data, err := readAll(r, c.limits.MaxInputBytes)
 	if err != nil {
 		return nil, err
 	}
+	return thumbnailData(data, width, height, c)
+}
+
+// thumbnailData is Thumbnail for an input already in memory.
+func thumbnailData(data []byte, width, height int, c *opConfig) (*Image, error) {
+	if width < 0 || height < 0 || (width == 0 && height == 0) {
+		return nil, fmt.Errorf("%w: thumbnail needs a width or a height", ErrOperation)
+	}
+	dec := &decodeConfig{}
+	dec.req.Limits = c.limits
 	scale := 1
 	var srcW, srcH int
 	if f, ok := Detect(data); ok && f.Decoder != nil && f.Decoder.Capabilities()&CapScale != 0 && c.fit == FitContain {
@@ -40,6 +51,7 @@ func Thumbnail(r io.Reader, width, height int, opts ...OpOption) (*Image, error)
 	if scale > 1 {
 		dec.req.ScaleDenominator = scale
 	}
+	dec.ctx = c.ctx
 	img, err := decodeBytes(data, dec)
 	if err != nil {
 		return nil, err
@@ -65,6 +77,14 @@ func Thumbnail(r io.Reader, width, height int, opts ...OpOption) (*Image, error)
 		op = Resize(tw, th, WithFit(FitStretch), WithFilter(c.filter), WithLinear(!c.stored), WithOpLimits(c.limits))
 	} else {
 		op = &resizeOp{name: "thumbnail", w: width, h: height, cfg: c}
+	}
+	if c.ctx != nil {
+		if err := c.ctx.Err(); err != nil {
+			return nil, err
+		}
+		cp := *img
+		cp.ctx = c.ctx
+		img = &cp
 	}
 	out, err := op.Apply(img)
 	if err != nil {

@@ -2,6 +2,7 @@ package oneimage
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"image"
 	"io"
@@ -196,6 +197,7 @@ type decodeConfig struct {
 	validate  bool
 	orient    int // 0 unset, 1 on, -1 off
 	check     func() error
+	ctx       context.Context
 }
 
 // WithLimits sets the resource limits; the default is [DefaultLimits].
@@ -285,7 +287,7 @@ func (c *decodeConfig) pick(data []byte) (Format, error) {
 // stored; [WithAutoOrient] turns them upright (see also [Open]).
 func Decode(r io.Reader, opts ...DecodeOption) (*Image, error) {
 	c := newDecodeConfig(opts)
-	data, err := readAll(r, c.req.Limits.MaxInputBytes)
+	data, err := readAll(c.reader(r), c.req.Limits.MaxInputBytes)
 	if err != nil {
 		return nil, err
 	}
@@ -325,6 +327,9 @@ func decodeOriented(data []byte, c *decodeConfig) (*Image, error) {
 }
 
 func decodeBytes(data []byte, c *decodeConfig) (*Image, error) {
+	if err := c.cancelled(); err != nil {
+		return nil, err
+	}
 	f, err := c.pick(data)
 	if err != nil {
 		return nil, err
@@ -333,6 +338,13 @@ func decodeBytes(data []byte, c *decodeConfig) (*Image, error) {
 	req := c.req
 	req.Region = req.Region.Canon()
 	cropAfter := image.Rectangle{}
+	if rd, ok := f.Decoder.(RowDecoder); ok && !req.Region.Empty() && req.ScaleDenominator <= 1 && caps&(CapRegion|CapRandomAccess|CapRenderSize) == 0 {
+		// Only the region's rows are held, however large the frame is.
+		req.Limits = req.Limits.Resolved()
+		if img, handled, err := decodeRegionRows(f, rd, data, &req); handled {
+			return img, err
+		}
+	}
 	if !req.Region.Empty() && caps&(CapRegion|CapRandomAccess) == 0 {
 		cropAfter = req.Region
 		req.Region = image.Rectangle{}
@@ -461,6 +473,12 @@ func Encode(w io.Writer, img image.Image, format string, opts any, eopts ...Enco
 	}
 	if img == nil {
 		return fmt.Errorf("%w: no image to encode", ErrOperation)
+	}
+	if c.ctx != nil {
+		if err := c.ctx.Err(); err != nil {
+			return err
+		}
+		w = &ctxWriter{ctx: c.ctx, w: w}
 	}
 	prepared, err := prepareEncode(NewImage(img), f.Encoder, &c)
 	if err != nil {

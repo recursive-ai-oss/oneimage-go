@@ -1,6 +1,7 @@
 package oneimage
 
 import (
+	"context"
 	"image"
 	"image/color"
 	"iter"
@@ -42,6 +43,10 @@ type Image struct {
 	// is nil for images built in memory. Encoders use it to carry such facts
 	// (for PNG, the colour chunks) over to the output.
 	Details any
+
+	// ctx is set only while ApplyContext runs an operation, so frame loops
+	// can stop between frames.
+	ctx context.Context
 }
 
 // NewImage returns a single-frame Image around img. If img is already an

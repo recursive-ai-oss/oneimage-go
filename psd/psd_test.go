@@ -2,9 +2,12 @@ package psd_test
 
 import (
 	"bytes"
+	"context"
+	"errors"
 	"fmt"
 	"image"
 	"image/color"
+	"io"
 	"math"
 	"os"
 	"path/filepath"
@@ -312,5 +315,35 @@ func TestPatternIDIsWritten(t *testing.T) {
 	po, _ := got.Style().Effects[0].(*oneimage.PatternOverlay)
 	if po == nil || po.Fill.Pattern.ID != pat.ID {
 		t.Fatalf("pattern identifier lost: %+v", po)
+	}
+}
+
+func TestContextCancelled(t *testing.T) {
+	f := psd.FromDocument(sampleDoc(t))
+	data, err := f.Bytes()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := psd.Load(data, psd.WithContext(ctx)); !errors.Is(err, context.Canceled) {
+		t.Fatalf("Load: %v", err)
+	}
+	if _, err := psd.Read(bytes.NewReader(data), psd.WithContext(ctx)); !errors.Is(err, context.Canceled) {
+		t.Fatalf("Read: %v", err)
+	}
+	if _, err := f.Bytes(psd.WithWriteContext(ctx)); !errors.Is(err, context.Canceled) {
+		t.Fatalf("Bytes: %v", err)
+	}
+	if err := f.Save(io.Discard, psd.WithWriteContext(ctx)); !errors.Is(err, context.Canceled) {
+		t.Fatalf("Save: %v", err)
+	}
+	// A live context changes nothing.
+	live, err := f.Bytes(psd.WithWriteContext(context.Background()))
+	if err != nil || !bytes.Equal(live, data) {
+		t.Fatalf("live context changed the output: %v", err)
+	}
+	if _, err := psd.Load(data, psd.WithContext(context.Background())); err != nil {
+		t.Fatal(err)
 	}
 }

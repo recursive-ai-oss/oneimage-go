@@ -116,7 +116,13 @@ func (p *Processor) plan(sw, sh int, c Commands) (webPlan, error) {
 // and its format name.
 func (p *Processor) render(ctx context.Context, data []byte, c Commands) ([]byte, string, error) {
 	lim := p.srcLimits
-	info, err := oneimage.IdentifyBytes(data, oneimage.WithLimits(lim))
+	ropts := []oneimage.DecodeOption{oneimage.WithLimits(lim)}
+	detect := oneimage.Detect
+	if p.registry != nil {
+		ropts = append(ropts, oneimage.WithRegistry(p.registry))
+		detect = p.registry.Detect
+	}
+	info, err := oneimage.IdentifyBytes(data, ropts...)
 	if err != nil {
 		return nil, "", decodeFailure(err)
 	}
@@ -150,7 +156,7 @@ func (p *Processor) render(ctx context.Context, data []byte, c Commands) ([]byte
 	// stays covered, so a large photograph is never decoded in full.
 	scale := 1
 	if (c.Width > 0 || c.Height > 0) && !(c.Fit == oneimage.FitCover && c.Anchor == oneimage.AnchorSmart && !c.HasFocus) {
-		if f, ok := oneimage.Detect(data); ok && f.Decoder != nil && f.Decoder.Capabilities()&oneimage.CapScale != 0 {
+		if f, ok := detect(data); ok && f.Decoder != nil && f.Decoder.Capabilities()&oneimage.CapScale != 0 {
 			for _, n := range [...]int{8, 4, 2} {
 				if ow/n >= pl.scaledW && oh/n >= pl.scaledH {
 					scale = n
@@ -159,7 +165,7 @@ func (p *Processor) render(ctx context.Context, data []byte, c Commands) ([]byte
 			}
 		}
 	}
-	dopts := []oneimage.DecodeOption{oneimage.WithLimits(lim), oneimage.WithAutoOrient(c.AutoOrient)}
+	dopts := append(ropts, oneimage.WithAutoOrient(c.AutoOrient))
 	if scale > 1 {
 		dopts = append(dopts, oneimage.WithScale(scale))
 	}
@@ -222,7 +228,7 @@ func (p *Processor) render(ctx context.Context, data []byte, c Commands) ([]byte
 	if target == "jpeg" || target == "bmp" {
 		// These formats carry no transparency: flatten onto the background,
 		// white unless the request named one.
-		flat := color.NRGBA{255, 255, 255, 255}
+		flat := p.flatten
 		if c.HasBackground {
 			flat = c.Background
 		}
@@ -237,7 +243,11 @@ func (p *Processor) render(ctx context.Context, data []byte, c Commands) ([]byte
 	case "webp":
 		eopts = &oneimage.WebPOptions{Quality: c.Quality}
 	}
-	out, err := oneimage.EncodeBytes(img, target, eopts, oneimage.WithEncodeLimits(lim))
+	encOpts := []oneimage.EncodeOption{oneimage.WithEncodeLimits(lim)}
+	if p.registry != nil {
+		encOpts = append(encOpts, oneimage.WithEncodeRegistry(p.registry))
+	}
+	out, err := oneimage.EncodeBytes(img, target, eopts, encOpts...)
 	if err != nil {
 		return nil, "", &statusError{422, err}
 	}
