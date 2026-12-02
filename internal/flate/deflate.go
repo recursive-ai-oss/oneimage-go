@@ -1,12 +1,13 @@
 package flate
 
 import (
+	"cmp"
 	"encoding/binary"
 	"hash"
 	"hash/adler32"
 	"io"
 	"math/bits"
-	"sort"
+	"slices"
 )
 
 // Compression levels, as in zlib: 0 stores, 1 is fastest, 9 searches hardest.
@@ -19,11 +20,13 @@ const (
 
 const (
 	hashBits    = 16
-	wbufSize    = 4 * windowSize
+	wbufSize    = 16 * windowSize
 	minMatch    = 4
 	maxDist     = windowSize - maxMatch - 4
 	maxTokens   = 1 << 15
 	minLookNeed = maxMatch + minMatch + 1
+	skipAfter   = 256 // greedy levels start skipping after this many literals in a row
+	maxSkip     = 32
 )
 
 type levelParams struct {
@@ -100,6 +103,7 @@ type Writer struct {
 	toks       []uint32
 
 	pending bool // byte at pos-1 awaits the lazy decision
+	litRun  int  // greedy levels: bytes in a row that started no match
 	prevLen int
 	prevDst int
 
@@ -150,6 +154,7 @@ func (w *Writer) Reset(dst io.Writer, level int, zlib bool) {
 	w.toks = w.toks[:0]
 	w.pending = false
 	w.prevLen = 0
+	w.litRun = 0
 	w.acc, w.nacc = 0, 0
 	w.out = w.out[:0]
 	w.clearFreq()
@@ -395,21 +400,25 @@ func (w *Writer) longest(pos int, cand int32, prevLen int) (int, int) {
 		chain >>= 2
 	}
 	nice := min(w.lp.nice, maxLen)
+	prev := w.prev[:windowSize]
+	first := binary.LittleEndian.Uint32(buf[pos:])
 	for ; chain > 0 && cand >= 0; chain-- {
 		c := int(cand)
 		d := pos - c
 		if d > maxDist || d <= 0 {
 			break
 		}
-		if best < maxLen && buf[c+best] == buf[pos+best] {
-			if l := matchLen(buf, c, pos, maxLen); l > best {
+		// The byte past the current best rejects most candidates; the first
+		// four bytes then reject hash collisions before any length scan.
+		if best < maxLen && buf[c+best] == buf[pos+best] && binary.LittleEndian.Uint32(buf[c:]) == first {
+			if l := minMatch + matchLen(buf, c+minMatch, pos+minMatch, maxLen-minMatch); l > best {
 				best, bestDist = l, d
 				if l >= nice {
 					break
 				}
 			}
 		}
-		next := w.prev[c&(windowSize-1)]
+		next := prev[c&(windowSize-1)]
 		if next >= cand {
 			break
 		}
@@ -469,9 +478,21 @@ func (w *Writer) compress(final bool) {
 					w.insert(p)
 				}
 				w.pos = end
+				w.litRun = 0
 			} else {
-				w.emitLit(w.buf[pos])
-				w.pos++
+				// After a long run of bytes that start no match, look only at
+				// every few bytes, as fast compressors do: incompressible data
+				// then costs little and compressible data resets the run.
+				w.litRun++
+				step := 1
+				if w.litRun > skipAfter {
+					step = min(1+(w.litRun-skipAfter)>>5, maxSkip)
+				}
+				end := min(pos+step, w.n)
+				for p := pos; p < end; p++ {
+					w.emitLit(w.buf[p])
+				}
+				w.pos = end
 			}
 			continue
 		}
@@ -749,14 +770,16 @@ func assignCodes(lens []uint8, codes []uint16) {
 }
 
 // buildLengths computes length-limited Huffman code lengths for freq. At least
-// two symbols always get a code so the result is a complete prefix code.
+// two symbols always get a code so the result is a complete prefix code. It
+// works in fixed-size arrays, so it never allocates.
 func buildLengths(freq []uint32, limit int, lens []uint8) {
 	clear(lens)
 	type sf struct {
 		sym  int
 		freq uint32
 	}
-	var syms []sf
+	var symBuf [286]sf
+	syms := symBuf[:0]
 	for s, f := range freq {
 		if f > 0 {
 			syms = append(syms, sf{s, f})
@@ -774,17 +797,18 @@ func buildLengths(freq []uint32, limit int, lens []uint8) {
 		lens[other] = 1
 		return
 	}
-	sort.Slice(syms, func(i, j int) bool {
-		if syms[i].freq != syms[j].freq {
-			return syms[i].freq < syms[j].freq
+	slices.SortFunc(syms, func(a, b sf) int {
+		if a.freq != b.freq {
+			return cmp.Compare(a.freq, b.freq)
 		}
-		return syms[i].sym < syms[j].sym
+		return cmp.Compare(a.sym, b.sym)
 	})
 	n := len(syms)
 	// Two-queue Huffman construction: leaves sorted by weight, merged nodes
 	// appended in non-decreasing weight order.
-	weight := make([]uint64, 2*n-1)
-	parent := make([]int, 2*n-1)
+	var weightBuf [2 * 286]uint64
+	var parentBuf, depthBuf [2 * 286]int16
+	weight, parent, depth := weightBuf[:2*n-1], parentBuf[:2*n-1], depthBuf[:2*n-1]
 	for i, s := range syms {
 		weight[i] = uint64(s.freq)
 	}
@@ -801,16 +825,15 @@ func buildLengths(freq []uint32, limit int, lens []uint8) {
 		a := pick()
 		b := pick()
 		weight[next] = weight[a] + weight[b]
-		parent[a], parent[b] = next, next
+		parent[a], parent[b] = int16(next), int16(next)
 		next++
 	}
-	depth := make([]int, 2*n-1)
 	for i := 2*n - 3; i >= 0; i-- {
 		depth[i] = depth[parent[i]] + 1
 	}
-	count := make([]int, limit+1)
+	var count [maxCodeLen + 2]int
 	for i := 0; i < n; i++ {
-		d := depth[i]
+		d := int(depth[i])
 		if d > limit {
 			d = limit
 		}
@@ -849,27 +872,20 @@ func buildLengths(freq []uint32, limit int, lens []uint8) {
 		}
 	}
 	// Most frequent symbols get the shortest lengths; ties by symbol value.
-	order := make([]int, n)
-	for i := range order {
-		order[i] = n - 1 - i
-	}
-	// order[0] is the heaviest symbol (largest freq); among equal weights the
-	// smaller symbol value sorts later in syms, so reverse again for stability.
-	sort.SliceStable(order, func(a, b int) bool {
-		fa, fb := syms[order[a]].freq, syms[order[b]].freq
-		if fa != fb {
-			return fa > fb
+	slices.SortFunc(syms, func(a, b sf) int {
+		if a.freq != b.freq {
+			return cmp.Compare(b.freq, a.freq)
 		}
-		return syms[order[a]].sym < syms[order[b]].sym
+		return cmp.Compare(a.sym, b.sym)
 	})
 	l := 1
 	left := count[1]
-	for _, idx := range order {
+	for _, s := range syms {
 		for left == 0 {
 			l++
 			left = count[l]
 		}
-		lens[syms[idx].sym] = uint8(l)
+		lens[s.sym] = uint8(l)
 		left--
 	}
 }

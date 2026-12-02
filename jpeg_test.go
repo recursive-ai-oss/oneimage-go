@@ -511,3 +511,59 @@ func BenchmarkJPEGEncode(b *testing.B) {
 type discard struct{}
 
 func (discard) Write(p []byte) (int, error) { return len(p), nil }
+
+// Large sequential and progressive files decode their transforms and colour
+// conversion on several goroutines; the pixels must not depend on that.
+func TestJPEGParallelDecodeMatchesSerial(t *testing.T) {
+	img := jpegTestImage(1500, 1100)
+	for _, o := range []oneimage.JPEGOptions{
+		{Quality: 85},
+		{Quality: 85, Subsampling: oneimage.JPEGSubsample444, StandardTables: true},
+		{Quality: 70, Progressive: true},
+		{Quality: 90, RestartInterval: 17},
+	} {
+		data, err := oneimage.EncodeBytes(img, "jpeg", &o)
+		if err != nil {
+			t.Fatal(err)
+		}
+		old := runtime.GOMAXPROCS(1)
+		a, err := oneimage.DecodeBytes(data)
+		runtime.GOMAXPROCS(8)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, err := oneimage.DecodeBytes(data)
+		runtime.GOMAXPROCS(old)
+		if err != nil {
+			t.Fatal(err)
+		}
+		pa, pb := a.Frames[0].Image.(*oneimage.Pixmap), b.Frames[0].Image.(*oneimage.Pixmap)
+		if !bytes.Equal(pa.Pix8, pb.Pix8) {
+			t.Fatalf("%+v: pixels differ between 1 and 8 procs", o)
+		}
+	}
+}
+
+// The encoder's parallel stages must give the same bytes at any core count.
+func TestJPEGParallelEncodeIsDeterministic(t *testing.T) {
+	img := jpegTestImage(1500, 1100)
+	for _, o := range []oneimage.JPEGOptions{
+		{Quality: 85},
+		{Quality: 85, StandardTables: true},
+		{Quality: 60, Subsampling: oneimage.JPEGSubsample444},
+		{Quality: 75, Subsampling: oneimage.JPEGSubsample422, StandardTables: true},
+		{Quality: 75, Progressive: true},
+	} {
+		old := runtime.GOMAXPROCS(1)
+		a, err := oneimage.EncodeBytes(img, "jpeg", &o)
+		runtime.GOMAXPROCS(8)
+		b, err2 := oneimage.EncodeBytes(img, "jpeg", &o)
+		runtime.GOMAXPROCS(old)
+		if err != nil || err2 != nil {
+			t.Fatal(err, err2)
+		}
+		if !bytes.Equal(a, b) {
+			t.Fatalf("%+v: encoded bytes depend on GOMAXPROCS", o)
+		}
+	}
+}

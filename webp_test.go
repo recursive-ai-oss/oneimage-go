@@ -371,3 +371,35 @@ func benchEncode(b *testing.B, o *WebPOptions) {
 		}
 	}
 }
+
+// The loop filter and the colour conversion run on several goroutines for
+// large frames; decoded pixels and encoded bytes may not depend on that.
+func TestWebPLossyParallelMatchesSerial(t *testing.T) {
+	img := webpTestImage(800, 600, false, 1)
+	old := runtime.GOMAXPROCS(1)
+	defer runtime.GOMAXPROCS(old)
+	a, err := EncodeBytes(img, "webp", &WebPOptions{Quality: 70})
+	if err != nil {
+		t.Fatal(err)
+	}
+	da, err := DecodeBytes(a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runtime.GOMAXPROCS(8)
+	b, err := EncodeBytes(img, "webp", &WebPOptions{Quality: 70})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(a, b) {
+		t.Fatal("encoded bytes depend on GOMAXPROCS")
+	}
+	db, err := DecodeBytes(a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pa, pb := da.Frames[0].Image.(*Pixmap), db.Frames[0].Image.(*Pixmap)
+	if !bytes.Equal(pa.Pix8, pb.Pix8) {
+		t.Fatal("decoded pixels depend on GOMAXPROCS")
+	}
+}

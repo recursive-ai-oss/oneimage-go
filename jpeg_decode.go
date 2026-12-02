@@ -129,6 +129,9 @@ type jpegDec struct {
 	// tiffRGB says three components are RGB rather than YCbCr; four are
 	// returned as stored.
 	tiffMode, tiffRGB bool
+
+	// def, while a sequential scan runs, queues blocks for parallel transforms.
+	def *jpegDefer
 }
 
 func newJPEGDec(data []byte, lim Limits, req *DecodeRequest) *jpegDec {

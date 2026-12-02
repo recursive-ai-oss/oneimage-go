@@ -157,6 +157,9 @@ func (tiffEncoder) Encode(w io.Writer, img *Image, opts any) error {
 		for _, fr := range img.Frames {
 			if pm, ok := fr.Image.(*Pixmap); ok {
 				n += int64(pm.Rect.Dx()) * int64(pm.Rect.Dy()) * int64(pm.Format.Channels()*pm.Format.BitDepth()/8)
+			} else if fr.Image != nil {
+				b := fr.Image.Bounds()
+				n += int64(b.Dx()) * int64(b.Dy()) * 4
 			}
 		}
 		e.buf = make([]byte, 0, min(n, 1<<28)+4096)
@@ -223,7 +226,6 @@ type tiffWriter struct {
 	o   TIFFOptions
 	bo  tiffOrder
 	buf []byte
-	zw  *flate.Writer
 }
 
 func (e *tiffWriter) hdr(version int) []byte {
@@ -312,50 +314,69 @@ func (e *tiffWriter) page(p *tiffOut, first bool, md *Metadata) (ifdOff, nextAt 
 	nStrips := (p.h + rps - 1) / rps
 	offs := make([]int, nStrips)
 	cnts := make([]int, nStrips)
-	raw := make([]byte, 0, bytesPerRow*rps)
-	var tmp []byte
-	for s := 0; s < nStrips; s++ {
-		y0 := s * rps
-		rows := min(rps, p.h-y0)
-		raw = raw[:0]
-		for y := y0; y < y0+rows; y++ {
-			raw = e.appendRow(raw, p, y, pred)
+	if o.Compression == TIFFCompressionNone {
+		// Rows go straight into the file buffer.
+		for s := 0; s < nStrips; s++ {
+			y0 := s * rps
+			offs[s] = len(e.buf)
+			for y := y0; y < min(y0+rps, p.h); y++ {
+				e.buf = e.appendRow(e.buf, p, y, pred)
+			}
+			cnts[s] = len(e.buf) - offs[s]
+			if len(e.buf)&1 != 0 {
+				e.buf = append(e.buf, 0)
+			}
 		}
-		var data []byte
-		switch o.Compression {
-		case TIFFCompressionNone:
-			data = raw
-		case TIFFCompressionPackBits:
-			tmp = tmp[:0]
-			for y := 0; y < rows; y++ {
-				tmp = tiffPackBitsRow(tmp, raw[y*bytesPerRow:(y+1)*bytesPerRow])
-			}
-			data = tmp
-		case TIFFCompressionLZW:
-			tmp, err = lzw.Append(tmp[:0], raw, lzw.Config{LitWidth: 8, Order: lzw.MSB, EarlyChange: true})
-			if err != nil {
-				return 0, 0, err
-			}
-			data = tmp
-		case TIFFCompressionDeflate:
+	} else {
+		// Strips are separate compressed streams, so they compress side by
+		// side and are laid out in strip order afterwards.
+		datas := make([][]byte, nStrips)
+		errs := make([]error, nStrips)
+		parallelRows(nStrips, int64(p.h)*int64(bytesPerRow)*8, func(lo, hi int) {
+			raw := make([]byte, 0, bytesPerRow*rps)
+			var tmp []byte
+			var zw *flate.Writer
 			var bb bytes.Buffer
-			if e.zw == nil {
-				e.zw = flate.NewZlibWriter(&bb, o.DeflateLevel)
-			} else {
-				e.zw.Reset(&bb, o.DeflateLevel, true)
+			for s := lo; s < hi; s++ {
+				y0 := s * rps
+				rows := min(rps, p.h-y0)
+				raw = raw[:0]
+				for y := y0; y < y0+rows; y++ {
+					raw = e.appendRow(raw, p, y, pred)
+				}
+				switch o.Compression {
+				case TIFFCompressionPackBits:
+					tmp = tmp[:0]
+					for y := 0; y < rows; y++ {
+						tmp = tiffPackBitsRow(tmp, raw[y*bytesPerRow:(y+1)*bytesPerRow])
+					}
+					datas[s] = append([]byte(nil), tmp...)
+				case TIFFCompressionLZW:
+					tmp, errs[s] = lzw.Append(tmp[:0], raw, lzw.Config{LitWidth: 8, Order: lzw.MSB, EarlyChange: true})
+					datas[s] = append([]byte(nil), tmp...)
+				case TIFFCompressionDeflate:
+					bb.Reset()
+					if zw == nil {
+						zw = flate.NewZlibWriter(&bb, o.DeflateLevel)
+					} else {
+						zw.Reset(&bb, o.DeflateLevel, true)
+					}
+					if _, errs[s] = zw.Write(raw); errs[s] == nil {
+						errs[s] = zw.Close()
+					}
+					datas[s] = append([]byte(nil), bb.Bytes()...)
+				}
 			}
-			if _, err = e.zw.Write(raw); err == nil {
-				err = e.zw.Close()
+		})
+		for s, data := range datas {
+			if errs[s] != nil {
+				return 0, 0, errs[s]
 			}
-			if err != nil {
-				return 0, 0, err
+			offs[s], cnts[s] = len(e.buf), len(data)
+			e.buf = append(e.buf, data...)
+			if len(e.buf)&1 != 0 {
+				e.buf = append(e.buf, 0)
 			}
-			data = bb.Bytes()
-		}
-		offs[s], cnts[s] = len(e.buf), len(data)
-		e.buf = append(e.buf, data...)
-		if len(e.buf)&1 != 0 {
-			e.buf = append(e.buf, 0)
 		}
 	}
 

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"image"
+	"runtime"
 	"time"
 
 	"recursiveai.org/go/oneimage/internal/lzw"
@@ -349,66 +350,110 @@ func (gifDecoder) Decode(data []byte, req *DecodeRequest) (*Image, error) {
 	img := &Image{Format: gifName, LoopCount: f.loopCount(), Metadata: f.meta, Details: f.info()}
 	canvas := make([]uint8, cw*ch*4)
 	screen := image.Rect(0, 0, cw, ch)
-	var lz lzw.Decoder
-	var idx, packed, saved []byte
+	var saved []byte
 	var prevRect image.Rectangle
 	var prevDisposal GIFDisposal
-	for i := range f.frames {
-		fr := &f.frames[i]
-		b := fr.info.Bounds
-		fw, fh := b.Dx(), b.Dy()
-		// LZW cannot expand by more than 4094 bytes per 12-bit code, so a frame
-		// larger than that is damaged whatever the limits are.
-		if int64(fw)*int64(fh) > int64(fr.dataLength)*4096+4096 {
-			return nil, gifFormatErr("frame %d: image data ends before the frame is full", i)
+	// Frames decompress independently of one another, so the checks and the
+	// LZW decoding of every frame run first (the decoding side by side) and
+	// the frames are then drawn in order. Errors are reported for the
+	// earliest frame that has one, as when the frames were handled one by one.
+	nf := len(f.frames)
+	if req.FrameLimit > 0 && req.FrameLimit < nf {
+		nf = req.FrameLimit
+	}
+	type gifFrameData struct {
+		idx      []byte
+		pal      []byte
+		checkErr error
+		lzwErr   error
+	}
+	// Batches bound how many decoded frames wait to be drawn.
+	batch := max(4, 4*runtime.GOMAXPROCS(0))
+	for base := 0; base < nf; base += batch {
+		end := min(base+batch, nf)
+		fd := make([]gifFrameData, end-base)
+		var pending int64
+		for i := base; i < end; i++ {
+			fr := &f.frames[i]
+			b := fr.info.Bounds
+			fw, fh := b.Dx(), b.Dy()
+			// LZW cannot expand by more than 4094 bytes per 12-bit code, so a frame
+			// larger than that is damaged whatever the limits are.
+			if int64(fw)*int64(fh) > int64(fr.dataLength)*4096+4096 {
+				fd[i-base].checkErr = gifFormatErr("frame %d: image data ends before the frame is full", i)
+				break
+			}
+			if err := lim.CheckFrame(gifName, fw, fh); err != nil {
+				fd[i-base].checkErr = err
+				break
+			}
+			pixels := fw * fh
+			// A frame cannot hold more pixels than its data can plausibly expand to.
+			if float64(pixels) > lim.MaxExpansionRatio*float64(fr.dataLength)+4096 {
+				fd[i-base].checkErr = &LimitError{Format: gifName, Limit: "expansion ratio", Value: int64(pixels), Max: int64(lim.MaxExpansionRatio * float64(fr.dataLength))}
+				break
+			}
+			pal := f.global
+			if fr.palette != nil {
+				pal = fr.palette
+			}
+			if pal == nil {
+				fd[i-base].checkErr = gifFormatErr("frame %d has no colour table", i)
+				break
+			}
+			fd[i-base].pal = pal
+			pending += int64(pixels)
 		}
-		if err := lim.CheckFrame(gifName, fw, fh); err != nil {
-			return nil, err
-		}
-		pixels := fw * fh
-		// A frame cannot hold more pixels than its data can plausibly expand to.
-		if float64(pixels) > lim.MaxExpansionRatio*float64(fr.dataLength)+4096 {
-			return nil, &LimitError{Format: gifName, Limit: "expansion ratio", Value: int64(pixels), Max: int64(lim.MaxExpansionRatio * float64(fr.dataLength))}
-		}
-		pal := f.global
-		if fr.palette != nil {
-			pal = fr.palette
-		}
-		if pal == nil {
-			return nil, gifFormatErr("frame %d has no colour table", i)
-		}
-		if cap(idx) < pixels {
-			idx = make([]byte, pixels)
-		}
-		idx = idx[:pixels]
-		packed = gifJoin(packed[:0], data, fr.dataStart)
-		n, err := lz.Decode(idx, packed, lzw.Config{LitWidth: fr.minCode})
-		switch {
-		case errors.Is(err, lzw.ErrCode):
-			return nil, gifFormatErr("frame %d: LZW code refers to an entry that does not exist", i)
-		case err != nil || n < pixels:
-			return nil, gifFormatErr("frame %d: image data ends before the frame is full", i)
-		}
+		parallelRows(end-base, pending, func(lo, hi int) {
+			var lz lzw.Decoder
+			var packed []byte
+			for i := lo; i < hi; i++ {
+				if fd[i].checkErr != nil || fd[i].pal == nil {
+					return
+				}
+				fr := &f.frames[base+i]
+				pixels := fr.info.Bounds.Dx() * fr.info.Bounds.Dy()
+				idx := make([]byte, pixels)
+				packed = gifJoin(packed[:0], data, fr.dataStart)
+				n, err := lz.Decode(idx, packed, lzw.Config{LitWidth: fr.minCode})
+				switch {
+				case errors.Is(err, lzw.ErrCode):
+					fd[i].lzwErr = gifFormatErr("frame %d: LZW code refers to an entry that does not exist", base+i)
+				case err != nil || n < pixels:
+					fd[i].lzwErr = gifFormatErr("frame %d: image data ends before the frame is full", base+i)
+				}
+				fd[i].idx = idx
+			}
+		})
+		for i := base; i < end; i++ {
+			fr := &f.frames[i]
+			b := fr.info.Bounds
+			fw, fh := b.Dx(), b.Dy()
+			if fd[i-base].checkErr != nil {
+				return nil, fd[i-base].checkErr
+			}
+			if fd[i-base].lzwErr != nil {
+				return nil, fd[i-base].lzwErr
+			}
+			idx, pal := fd[i-base].idx, fd[i-base].pal
 
-		// Dispose of the previous frame, then draw this one.
-		switch prevDisposal {
-		case GIFDisposalBackground:
-			gifClear(canvas, cw, prevRect)
-		case GIFDisposalPrevious:
-			gifRestore(canvas, cw, prevRect, saved)
-		}
-		vis := b.Intersect(screen)
-		if fr.info.Disposal == GIFDisposalPrevious && !vis.Empty() {
-			saved = gifSave(saved[:0], canvas, cw, vis)
-		}
-		gifDraw(canvas, cw, idx, fw, fh, b, vis, fr.info.Interlaced, pal, fr.info.TransparentIndex)
-		prevRect, prevDisposal = vis, fr.info.Disposal
+			// Dispose of the previous frame, then draw this one.
+			switch prevDisposal {
+			case GIFDisposalBackground:
+				gifClear(canvas, cw, prevRect)
+			case GIFDisposalPrevious:
+				gifRestore(canvas, cw, prevRect, saved)
+			}
+			vis := b.Intersect(screen)
+			if fr.info.Disposal == GIFDisposalPrevious && !vis.Empty() {
+				saved = gifSave(saved[:0], canvas, cw, vis)
+			}
+			gifDraw(canvas, cw, idx, fw, fh, b, vis, fr.info.Interlaced, pal, fr.info.TransparentIndex)
+			prevRect, prevDisposal = vis, fr.info.Disposal
 
-		pm := NewPixmap(screen, RGBA8)
-		copy(pm.Pix8, canvas)
-		img.Frames = append(img.Frames, Frame{Image: pm, Delay: time.Duration(fr.delayCS) * 10 * time.Millisecond})
-		if req.FrameLimit > 0 && len(img.Frames) >= req.FrameLimit {
-			break
+			pm := NewPixmap(screen, RGBA8)
+			copy(pm.Pix8, canvas)
+			img.Frames = append(img.Frames, Frame{Image: pm, Delay: time.Duration(fr.delayCS) * 10 * time.Millisecond})
 		}
 	}
 	return img, nil

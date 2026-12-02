@@ -1,6 +1,10 @@
 package vp8l
 
-import "errors"
+import (
+	"errors"
+
+	"recursiveai.org/go/oneimage/internal/par"
+)
 
 // Transform types (RFC 9649 section 4).
 const (
@@ -160,11 +164,13 @@ func (d *decoder) decodeStream(w, h int) ([]uint32, error) {
 		case crossColorTransform:
 			inverseCrossColor(pix, t.xsize, h, t.bits, t.data)
 		case subtractGreenTransform:
-			for i, p := range pix {
-				g := p >> 8 & 0xff
-				rb := (p&0xff00ff + (g<<16 | g)) & 0xff00ff
-				pix[i] = p&0xff00ff00 | rb
-			}
+			par.Rows(len(pix), int64(len(pix)), func(lo, hi int) {
+				for i, p := range pix[lo:hi] {
+					g := p >> 8 & 0xff
+					rb := (p&0xff00ff + (g<<16 | g)) & 0xff00ff
+					pix[lo+i] = p&0xff00ff00 | rb
+				}
+			})
 		case colorIndexingTransform:
 			pix = inversePalette(pix, t.xsize, h, t.bits, t.data)
 		}
@@ -623,26 +629,28 @@ func inversePredictor(pix []uint32, w, h int, bits uint, data []uint32) {
 
 func inverseCrossColor(pix []uint32, w, h int, bits uint, data []uint32) {
 	tw := subSize(w, bits)
-	for y := 0; y < h; y++ {
-		row := pix[y*w : (y+1)*w]
-		for tx := 0; tx*(1<<bits) < w; tx++ {
-			e := data[(y>>bits)*tw+tx]
-			g2r, g2b, r2b := int8(e), int8(e>>8), int8(e>>16)
-			x0 := tx << bits
-			x1 := x0 + 1<<bits
-			if x1 > w {
-				x1 = w
-			}
-			for x := x0; x < x1; x++ {
-				p := row[x]
-				g := int8(p >> 8)
-				r := int(p>>16&0xff) + (int(g2r)*int(g))>>5
-				b := int(p&0xff) + (int(g2b)*int(g))>>5
-				b += (int(r2b) * int(int8(r))) >> 5
-				row[x] = p&0xff00ff00 | uint32(r&0xff)<<16 | uint32(b&0xff)
+	par.Rows(h, int64(w)*int64(h), func(y0, y1 int) {
+		for y := y0; y < y1; y++ {
+			row := pix[y*w : (y+1)*w]
+			for tx := 0; tx*(1<<bits) < w; tx++ {
+				e := data[(y>>bits)*tw+tx]
+				g2r, g2b, r2b := int8(e), int8(e>>8), int8(e>>16)
+				x0 := tx << bits
+				x1 := x0 + 1<<bits
+				if x1 > w {
+					x1 = w
+				}
+				for x := x0; x < x1; x++ {
+					p := row[x]
+					g := int8(p >> 8)
+					r := int(p>>16&0xff) + (int(g2r)*int(g))>>5
+					b := int(p&0xff) + (int(g2b)*int(g))>>5
+					b += (int(r2b) * int(int8(r))) >> 5
+					row[x] = p&0xff00ff00 | uint32(r&0xff)<<16 | uint32(b&0xff)
+				}
 			}
 		}
-	}
+	})
 }
 
 // inversePalette expands palette indices (bundled 1<<wbits to a pixel) to
@@ -651,22 +659,26 @@ func inverseCrossColor(pix []uint32, w, h int, bits uint, data []uint32) {
 func inversePalette(pix []uint32, w, h int, wbits uint, pal []uint32) []uint32 {
 	out := make([]uint32, w*h)
 	if wbits == 0 {
-		for i, p := range pix[:w*h] {
-			out[i] = pal[p>>8&0xff]
-		}
+		par.Rows(w*h, int64(w*h), func(lo, hi int) {
+			for i, p := range pix[lo:hi] {
+				out[lo+i] = pal[p>>8&0xff]
+			}
+		})
 		return out
 	}
 	pw := subSize(w, wbits)
 	per := 1 << wbits
 	bpp := uint(8) >> wbits
 	mask := uint32(1)<<bpp - 1
-	for y := 0; y < h; y++ {
-		src := pix[y*pw : (y+1)*pw]
-		dst := out[y*w : (y+1)*w]
-		for x := range dst {
-			v := src[x>>wbits] >> 8 & 0xff
-			dst[x] = pal[v>>(bpp*uint(x&(per-1)))&mask]
+	par.Rows(h, int64(w)*int64(h), func(y0, y1 int) {
+		for y := y0; y < y1; y++ {
+			src := pix[y*pw : (y+1)*pw]
+			dst := out[y*w : (y+1)*w]
+			for x := range dst {
+				v := src[x>>wbits] >> 8 & 0xff
+				dst[x] = pal[v>>(bpp*uint(x&(per-1)))&mask]
+			}
 		}
-	}
+	})
 	return out
 }

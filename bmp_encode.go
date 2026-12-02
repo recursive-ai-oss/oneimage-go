@@ -66,11 +66,8 @@ func (bmpEncoder) Encode(w io.Writer, img *Image, opts any) error {
 	bpp := o.BitsPerPixel
 	if bpp == 0 {
 		bpp = 24
-		for i := 3; i < len(pix); i += 4 {
-			if pix[i] != 255 {
-				bpp = 32
-				break
-			}
+		if !opaqueRGBA(pix) {
+			bpp = 32
 		}
 	}
 	var icc []byte
@@ -91,7 +88,7 @@ func (bmpEncoder) Encode(w io.Writer, img *Image, opts any) error {
 	if total > 1<<32-1 {
 		return &LimitError{Format: bmpName, Limit: "file size", Value: total, Max: 1<<32 - 1}
 	}
-	b := make([]byte, 0, total)
+	b := make([]byte, 0, off)
 	b = append(b, 'B', 'M')
 	b = binary.LittleEndian.AppendUint32(b, uint32(total))
 	b = binary.LittleEndian.AppendUint32(b, 0)
@@ -131,23 +128,45 @@ func (bmpEncoder) Encode(w io.Writer, img *Image, opts any) error {
 			binary.LittleEndian.PutUint32(b[14+116:], uint32(len(icc)))
 		}
 	}
+	if _, err := w.Write(b); err != nil {
+		return err
+	}
 	pad := int(stride) - width*bpp/8
-	for y := height - 1; y >= 0; y-- {
-		row := pix[4*width*y : 4*width*(y+1)]
-		if bpp == 24 {
-			for x := 0; x < width; x++ {
-				b = append(b, row[4*x+2], row[4*x+1], row[4*x])
+	// Rows are stored bottom-up and are independent of one another, so each
+	// band of rows is built on several goroutines and written in order; the
+	// whole file is never held in memory twice.
+	bandRows := max(1, min(height, (1<<20)/int(stride)))
+	band := make([]byte, bandRows*int(stride))
+	for top := height; top > 0; top -= bandRows {
+		lo := max(0, top-bandRows)
+		n := top - lo
+		parallelRows(n, int64(n)*int64(width), func(a, z int) {
+			for k := a; k < z; k++ {
+				y := top - 1 - k // image row stored k rows into the band
+				row := pix[4*width*y : 4*width*(y+1)]
+				out := band[k*int(stride):][:int(stride)]
+				if bpp == 24 {
+					for x, o := 0, 0; x < width; x, o = x+1, o+3 {
+						px := row[4*x : 4*x+4 : 4*x+4]
+						d := out[o : o+3 : o+3]
+						d[0], d[1], d[2] = px[2], px[1], px[0]
+					}
+				} else {
+					for x := 0; x < width; x++ {
+						px := row[4*x : 4*x+4 : 4*x+4]
+						d := out[4*x : 4*x+4 : 4*x+4]
+						d[0], d[1], d[2], d[3] = px[2], px[1], px[0], px[3]
+					}
+				}
+				clear(out[len(out)-pad:])
 			}
-		} else {
-			for x := 0; x < width; x++ {
-				b = append(b, row[4*x+2], row[4*x+1], row[4*x], row[4*x+3])
-			}
-		}
-		for i := 0; i < pad; i++ {
-			b = append(b, 0)
+		})
+		if _, err := w.Write(band[:n*int(stride)]); err != nil {
+			return err
 		}
 	}
-	b = append(b, icc...)
-	_, err = w.Write(b)
+	if len(icc) > 0 {
+		_, err = w.Write(icc)
+	}
 	return err
 }
