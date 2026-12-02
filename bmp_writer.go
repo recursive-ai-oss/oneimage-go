@@ -32,17 +32,22 @@ type BMPWriter struct {
 	rows   int
 	band   []byte
 	closed bool
+	// closeErr is what the first Close returned.
+	closeErr error
 }
 
-// NewBMPWriter starts a BMP of width x height pixels and writes the headers.
-// opts may be nil. BitsPerPixel 0 means 24 here (an opaque image), since the
-// writer cannot look ahead at the pixels for alpha as [EncodeBMP] does: ask for
-// 32 to keep alpha, which is then written as straight alpha with the version 4
-// header. TopDown is implied. meta supplies the ICC profile (embedded after
+// NewBMPWriter starts a BMP of width x height pixels of the given pixel format
+// and writes the headers. Bands written later are converted to straight 8-bit
+// RGBA first; the format says whether they carry alpha. opts may be nil.
+// BitsPerPixel 0 means 32 when format has alpha and 24 when it does not; the
+// writer cannot look at the pixels as [EncodeBMP] does, which writes 24 for
+// pixels that all happen to be opaque. 32 bits are written as straight alpha
+// with the version 4 header. TopDown is ignored: the writer always writes the
+// top-down form. meta supplies the ICC profile (embedded after
 // the pixels, with the version 5 header) unless opts.StripMetadata. Files of
 // 4 GiB or more are a [LimitError]. Bands are converted to straight 8-bit
 // RGBA first (premultiplied alpha is divided out).
-func NewBMPWriter(w io.Writer, width, height int, opts *BMPOptions, meta Metadata) (*BMPWriter, error) {
+func NewBMPWriter(w io.Writer, width, height int, format PixelFormat, opts *BMPOptions, meta Metadata) (*BMPWriter, error) {
 	var o BMPOptions
 	if opts != nil {
 		o = *opts
@@ -53,9 +58,15 @@ func NewBMPWriter(w io.Writer, width, height int, opts *BMPOptions, meta Metadat
 	if width < 1 || height < 1 || width > math.MaxInt32 || height > math.MaxInt32 {
 		return nil, fmt.Errorf("%w: BMP size %dx%d is out of range", ErrOperation, width, height)
 	}
+	if !format.Valid() {
+		return nil, fmt.Errorf("%w: invalid pixel format for a BMP", ErrOperation)
+	}
 	bpp := o.BitsPerPixel
 	if bpp == 0 {
 		bpp = 24
+		if format.HasAlpha() {
+			bpp = 32
+		}
 	}
 	var icc []byte
 	if !o.StripMetadata {
@@ -111,9 +122,9 @@ func (b *BMPWriter) WriteRows(img image.Image) error {
 	return nil
 }
 
-// WriteBands writes every band of seq with [BMPWriter.WriteRows] and closes the
-// writer. It stops at the first error, which is returned (a band error from the
-// sequence included).
+// WriteBands writes every band of seq with [BMPWriter.WriteRows]. It does not
+// close the writer: call [BMPWriter.Close] afterwards. It stops at the first
+// error, which is returned (a band error from the sequence included).
 func (b *BMPWriter) WriteBands(seq iter.Seq2[*Pixmap, error]) error {
 	for band, err := range seq {
 		if err != nil {
@@ -123,22 +134,22 @@ func (b *BMPWriter) WriteBands(seq iter.Seq2[*Pixmap, error]) error {
 			return err
 		}
 	}
-	return b.Close()
+	return nil
 }
 
 // Close finishes the image: fewer rows than the declared height is an error;
-// otherwise the ICC profile, if any, is written after the pixels.
+// otherwise the ICC profile, if any, is written after the pixels. It does not
+// close the destination. Calling it again returns the first call's result.
 func (b *BMPWriter) Close() error {
 	if b.closed {
-		return nil
+		return b.closeErr
 	}
 	b.closed = true
-	if b.rows != b.height {
-		return fmt.Errorf("%w: wrote %d of %d rows", ErrOperation, b.rows, b.height)
+	switch {
+	case b.rows != b.height:
+		b.closeErr = fmt.Errorf("%w: wrote %d of %d rows", ErrOperation, b.rows, b.height)
+	case len(b.icc) > 0:
+		_, b.closeErr = b.w.Write(b.icc)
 	}
-	if len(b.icc) > 0 {
-		_, err := b.w.Write(b.icc)
-		return err
-	}
-	return nil
+	return b.closeErr
 }

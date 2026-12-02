@@ -35,13 +35,13 @@ type JPEGWriter struct {
 	closed   bool
 }
 
-// NewJPEGWriter starts a JPEG of width x height pixels of the given colour
-// model (Gray, RGB or CMYK; pixels written later are converted to 8-bit
-// samples of that model, alpha is dropped). opts may be nil; Quality and
+// NewJPEGWriter starts a JPEG of width x height pixels of the given pixel
+// format. Only its colour model counts (Gray, RGB or CMYK): pixels written
+// later are converted to 8-bit samples of that model and alpha is dropped. opts may be nil; Quality and
 // Subsampling apply, StripMetadata leaves out meta, and Progressive, a
 // RestartInterval or StandardTables set to false are refused. meta supplies
 // the ICC profile and Exif (written as given, see [ExifForOutput]) and XMP.
-func NewJPEGWriter(w io.Writer, width, height int, model ColorModel, opts *JPEGOptions, meta Metadata) (*JPEGWriter, error) {
+func NewJPEGWriter(w io.Writer, width, height int, format PixelFormat, opts *JPEGOptions, meta Metadata) (*JPEGWriter, error) {
 	var o JPEGOptions
 	if opts != nil {
 		o = *opts
@@ -53,6 +53,10 @@ func NewJPEGWriter(w io.Writer, width, height int, model ColorModel, opts *JPEGO
 	if width < 1 || height < 1 || width > 65535 || height > 65535 {
 		return nil, fmt.Errorf("%w: JPEG size %dx%d (1..65535 per side)", ErrOperation, width, height)
 	}
+	if !format.Valid() {
+		return nil, fmt.Errorf("%w: invalid pixel format for a JPEG", ErrOperation)
+	}
+	model := format.Model
 	var f PixelFormat
 	mcuH := 8
 	switch model {
@@ -188,8 +192,8 @@ func (j *JPEGWriter) mcusAcross() int {
 	return (j.width + mcuW - 1) / mcuW
 }
 
-// WriteBands writes every band of seq with [JPEGWriter.WriteRows] and closes
-// the writer.
+// WriteBands writes every band of seq with [JPEGWriter.WriteRows]; it does not
+// close the writer.
 func (j *JPEGWriter) WriteBands(seq iter.Seq2[*Pixmap, error]) error {
 	for b, err := range seq {
 		if err != nil {
@@ -199,11 +203,12 @@ func (j *JPEGWriter) WriteBands(seq iter.Seq2[*Pixmap, error]) error {
 			return err
 		}
 	}
-	return j.Close()
+	return nil
 }
 
 // Close writes the last band and the end-of-image marker. Fewer rows than the
-// declared height is an error.
+// declared height is an error. It does not close the destination, and calling
+// it again returns the first call's result.
 func (j *JPEGWriter) Close() error {
 	if j.closed {
 		return j.err

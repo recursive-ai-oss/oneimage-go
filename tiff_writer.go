@@ -358,9 +358,10 @@ func (t *TIFFWriter) putOffset(at, off int) error {
 }
 
 // WriteBands writes every band of seq into the current page with
-// [TIFFWriter.WriteRows] and closes the writer, so
-// `w.WriteBands(src.Bands(0, image.Rectangle{}, 0))` copies a frame. For a
-// file of several pages call WriteRows and NextPage yourself. It stops at the
+// [TIFFWriter.WriteRows]; it does not close the writer, so
+// `w.WriteBands(src.Bands(0, image.Rectangle{}, 0))` followed by
+// [TIFFWriter.Close] copies a frame. For a file of several pages call
+// WriteRows and NextPage between pages. It stops at the
 // first error, which is returned (a band error from the sequence included).
 func (t *TIFFWriter) WriteBands(seq iter.Seq2[*Pixmap, error]) error {
 	for b, err := range seq {
@@ -371,11 +372,12 @@ func (t *TIFFWriter) WriteBands(seq iter.Seq2[*Pixmap, error]) error {
 			return err
 		}
 	}
-	return t.Close()
+	return nil
 }
 
 // Close finishes the last page and the file. Fewer rows than a page's declared
-// height is an error and leaves the output unfinished.
+// height is an error and leaves the output unfinished. It does not close the
+// destination, and calling it again returns the first call's result.
 func (t *TIFFWriter) Close() error {
 	if t.closed {
 		return t.err

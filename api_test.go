@@ -7,6 +7,7 @@ import (
 	"image"
 	"image/color"
 	"io"
+	"iter"
 	"strings"
 	"testing"
 )
@@ -344,5 +345,112 @@ func TestDescribeListsIgnoredOptions(t *testing.T) {
 	}
 	if !strings.HasSuffix(lines[1], "[ignored: WithDither]") {
 		t.Errorf("resize ignores WithDither: %q", lines[1])
+	}
+}
+
+// bytesSeeker is an in-memory io.WriteSeeker for the TIFF writer.
+type bytesSeeker struct {
+	buf []byte
+	pos int64
+}
+
+func (b *bytesSeeker) Write(p []byte) (int, error) {
+	if end := int(b.pos) + len(p); end > len(b.buf) {
+		b.buf = append(b.buf, make([]byte, end-len(b.buf))...)
+	}
+	copy(b.buf[b.pos:], p)
+	b.pos += int64(len(p))
+	return len(p), nil
+}
+
+func (b *bytesSeeker) Seek(off int64, whence int) (int64, error) {
+	switch whence {
+	case io.SeekStart:
+		b.pos = off
+	case io.SeekEnd:
+		b.pos = int64(len(b.buf)) + off
+	default:
+		b.pos += off
+	}
+	return b.pos, nil
+}
+
+// The four streaming writers share one shape: a pixel format at construction,
+// WriteBands leaves the file open, and Close can be called again.
+func TestStreamingWritersShareOneShape(t *testing.T) {
+	src := NewPixmap(image.Rect(0, 0, 16, 12), NRGBA8)
+	for i := range src.Pix8 {
+		src.Pix8[i] = byte(i * 7)
+	}
+	bands := func(yield func(*Pixmap, error) bool) {
+		if yield(src, nil) {
+			return
+		}
+	}
+	var pngBuf, jpgBuf, bmpBuf bytes.Buffer
+	tiffBuf := &bytesSeeker{}
+	pw, err := NewPNGWriter(&pngBuf, 16, 12, NRGBA8, nil, Metadata{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	jw, err := NewJPEGWriter(&jpgBuf, 16, 12, RGB8, nil, Metadata{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	bw, err := NewBMPWriter(&bmpBuf, 16, 12, NRGBA8, nil, Metadata{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tw, err := NewTIFFWriter(tiffBuf, 16, 12, NRGBA8, nil, Metadata{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, w := range map[string]interface {
+		WriteBands(iter.Seq2[*Pixmap, error]) error
+		Close() error
+	}{"png": pw, "jpeg": jw, "bmp": bw, "tiff": tw} {
+		if err := w.WriteBands(bands); err != nil {
+			t.Fatalf("%s WriteBands: %v", name, err)
+		}
+	}
+	// WriteBands did not close: the PNG has no IEND yet, the JPEG no EOI.
+	if bytes.HasSuffix(pngBuf.Bytes(), []byte("IEND\xaeB`\x82")) {
+		t.Error("PNG WriteBands closed the writer")
+	}
+	if n := jpgBuf.Len(); n > 2 && jpgBuf.Bytes()[n-2] == 0xFF && jpgBuf.Bytes()[n-1] == 0xD9 {
+		t.Error("JPEG WriteBands closed the writer")
+	}
+	for name, w := range map[string]interface{ Close() error }{"png": pw, "jpeg": jw, "bmp": bw, "tiff": tw} {
+		if err := w.Close(); err != nil {
+			t.Fatalf("%s Close: %v", name, err)
+		}
+		if err := w.Close(); err != nil {
+			t.Errorf("%s second Close: %v", name, err)
+		}
+	}
+	for name, data := range map[string][]byte{"png": pngBuf.Bytes(), "jpeg": jpgBuf.Bytes(), "bmp": bmpBuf.Bytes(), "tiff": tiffBuf.buf} {
+		img, err := DecodeBytes(data)
+		if err != nil || img.Width() != 16 || img.Height() != 12 {
+			t.Errorf("%s decodes as %v, %v", name, img, err)
+		}
+	}
+	// 0 bits per pixel: 32 for a format with alpha, 24 without.
+	for f, want := range map[PixelFormat]int{NRGBA8: 32, RGB8: 24} {
+		var b bytes.Buffer
+		w, _ := NewBMPWriter(&b, 2, 2, f, nil, Metadata{})
+		if err := w.WriteBands(func(yield func(*Pixmap, error) bool) { yield(NewPixmap(image.Rect(0, 0, 2, 2), f), nil) }); err != nil {
+			t.Fatal(err)
+		}
+		w.Close()
+		if got := int(b.Bytes()[28]); got != want {
+			t.Errorf("%v: %d bits per pixel, want %d", f, got, want)
+		}
+	}
+	// Closing early reports the same error each time.
+	var b bytes.Buffer
+	w, _ := NewBMPWriter(&b, 2, 2, RGB8, nil, Metadata{})
+	e1, e2 := w.Close(), w.Close()
+	if !errors.Is(e1, ErrOperation) || e1 != e2 {
+		t.Errorf("early Close: %v then %v", e1, e2)
 	}
 }
