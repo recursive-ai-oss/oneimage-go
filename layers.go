@@ -363,10 +363,6 @@ func (b *layerBase) SetStyle(s *LayerStyle) error {
 
 func (b *layerBase) Bounds() image.Rectangle { return layerArea(b.self) }
 
-// effective returns Opacity times FillOpacity as the float product the
-// renderer uses.
-func (b *layerBase) effective() float32 { return float32(b.opacity) * float32(b.fill) }
-
 // layerArea is the area the layer can change in document coordinates.
 func layerArea(l Layer) image.Rectangle {
 	b := l.lbase()
@@ -534,7 +530,6 @@ func layerPathArea(p Path, pad float64) image.Rectangle {
 type FillLayer struct {
 	layerBase
 	brush Brush
-	desc  []Param
 }
 
 // NewFillLayer returns a layer that fills the document with brush (any

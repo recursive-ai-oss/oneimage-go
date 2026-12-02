@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"image"
+	"math"
 	"testing"
 
 	"recursiveai.org/go/oneimage/internal/blend"
@@ -277,5 +278,38 @@ func BenchmarkDitherFloydSteinberg(b *testing.B) {
 		if _, err := Apply(img, op); err != nil {
 			b.Fatal(err)
 		}
+	}
+}
+
+// The current Photoshop mode bends the curve: a bow for brightness and a soft
+// slope about the middle for contrast; zero settings change nothing.
+func TestBrightnessPhotoshopSmoothCurve(t *testing.T) {
+	pm := NewPixmap(image.Rect(0, 0, 4, 1), Gray8)
+	copy(pm.Pix8, []byte{0, 64, 128, 255})
+	id, err := BrightnessContrast(0, 0, WithBrightnessMode(BrightnessPhotoshopSmooth)).Apply(NewImage(pm))
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := BrightnessContrast(0.4, 0.2, WithBrightnessMode(BrightnessPhotoshopSmooth)).Apply(NewImage(pm))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, v := range pm.Pix8 {
+		if got := id.Frames[0].Image.(*Pixmap).Pix8[i]; got != v {
+			t.Fatalf("zero settings changed %d to %d", v, got)
+		}
+		x := float64(v) / 255
+		x += 1.7 * 0.4 * x * (1 - x)
+		want := ((x-0.5)*math.Pow(255.0/(255-51), 0.2) + 0.5) * 255
+		want = math.Min(math.Max(want, 0), 255)
+		if got := float64(out.Frames[0].Image.(*Pixmap).Pix8[i]); math.Abs(got-want) > 1 {
+			t.Fatalf("%d -> %v, want %.1f", v, got, want)
+		}
+	}
+}
+
+func TestGradientFillDefaultsToTheLayer(t *testing.T) {
+	if !NewGradientFill(EffectGradient{}).AlignWithLayer {
+		t.Fatal("a new gradient fill is not aligned with the layer")
 	}
 }

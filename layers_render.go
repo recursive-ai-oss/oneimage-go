@@ -775,7 +775,7 @@ func (c *lctx) maskCov(m *rmask, r image.Rectangle) []float32 {
 		}
 	}
 	if m.feather > 0 {
-		layerGauss(field, ww, wh, float64(m.feather))
+		layerGaussExact(field, ww, wh, float64(m.feather))
 	}
 	cov := make([]float32, w*h)
 	d := m.density

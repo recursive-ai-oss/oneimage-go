@@ -72,7 +72,8 @@ func BenchmarkLayerStrokeRecompute(b *testing.B) {
 		b.Fatal(err)
 	}
 	st := d.Stats()
-	if st.TilesComputed-before.TilesComputed > 6 {
+	// a 300 px diagonal crosses at most 3 x 3 tiles of 128 px
+	if st.TilesComputed-before.TilesComputed > 9 {
 		b.Fatalf("a stroke recomputed %d tiles", st.TilesComputed-before.TilesComputed)
 	}
 	b.ReportAllocs()
