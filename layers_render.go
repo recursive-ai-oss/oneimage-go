@@ -69,22 +69,29 @@ func (n *rnode) hasStyle() bool {
 // Snapshot freezes the document's current state in time proportional to the
 // number of layers. Layer pixels are shared with the document until the
 // document next writes them, which copies them first.
-func (d *Document) Snapshot() *DocumentSnapshot {
+func (d *Document) Snapshot() *DocumentSnapshot { return d.snapshot(true) }
+
+// snapshot freezes the state; share says whether the layers' pixels must be
+// protected from later writes (a render that finishes before the caller can
+// write again needs no protection).
+func (d *Document) snapshot(share bool) *DocumentSnapshot {
 	d.mu.RLock()
 	rev := d.rev
 	d.mu.RUnlock()
 	bg := d.opts.Background
 	sn := &DocumentSnapshot{doc: d, rev: rev, w: d.w, h: d.h, format: d.opts.Format, linear: d.opts.BlendInLinearLight,
 		bg: [4]float32{float32(bg.R) / 255, float32(bg.G) / 255, float32(bg.B) / 255, float32(bg.A) / 255}}
-	sn.nodes = freezeChildren(d.root)
+	sn.nodes = freezeChildren(d.root, share)
 	return sn
 }
 
-func freezeOne(l Layer) *rnode {
+func freezeOne(l Layer, share bool) *rnode {
 	b := l.lbase()
 	n := &rnode{kind: l.Kind(), visible: b.visible, opacity: float32(b.opacity), fill: float32(b.fill), blend: b.blend, clip: b.clip, style: b.style.clone()}
 	if m := b.mask; m != nil && m.enabled {
-		m.pix.shared.Store(true)
+		if share {
+			m.pix.shared.Store(true)
+		}
 		n.mask = &rmask{pix: m.pix, x: m.x, y: m.y, w: m.pix.pm.Rect.Dx(), h: m.pix.pm.Rect.Dy(), density: float32(m.density), feather: float32(m.feather), outside: m.outside}
 	}
 	if n.style != nil && !n.style.AlignBox.Empty() {
@@ -92,7 +99,9 @@ func freezeOne(l Layer) *rnode {
 	}
 	switch t := l.(type) {
 	case *PixelLayer:
-		t.pix.shared.Store(true)
+		if share {
+			t.pix.shared.Store(true)
+		}
 		n.pix, n.x, n.y = t.pix, t.x, t.y
 		n.w, n.h = t.pix.pm.Rect.Dx(), t.pix.pm.Rect.Dy()
 		n.bounds = image.Rect(n.x, n.y, n.x+n.w, n.y+n.h)
@@ -112,7 +121,7 @@ func freezeOne(l Layer) *rnode {
 	return n
 }
 
-func freezeChildren(g *GroupLayer) []*rnode {
+func freezeChildren(g *GroupLayer, share bool) []*rnode {
 	list := make([]*rnode, len(g.children))
 	type frame struct {
 		g    *GroupLayer
@@ -135,7 +144,7 @@ func freezeChildren(g *GroupLayer) []*rnode {
 			continue
 		}
 		c := f.g.children[f.next]
-		n := freezeOne(c)
+		n := freezeOne(c, share)
 		f.dst[f.next] = n
 		f.next++
 		if cg, ok := c.(*GroupLayer); ok {
@@ -202,7 +211,7 @@ func (sn *DocumentSnapshot) RenderRegion(r image.Rectangle) (*Pixmap, error) {
 // Render computes the current state of the whole document as an image with
 // one frame in the document's format.
 func (d *Document) Render() (*Image, error) {
-	pm, err := d.Snapshot().Render()
+	pm, err := d.snapshot(false).Render()
 	if err != nil {
 		return nil, err
 	}
@@ -211,7 +220,7 @@ func (d *Document) Render() (*Image, error) {
 
 // RenderRegion is [DocumentSnapshot.RenderRegion] on the current state.
 func (d *Document) RenderRegion(r image.Rectangle) (*Pixmap, error) {
-	return d.Snapshot().RenderRegion(r)
+	return d.snapshot(false).RenderRegion(r)
 }
 
 // ---------------------------------------------------------------- tile cache
