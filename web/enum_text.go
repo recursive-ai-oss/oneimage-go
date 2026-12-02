@@ -30,7 +30,3 @@ func (v *Algorithm) UnmarshalText(text []byte) error {
 func enumMarshalError(kind string, v int) error {
 	return fmt.Errorf("web: cannot write %s value %d as text", kind, v)
 }
-
-func enumParseError(kind string, text []byte) error {
-	return fmt.Errorf("web: unknown %s %q", kind, text)
-}

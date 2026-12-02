@@ -122,12 +122,14 @@ func (slowWriter) Write(p []byte) (int, error) { return len(p), nil }
 // few checks in leaves most of the image unprocessed.
 func TestResizeKernelStopsBetweenRows(t *testing.T) {
 	src := NewPixmap(image.Rect(0, 0, 2000, 2000), NRGBA8)
-	ctx := newStopAfter(2)
+	// The checks before the kernel (ApplyContext, the frame loop) pass; only
+	// the kernel's own row checks can trip it.
+	ctx := newStopAfter(3)
 	_, err := ApplyContext(ctx, NewImage(src), Resize(1000, 1000, WithParallelism(1)))
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("got %v", err)
 	}
 	if got := ctx.calls.Load(); got > 10 {
-		t.Errorf("%d checks after a trip at 2: the kernel kept going", got)
+		t.Errorf("%d checks after a trip at 3: the kernel kept going", got)
 	}
 }
