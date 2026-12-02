@@ -420,7 +420,9 @@ func parseFaces(data []byte, all bool) ([]*face, error) {
 		if err != nil {
 			return nil, fmt.Errorf("%w: %v", ErrFormat, err)
 		}
-		if f.OutlineFormat() == onefont.OutlineNone {
+		// A bitmap-only colour font (CBDT or sbix) has no outlines; the caller
+		// can still lay it out and take its bitmaps from Table.
+		if f.OutlineFormat() == onefont.OutlineNone && !f.HasTable(onefont.MakeTag("CBDT")) && !f.HasTable(onefont.MakeTag("sbix")) {
 			return nil, fmt.Errorf("%w: no outlines", ErrFormat)
 		}
 		faces = append(faces, newFace(f))
@@ -494,6 +496,15 @@ func (f *Font) GlyphOutline(r rune) (oneimage.Path, error) {
 	sc := f.size / f.face.upem
 	g.addGlyph(f.face.glyphOutline(gid).segs, affine64{a: sc, d: -sc})
 	return g.toPath()
+}
+
+// Table returns the bytes of the font's sfnt table with the four-letter tag,
+// or nil when it has none. The slice is shared with the font: do not change it.
+func (f *Font) Table(tag string) []byte {
+	if len(tag) != 4 {
+		return nil
+	}
+	return f.face.f.Table(onefont.MakeTag(tag))
 }
 
 // HasColorGlyph reports whether r has COLR layers (version 0) or a paint graph

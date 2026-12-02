@@ -384,6 +384,8 @@ type textLayout struct {
 	// cells are the em boxes of the clusters: the text's own bounding box
 	// runs over the whole line height, not just the ink.
 	cells geom.Path
+	// colour are the clusters drawn from colour glyph data.
+	colour []colourGlyph
 }
 
 func (g *glyphGroup) add(p geom.Path) {
@@ -583,6 +585,10 @@ type placed struct {
 	xs       float64 // horizontal glyph scale from textLength; 0 means 1
 	extra    float64 // advance added by textLength with lengthAdjust=spacing
 	frame    mat     // the glyph's own frame in user space, set when it is emitted
+	font     *text.Font
+	upX, upY float64 // origin of an upright glyph in its column
+	gids     []uint32
+	str      string // the cluster's characters
 }
 
 // sameFont reports whether two fonts are the same face at the same size, so
@@ -753,9 +759,13 @@ func (r *renderer) shapeChunk(cs []tchar) ([]placed, error) {
 		if levels == nil {
 			return 0
 		}
-		// BidiLevels gives one level per character, not per byte.
-		if i < len(levels) {
-			return levels[i]
+		// BidiLevels gives one level per character, not per byte. A
+		// character that rule X9 removes (0xFF) takes its neighbour's level,
+		// so a joiner stays in the run it joins.
+		for ; i >= 0; i-- {
+			if i < len(levels) && levels[i] != 0xFF {
+				return levels[i]
+			}
 		}
 		return 0
 	}
@@ -827,11 +837,12 @@ func (r *renderer) shapeChunk(cs []tchar) ([]placed, error) {
 			for ci < rn.b && offs[ci+1] <= byteOff {
 				ci++
 			}
-			p := placed{ch: ci, adv: c.Advance, vertical: vert}
+			p := placed{ch: ci, adv: c.Advance, vertical: vert, font: rn.font, gids: c.GlyphIDs(), str: sub[c.Start : c.Start+c.Length]}
 			if vert {
 				p.adv = c.Advance
 				if rn.upright {
 					p.adv = c.VerticalAdvance
+					p.upX, p.upY = c.UprightOrigin()
 					if o, err := c.UprightOutline(); err == nil {
 						p.outline, p.hasOut = glyphPath(o)
 					}
@@ -971,12 +982,22 @@ func (r *renderer) baselineShift(c *tchar, f *text.Font) float64 {
 	return shift
 }
 
+// vertMid is how far the middle of a font's line box lies above the baseline.
+func vertMid(f *text.Font, size float64) float64 {
+	if f == nil {
+		return 0
+	}
+	fm := f.Metrics()
+	return float64(fm.Ascender+fm.Descender) / float64(max(fm.UnitsPerEm, 1)) * size / 2
+}
+
 func (r *renderer) emitGlyph(lay *textLayout, it *placed, cs []tchar, m geom.Matrix) {
 	c := &cs[it.ch]
-	fl := r.faceList(&c.st.textProps, math.Max(c.st.fontSize, 0.001))
-	var f *text.Font
-	if len(fl) > 0 {
-		f = fl[0]
+	f := it.font
+	if f == nil {
+		if fl := r.faceList(&c.st.textProps, math.Max(c.st.fontSize, 0.001)); len(fl) > 0 {
+			f = fl[0]
+		}
 	}
 	vert := it.vertical
 	// plain is the glyph's frame without the textLength stretch: decorations
@@ -990,12 +1011,7 @@ func (r *renderer) emitGlyph(lay *textLayout, it *placed, cs []tchar, m geom.Mat
 	if vert {
 		if it.sideways {
 			// Sideways glyphs turn clockwise; the line box is centred on the pen's x.
-			mid := 0.0
-			if f != nil {
-				fm := f.Metrics()
-				mid = float64(fm.Ascender+fm.Descender) / float64(max(fm.UnitsPerEm, 1)) * c.st.fontSize / 2
-			}
-			mm = mm.mul(mat{0, 1, -1, 0, 0, 0}).mul(translate(0, mid))
+			mm = mm.mul(mat{0, 1, -1, 0, 0, 0}).mul(translate(0, vertMid(f, c.st.fontSize)))
 		}
 	} else {
 		mm = mm.mul(translate(0, -shiftY))
@@ -1008,6 +1024,27 @@ func (r *renderer) emitGlyph(lay *textLayout, it *placed, cs []tchar, m geom.Mat
 		plain = translate(plain[4], plain[5]).mul(rot).mul(mat{plain[0], plain[1], plain[2], plain[3], 0, 0})
 	}
 	it.frame = plain
+	if it.font != nil {
+		if kind, ok := r.colourOf(it.font, it.str, it.gids, c.st.fontSize); ok {
+			// The frame of a colour glyph: the plain one on a line; in a
+			// column the upright origin, or the quarter turn of a sideways glyph.
+			cf := plain
+			if vert {
+				cf = mat(m)
+				if it.sideways {
+					cf = cf.mul(mat{0, 1, -1, 0, 0, 0}).mul(translate(0, vertMid(f, c.st.fontSize)))
+				} else {
+					cf = cf.mul(translate(it.upX, it.upY))
+				}
+			}
+			adv := it.adv
+			if vert && !it.sideways {
+				adv = it.font.Advance([]rune(it.str)[0])
+			}
+			lay.colour = append(lay.colour, colourGlyph{kind: kind, frame: cf, font: it.font, gids: it.gids, str: it.str, c: c, adv: adv})
+			it.hasOut = false
+		}
+	}
 	if !vert && f != nil && it.adv > 0 {
 		fm := f.Metrics()
 		u := float64(max(fm.UnitsPerEm, 1))
@@ -1303,7 +1340,7 @@ func (r *renderer) drawText(n *node, c *rctx) error {
 			}
 		}
 	}
-	return nil
+	return r.drawColourGlyphs(c, lay.colour)
 }
 
 func (r *renderer) textBBox(n *node, st *style, vp [2]float64, m mat) (rect, bool) {
