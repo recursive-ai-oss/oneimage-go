@@ -2,6 +2,7 @@ package metafile
 
 import (
 	"bytes"
+	"encoding/binary"
 	"errors"
 	"image"
 	"image/color"
@@ -77,6 +78,21 @@ func TestEmbeddedEMFIncompleteFallsBack(t *testing.T) {
 	}
 	if countFills(doc) != 0 || len(doc.Diagnostics()) == 0 {
 		t.Errorf("an incomplete embedded EMF must be left out with a diagnostic")
+	}
+}
+
+// [MS-WMF] 2.3.6.1: RemainingBytes of a chunk must equal the EMF bytes still to
+// come; when it does not, the sequence is not trusted and the WMF records play.
+func TestEmbeddedEMFRemainingMismatchFallsBack(t *testing.T) {
+	wmf := testWMFEmbedding(testEMF(40, 30), 64)
+	// Placeable header (22) and WMF header (18), then RemainingBytes at 36 of the first record.
+	binary.LittleEndian.PutUint32(wmf[22+18+36:], 1)
+	doc, err := Parse(wmf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if countFills(doc) != 0 || len(doc.Diagnostics()) == 0 {
+		t.Errorf("inconsistent RemainingBytes must leave the embedded EMF out with a diagnostic, got %d fills, %d diagnostics", countFills(doc), len(doc.Diagnostics()))
 	}
 }
 
