@@ -282,8 +282,10 @@ func WithQuantizeAlpha(a QuantizeAlpha) OpOption {
 	return opOptFunc(func(o *opConfig) { o.x.qalpha = a })
 }
 
-// WithDither selects the dither of [Quantize], [Dither] and [BinaryDither]
-// (default [DitherNone] for Quantize, [DitherFloydSteinberg] for the others).
+// WithDither selects the dither of [Quantize] (default [DitherNone]). It is
+// read only by Quantize and ignored by every other op: [DitherToPalette] and
+// [BinaryDither] take their dither as an argument, and GIF encoding takes it
+// from [GIFOptions].Dither.
 func WithDither(d Dither) OpOption { return opOptFunc(func(o *opConfig) { o.x.dither = d }) }
 
 // WithDitherScale scales the strength of a dither (default 1): ordered

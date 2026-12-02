@@ -168,8 +168,8 @@ func dopPalette(cols []color.Color) [][4]uint8 {
 // maps to the nearest colour). The default dither for the option-less call
 // is [DitherFloydSteinberg]. Ordered dithers shift the colour channels by
 // S·scale·((m+1)/n² − ½) before choosing, with S = min(255,
-// ⌊255/(∛|palette| − 1)⌋) and m the n by n Bayer matrix; [DitherOrdered]
-// means the 8 by 8 matrix. Error diffusion takes palettes of at most 256
+// ⌊255/(∛|palette| − 1)⌋) and m the n by n Bayer matrix; [DitherBayer8x8]
+// is the 8 by 8 matrix. Error diffusion takes palettes of at most 256
 // colours and chooses by RGB distance; its strength is fixed, and a scale of
 // 0 turns every dither into nearest-colour mapping ([WithDitherScale]). The
 // result is 8-bit RGB, or NRGBA when the image or a palette colour has alpha.
@@ -183,7 +183,7 @@ func DitherToPalette(palette []color.Color, d Dither, opts ...OpOption) Op {
 }
 
 // BinaryDither reduces an image to two colours: lower (default black) and
-// upper (default white, set with [WithColors]) chosen like [Dither].
+// upper (default white, set with [WithColors]) chosen like [DitherToPalette].
 func BinaryDither(d Dither, opts ...OpOption) Op {
 	cfg := newOpConfig(opts)
 	lo, up := color.Color(color.NRGBA{A: 255}), color.Color(color.NRGBA{255, 255, 255, 255})

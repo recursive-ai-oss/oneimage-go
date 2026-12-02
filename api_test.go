@@ -146,3 +146,31 @@ func TestReaderAtDecoderIsUsedWithoutBuffering(t *testing.T) {
 		t.Errorf("input limit: %v", err)
 	}
 }
+
+func TestDitherSurface(t *testing.T) {
+	if _, err := ParseDither("ordered"); err == nil {
+		t.Error(`"ordered" is not a dither any more`)
+	}
+	if Dither(16).Valid() {
+		t.Error("DitherOrdered3x3 is the last dither")
+	}
+	// The dither of a dither op is its argument; WithDither does not reach it.
+	pm := NewPixmap(image.Rect(0, 0, 16, 16), NRGBA8)
+	for i := range pm.Pix8 {
+		pm.Pix8[i] = byte(i * 3)
+		if i%4 == 3 {
+			pm.Pix8[i] = 255
+		}
+	}
+	a, err := BinaryDither(DitherBayer4x4).Apply(NewImage(pm))
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := BinaryDither(DitherBayer4x4, WithDither(DitherNone)).Apply(NewImage(pm))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(FromImage(a.Frames[0].Image).Pix8, FromImage(b.Frames[0].Image).Pix8) {
+		t.Error("WithDither changed a BinaryDither")
+	}
+}
