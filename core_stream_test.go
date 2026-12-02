@@ -566,3 +566,35 @@ func TestTallJPEGBands(t *testing.T) {
 		t.Fatalf("JPEG band pass held %d bytes live (the frame is %d)", maxLive, w*h*3)
 	}
 }
+
+func BenchmarkJPEGBands(b *testing.B) {
+	data, err := EncodeBytes(streamTestPixmap(1000, 1000, RGB8, 41), "jpeg", nil)
+	if err != nil {
+		b.Fatal(err)
+	}
+	s, err := Open(data, WithAutoOrient(false))
+	if err != nil {
+		b.Fatal(err)
+	}
+	b.ReportAllocs()
+	for b.Loop() {
+		for _, err := range s.Bands(0, image.Rectangle{}, 64) {
+			if err != nil {
+				b.Fatal(err)
+			}
+		}
+	}
+}
+
+func BenchmarkJPEGDecodeWhole(b *testing.B) {
+	data, err := EncodeBytes(streamTestPixmap(1000, 1000, RGB8, 41), "jpeg", nil)
+	if err != nil {
+		b.Fatal(err)
+	}
+	b.ReportAllocs()
+	for b.Loop() {
+		if _, err := DecodeBytes(data); err != nil {
+			b.Fatal(err)
+		}
+	}
+}

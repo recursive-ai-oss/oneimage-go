@@ -282,3 +282,58 @@ func TestSourceReaderAtReload(t *testing.T) {
 		t.Fatalf("changed source: %v", err)
 	}
 }
+
+func TestPixmapBytesRoundTrip(t *testing.T) {
+	for _, f := range []PixelFormat{Gray8, RGBA8, RGB16, RGBAF32} {
+		src := NewPixmap(image.Rect(0, 0, 7, 5), f)
+		switch {
+		case src.Pix8 != nil:
+			for i := range src.Pix8 {
+				src.Pix8[i] = byte(i * 7)
+			}
+		case src.Pix16 != nil:
+			for i := range src.Pix16 {
+				src.Pix16[i] = uint16(i * 911)
+			}
+		default:
+			for i := range src.PixF {
+				src.PixF[i] = float32(i) / 7
+			}
+		}
+		stride := src.PackedRowBytes(7) + 3
+		buf := make([]byte, stride*5)
+		if err := src.CopyRegion(buf, stride, src.Rect); err != nil {
+			t.Fatal(err)
+		}
+		back, err := NewPixmapFromBytes(7, 5, f, buf, stride)
+		if err != nil {
+			t.Fatal(err)
+		}
+		tight := make([]byte, src.PackedRowBytes(7)*5)
+		_ = src.CopyRegion(tight, src.PackedRowBytes(7), src.Rect)
+		back2, err := NewPixmapFromBytes(7, 5, f, tight, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, b := range []*Pixmap{back, back2} {
+			if !bytes.Equal(packedBytesForTest(b), packedBytesForTest(src)) {
+				t.Fatalf("%v: pixels differ after a round trip", f)
+			}
+		}
+	}
+	if _, err := NewPixmapFromBytes(7, 5, RGBA8, make([]byte, 10), 0); !errors.Is(err, ErrOperation) {
+		t.Fatalf("short data: %v", err)
+	}
+	if _, err := NewPixmapFromBytes(0, 5, RGBA8, nil, 0); !errors.Is(err, ErrOperation) {
+		t.Fatalf("empty size: %v", err)
+	}
+	if _, err := NewPixmapFromBytes(60000, 60000, RGBA8, nil, 0); err == nil {
+		t.Fatal("huge size accepted")
+	}
+}
+
+func packedBytesForTest(p *Pixmap) []byte {
+	buf := make([]byte, p.PackedRowBytes(p.Rect.Dx())*p.Rect.Dy())
+	_ = p.CopyRegion(buf, p.PackedRowBytes(p.Rect.Dx()), p.Rect)
+	return buf
+}

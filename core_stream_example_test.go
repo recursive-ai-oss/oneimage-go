@@ -123,3 +123,12 @@ func ExampleMetadata_ReadExif() {
 	fmt.Println(err)
 	// Output: oneimage: exif: no Exif block
 }
+
+// NewPixmapFromBytes turns packed samples, such as a frame buffer, into a
+// Pixmap; CopyRegion goes the other way.
+func ExampleNewPixmapFromBytes() {
+	raw := []byte{255, 0, 0, 255, 0, 255, 0, 255} // two RGBA pixels
+	pm, _ := oneimage.NewPixmapFromBytes(2, 1, oneimage.RGBA8, raw, 0)
+	fmt.Println(pm.At(0, 0), pm.At(1, 0))
+	// Output: {255 0 0 255} {0 255 0 255}
+}
