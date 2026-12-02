@@ -16,8 +16,8 @@ type DrawOption func(*drawOpts)
 
 type drawOpts struct {
 	opacity  float64
-	mode     BlendMode
-	comp     Composition
+	mode     drawBlendMode
+	comp     drawComposition
 	linear   bool
 	m        Matrix3x2
 	aa       bool
@@ -38,24 +38,30 @@ func WithOpacity(v float64) DrawOption {
 	}
 }
 
-// WithBlendMode sets how the paint's colour combines with the colour under it
-// (default [BlendNormal]).
-func WithBlendMode(m BlendMode) DrawOption {
+// WithBlendMode sets how the paint's colour combines with the colour under it,
+// by language-neutral name ("normal" by default; "multiply", "screen",
+// "color-dodge" and so on). An unknown name makes the call fail with
+// [ErrOperation].
+func WithBlendMode(name string) DrawOption {
 	return func(o *drawOpts) {
-		if m >= blendModeCount {
-			o.err = fmt.Errorf("%w: unknown blend mode %d", ErrOperation, m)
+		m, ok := drawParseBlendMode(name)
+		if !ok {
+			o.err = fmt.Errorf("%w: unknown blend mode %q", ErrOperation, name)
 		}
 		o.mode = m
 	}
 }
 
-// WithComposition sets the Porter-Duff operator (default [CompSrcOver]). On a
-// pixmap without alpha only the operators that keep it opaque are allowed
-// (src-over, src-atop, dest, dest-over).
-func WithComposition(c Composition) DrawOption {
+// WithComposition sets the Porter-Duff operator by language-neutral name
+// ("src-over" by default; "dest-out", "xor", "plus" and so on). On a pixmap
+// without alpha only the operators that keep it opaque are allowed (src-over,
+// src-atop, dest, dest-over). An unknown name makes the call fail with
+// [ErrOperation].
+func WithComposition(name string) DrawOption {
 	return func(o *drawOpts) {
-		if c >= compositionCount {
-			o.err = fmt.Errorf("%w: unknown composition %d", ErrOperation, c)
+		c, ok := drawParseComposition(name)
+		if !ok {
+			o.err = fmt.Errorf("%w: unknown composition %q", ErrOperation, name)
 		}
 		o.comp = c
 	}
@@ -149,7 +155,7 @@ func newDrawJob(p *Pixmap, brush Brush, o *drawOpts) (*drawJob, error) {
 	}
 	if !dp.hasA {
 		switch o.comp {
-		case CompSrcOver, CompSrcAtop, CompDest, CompDestOver:
+		case drawCompSrcOver, drawCompSrcAtop, drawCompDest, drawCompDestOver:
 		default:
 			return nil, fmt.Errorf("%w: composition %s would make an image without alpha transparent", ErrOperation, o.comp)
 		}
@@ -174,8 +180,8 @@ func newDrawJob(p *Pixmap, brush Brush, o *drawOpts) (*drawJob, error) {
 			j.solid[i] = drawClamp01(j.solid[i])
 		}
 	}
-	j.fast = p.Format.Sample == Uint8 && !dp.gray && dp.hasA && !dp.premul && o.mode == BlendNormal &&
-		o.comp == CompSrcOver && !o.linear && !j.backdrop
+	j.fast = p.Format.Sample == Uint8 && !dp.gray && dp.hasA && !dp.premul && o.mode == drawBlendNormal &&
+		o.comp == drawCompSrcOver && !o.linear && !j.backdrop
 	return j, nil
 }
 

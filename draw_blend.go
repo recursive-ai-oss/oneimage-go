@@ -5,40 +5,40 @@ import (
 	"math"
 )
 
-// BlendMode says how the colour of a fill combines with the colour under it
+// drawBlendMode says how the colour of a fill combines with the colour under it
 // before the Porter-Duff composition decides what shows. The separable modes
 // and the four colour modes follow W3C Compositing and Blending Level 1
 // (sections 10.1 and 10.2); the others use the Photoshop definitions.
-type BlendMode uint8
+type drawBlendMode uint8
 
-// Blend modes. BlendAdd and BlendLinearDodge are the same function.
+// Blend modes. drawBlendAdd and drawBlendLinearDodge are the same function.
 const (
-	BlendNormal BlendMode = iota
-	BlendMultiply
-	BlendScreen
-	BlendOverlay
-	BlendDarken
-	BlendLighten
-	BlendColorDodge
-	BlendColorBurn
-	BlendHardLight
-	BlendSoftLight
-	BlendDifference
-	BlendExclusion
-	BlendAdd
-	BlendLinearDodge
-	BlendSubtract
-	BlendLinearBurn
-	BlendVividLight
-	BlendLinearLight
-	BlendPinLight
-	BlendHardMix
-	BlendDivide
-	BlendHue
-	BlendSaturation
-	BlendColor
-	BlendLuminosity
-	blendModeCount
+	drawBlendNormal drawBlendMode = iota
+	drawBlendMultiply
+	drawBlendScreen
+	drawBlendOverlay
+	drawBlendDarken
+	drawBlendLighten
+	drawBlendColorDodge
+	drawBlendColorBurn
+	drawBlendHardLight
+	drawBlendSoftLight
+	drawBlendDifference
+	drawBlendExclusion
+	drawBlendAdd
+	drawBlendLinearDodge
+	drawBlendSubtract
+	drawBlendLinearBurn
+	drawBlendVividLight
+	drawBlendLinearLight
+	drawBlendPinLight
+	drawBlendHardMix
+	drawBlendDivide
+	drawBlendHue
+	drawBlendSaturation
+	drawBlendColor
+	drawBlendLuminosity
+	drawBlendModeCount
 )
 
 var blendNames = [...]string{"normal", "multiply", "screen", "overlay", "darken", "lighten", "color-dodge",
@@ -48,44 +48,44 @@ var blendNames = [...]string{"normal", "multiply", "screen", "overlay", "darken"
 
 // String returns the language-neutral name of the mode (such as
 // "color-dodge").
-func (m BlendMode) String() string {
-	if m < blendModeCount {
+func (m drawBlendMode) String() string {
+	if m < drawBlendModeCount {
 		return blendNames[m]
 	}
-	return fmt.Sprintf("BlendMode(%d)", uint8(m))
+	return fmt.Sprintf("drawBlendMode(%d)", uint8(m))
 }
 
-// ParseBlendMode is the inverse of [BlendMode.String]. The comparison is
+// drawParseBlendMode is the inverse of [drawBlendMode.String]. The comparison is
 // case-sensitive ASCII.
-func ParseBlendMode(s string) (BlendMode, bool) {
+func drawParseBlendMode(s string) (drawBlendMode, bool) {
 	for i, n := range blendNames {
 		if n == s {
-			return BlendMode(i), true
+			return drawBlendMode(i), true
 		}
 	}
 	return 0, false
 }
 
-// Composition is a Porter-Duff operator: which parts of the source and of
+// drawComposition is a Porter-Duff operator: which parts of the source and of
 // the backdrop remain, by alpha.
-type Composition uint8
+type drawComposition uint8
 
-// Compositions. CompSrcOver is the usual "paint over".
+// Compositions. drawCompSrcOver is the usual "paint over".
 const (
-	CompSrcOver Composition = iota
-	CompClear
-	CompSrc
-	CompDest
-	CompDestOver
-	CompSrcIn
-	CompDestIn
-	CompSrcOut
-	CompDestOut
-	CompSrcAtop
-	CompDestAtop
-	CompXor
-	CompPlus
-	compositionCount
+	drawCompSrcOver drawComposition = iota
+	drawCompClear
+	drawCompSrc
+	drawCompDest
+	drawCompDestOver
+	drawCompSrcIn
+	drawCompDestIn
+	drawCompSrcOut
+	drawCompDestOut
+	drawCompSrcAtop
+	drawCompDestAtop
+	drawCompXor
+	drawCompPlus
+	drawCompositionCount
 )
 
 var compNames = [...]string{"src-over", "clear", "src", "dest", "dest-over", "src-in", "dest-in", "src-out",
@@ -93,18 +93,18 @@ var compNames = [...]string{"src-over", "clear", "src", "dest", "dest-over", "sr
 
 // String returns the language-neutral name of the operator (such as
 // "dest-out").
-func (c Composition) String() string {
-	if c < compositionCount {
+func (c drawComposition) String() string {
+	if c < drawCompositionCount {
 		return compNames[c]
 	}
-	return fmt.Sprintf("Composition(%d)", uint8(c))
+	return fmt.Sprintf("drawComposition(%d)", uint8(c))
 }
 
-// ParseComposition is the inverse of [Composition.String].
-func ParseComposition(s string) (Composition, bool) {
+// drawParseComposition is the inverse of [drawComposition.String].
+func drawParseComposition(s string) (drawComposition, bool) {
 	for i, n := range compNames {
 		if n == s {
-			return Composition(i), true
+			return drawComposition(i), true
 		}
 	}
 	return 0, false
@@ -112,31 +112,31 @@ func ParseComposition(s string) (Composition, bool) {
 
 // drawFactors returns the Porter-Duff factors of the source and the
 // backdrop (W3C Compositing 9.1).
-func drawFactors(c Composition, as, ab float32) (fa, fb float32) {
+func drawFactors(c drawComposition, as, ab float32) (fa, fb float32) {
 	switch c {
-	case CompClear:
+	case drawCompClear:
 		return 0, 0
-	case CompSrc:
+	case drawCompSrc:
 		return 1, 0
-	case CompDest:
+	case drawCompDest:
 		return 0, 1
-	case CompDestOver:
+	case drawCompDestOver:
 		return 1 - ab, 1
-	case CompSrcIn:
+	case drawCompSrcIn:
 		return ab, 0
-	case CompDestIn:
+	case drawCompDestIn:
 		return 0, as
-	case CompSrcOut:
+	case drawCompSrcOut:
 		return 1 - ab, 0
-	case CompDestOut:
+	case drawCompDestOut:
 		return 0, 1 - as
-	case CompSrcAtop:
+	case drawCompSrcAtop:
 		return ab, 1 - as
-	case CompDestAtop:
+	case drawCompDestAtop:
 		return 1 - ab, as
-	case CompXor:
+	case drawCompXor:
 		return 1 - ab, 1 - as
-	case CompPlus:
+	case drawCompPlus:
 		return 1, 1
 	}
 	return 1, 1 - as // src-over
@@ -184,54 +184,54 @@ func drawSoftLight(cb, cs float32) float32 {
 }
 
 // drawSeparable is the blend function B(cb, cs) of one channel.
-func drawSeparable(m BlendMode, cb, cs float32) float32 {
+func drawSeparable(m drawBlendMode, cb, cs float32) float32 {
 	switch m {
-	case BlendMultiply:
+	case drawBlendMultiply:
 		return cb * cs
-	case BlendScreen:
+	case drawBlendScreen:
 		return cb + cs - cb*cs
-	case BlendOverlay:
+	case drawBlendOverlay:
 		return drawHardLight(cs, cb)
-	case BlendDarken:
+	case drawBlendDarken:
 		return min(cb, cs)
-	case BlendLighten:
+	case drawBlendLighten:
 		return max(cb, cs)
-	case BlendColorDodge:
+	case drawBlendColorDodge:
 		return drawDodge(cb, cs)
-	case BlendColorBurn:
+	case drawBlendColorBurn:
 		return drawBurn(cb, cs)
-	case BlendHardLight:
+	case drawBlendHardLight:
 		return drawHardLight(cb, cs)
-	case BlendSoftLight:
+	case drawBlendSoftLight:
 		return drawSoftLight(cb, cs)
-	case BlendDifference:
+	case drawBlendDifference:
 		return float32(math.Abs(float64(cb - cs)))
-	case BlendExclusion:
+	case drawBlendExclusion:
 		return cb + cs - 2*cb*cs
-	case BlendAdd, BlendLinearDodge:
+	case drawBlendAdd, drawBlendLinearDodge:
 		return min(1, cb+cs)
-	case BlendSubtract:
+	case drawBlendSubtract:
 		return max(0, cb-cs)
-	case BlendLinearBurn:
+	case drawBlendLinearBurn:
 		return max(0, cb+cs-1)
-	case BlendVividLight:
+	case drawBlendVividLight:
 		if cs < 0.5 {
 			return drawBurn(cb, 2*cs)
 		}
 		return drawDodge(cb, 2*(cs-0.5))
-	case BlendLinearLight:
+	case drawBlendLinearLight:
 		return min(1, max(0, cb+2*cs-1))
-	case BlendPinLight:
+	case drawBlendPinLight:
 		if cs < 0.5 {
 			return min(cb, 2*cs)
 		}
 		return max(cb, 2*cs-1)
-	case BlendHardMix:
+	case drawBlendHardMix:
 		if cb+cs >= 1 {
 			return 1
 		}
 		return 0
-	case BlendDivide:
+	case drawBlendDivide:
 		if cs == 0 {
 			if cb == 0 {
 				return 0
@@ -282,13 +282,13 @@ func drawSetSat(c drawRGB, s float32) drawRGB {
 }
 
 // drawNonSeparable is the blend function of the four colour modes.
-func drawNonSeparable(m BlendMode, cb, cs drawRGB) drawRGB {
+func drawNonSeparable(m drawBlendMode, cb, cs drawRGB) drawRGB {
 	switch m {
-	case BlendHue:
+	case drawBlendHue:
 		return drawSetLum(drawSetSat(cs, drawSat(cb)), drawLum(cb))
-	case BlendSaturation:
+	case drawBlendSaturation:
 		return drawSetLum(drawSetSat(cb, drawSat(cs)), drawLum(cb))
-	case BlendColor:
+	case drawBlendColor:
 		return drawSetLum(cs, drawLum(cb))
 	}
 	return drawSetLum(cb, drawLum(cs)) // luminosity
@@ -298,12 +298,12 @@ func drawNonSeparable(m BlendMode, cb, cs drawRGB) drawRGB {
 // backdrop (cb, ab) with the operator at full strength, then mixes the
 // result back by cov on premultiplied values. All colours are in the working
 // space. It returns the straight result.
-func drawBlendPixel(mode BlendMode, comp Composition, cb drawRGB, ab float32, cs drawRGB, as float32, cov float32) (drawRGB, float32) {
+func drawBlendPixel(mode drawBlendMode, comp drawComposition, cb drawRGB, ab float32, cs drawRGB, as float32, cov float32) (drawRGB, float32) {
 	var cs2 drawRGB
 	switch {
-	case mode == BlendNormal:
+	case mode == drawBlendNormal:
 		cs2 = cs
-	case mode >= BlendHue:
+	case mode >= drawBlendHue:
 		bl := drawNonSeparable(mode, cb, cs)
 		for i := range cs2 {
 			cs2[i] = (1-ab)*cs[i] + ab*bl[i]
@@ -320,7 +320,7 @@ func drawBlendPixel(mode BlendMode, comp Composition, cb drawRGB, ab float32, cs
 	for i := range co {
 		co[i] = wa*cs2[i] + wb*cb[i]
 	}
-	if comp == CompPlus {
+	if comp == drawCompPlus {
 		ao = min(ao, 1)
 		for i := range co {
 			co[i] = min(co[i], 1)

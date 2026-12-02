@@ -48,8 +48,11 @@ func (p Path) Flatten(tol float64, cull *[4]float64) (Flat, error) {
 		return true
 	}
 	endFig := func(closed bool) {
+		if !open {
+			return
+		}
 		n := len(fl.Pts) / 2
-		if open && n-start >= 1 {
+		if n-start >= 1 {
 			if n-start > 1 || closed {
 				fl.Figs = append(fl.Figs, Fig{start, n, closed})
 			} else {
