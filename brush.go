@@ -93,8 +93,11 @@ const (
 
 // Stop is a colour at a position along a gradient.
 type Stop struct {
+	// Position is where along the gradient the colour sits, 0 at the start
+	// and 1 at the end.
 	Position float64
-	Color    color.NRGBA
+	// Color is the colour at Position.
+	Color color.NRGBA
 }
 
 // BrushOption adjusts a brush constructor; options a constructor has no use

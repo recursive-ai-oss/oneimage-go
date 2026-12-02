@@ -34,7 +34,10 @@ type Op interface {
 
 // Param is one named parameter of an [Op].
 type Param struct {
-	Name  string
+	// Name is the parameter's language-neutral name, such as "sigma".
+	Name string
+	// Value is its value: a bool, int, float64, string or a slice of int or
+	// float64.
 	Value any
 }
 
@@ -116,7 +119,10 @@ func formatParamValue(v any) string {
 //	  gaussian_blur(sigma=1, ...) -> 20x20
 //	    decode(format=png, frames=1) -> 40x30
 //
-// To report each node's size Describe runs the operations on img.
+// To report each node's size Describe runs the operations on img. An option
+// that was passed to an operation which does not read it (WithDither on a
+// resize, say) is named after the node as `[ignored: WithDither]`; the doc
+// comment of every With option lists the operations that read it.
 func Describe(img *Image, ops ...Op) ([]string, error) {
 	nodes := make([]string, 0, len(ops)+1)
 	nodes = append(nodes, fmt.Sprintf("decode(format=%s, frames=%d) -> %dx%d", orNone(img.Format), len(img.Frames), img.Width(), img.Height()))
@@ -127,7 +133,11 @@ func Describe(img *Image, ops ...Op) ([]string, error) {
 			return nil, fmt.Errorf("%s: %w", op.Name(), err)
 		}
 		cur = out
-		nodes = append(nodes, fmt.Sprintf("%s -> %dx%d", FormatOp(op), cur.Width(), cur.Height()))
+		node := fmt.Sprintf("%s -> %dx%d", FormatOp(op), cur.Width(), cur.Height())
+		if ign := ignoredOptions(op); len(ign) > 0 {
+			node += " [ignored: " + strings.Join(ign, ", ") + "]"
+		}
+		nodes = append(nodes, node)
 	}
 	lines := make([]string, len(nodes))
 	for i := range nodes {
@@ -218,6 +228,7 @@ const (
 var filterNames = [...]string{"auto", "nearest", "box", "bilinear", "catmull-rom", "mitchell", "lanczos2", "lanczos3",
 	"lanczos5", "lanczos8", "hermite", "robidoux", "robidoux-sharp", "spline", "welch"}
 
+// String returns the name of the Filter, spelled as its text form and Parse function read it.
 func (f Filter) String() string {
 	if int(f) < len(filterNames) {
 		return filterNames[f]
@@ -276,6 +287,7 @@ const (
 
 var fitNames = [...]string{"contain", "cover", "stretch", "pad", "box-pad", "min"}
 
+// String returns the name of the Fit, spelled as its text form and Parse function read it.
 func (f Fit) String() string {
 	if int(f) < len(fitNames) {
 		return fitNames[f]
@@ -325,6 +337,7 @@ const (
 
 var anchorNames = [...]string{"center", "top-left", "top", "top-right", "left", "right", "bottom-left", "bottom", "bottom-right", "smart"}
 
+// String returns the name of the Anchor, spelled as its text form and Parse function read it.
 func (a Anchor) String() string {
 	if int(a) < len(anchorNames) {
 		return anchorNames[a]
@@ -362,6 +375,7 @@ const (
 
 var edgeNames = [...]string{"constant", "clamp", "mirror", "wrap"}
 
+// String returns the name of the Edge, spelled as its text form and Parse function read it.
 func (e Edge) String() string {
 	if int(e) < len(edgeNames) {
 		return edgeNames[e]
@@ -390,6 +404,7 @@ const (
 	FlipVertical
 )
 
+// String returns the name of the Axis, spelled as its text form and Parse function read it.
 func (a Axis) String() string {
 	if a == FlipVertical {
 		return "vertical"
@@ -426,6 +441,8 @@ type opConfig struct {
 	x                  opExtra
 	keepMeta           bool
 	par                int
+	// setOpts lists the named options the call passed, in order, for Describe.
+	setOpts []string
 }
 
 // OpOption adjusts an operation built by a constructor such as [Resize] or
@@ -442,46 +459,68 @@ func newOpConfig(opts []OpOption) *opConfig {
 	return c
 }
 
-// WithFilter selects the resampling kernel (default [FilterAuto]).
-func WithFilter(f Filter) OpOption { return opOptFunc(func(c *opConfig) { c.filter = f }) }
+// WithFilter selects the resampling kernel (default [FilterAuto]). Read by
+// [Resize], [ThumbnailOp], [ResizeInto], [Rotate], [Affine] and [Perspective].
+func WithFilter(f Filter) OpOption { return opOpt("WithFilter", func(c *opConfig) { c.filter = f }) }
 
-// WithFit selects how [Resize] fits the box (default [FitContain]).
-func WithFit(f Fit) OpOption { return opOptFunc(func(c *opConfig) { c.fit = f }) }
+// WithFit selects how [Resize] fits the box (default [FitContain]); [ThumbnailOp]
+// reads it too.
+func WithFit(f Fit) OpOption { return opOpt("WithFit", func(c *opConfig) { c.fit = f }) }
 
-// WithAnchor selects where a padded or cropped box sits (default
-// [AnchorCenter]).
-func WithAnchor(a Anchor) OpOption { return opOptFunc(func(c *opConfig) { c.anchor = a }) }
+// WithAnchor selects where the box sits when [Resize] or [ThumbnailOp] crops
+// or pads (default [AnchorCenter]).
+func WithAnchor(a Anchor) OpOption { return opOpt("WithAnchor", func(c *opConfig) { c.anchor = a }) }
 
-// WithUpscale turns enlarging on or off for [Resize] (default on; [Thumbnail]
-// turns it off). With it off, a fit that would enlarge keeps the image size.
-func WithUpscale(on bool) OpOption { return opOptFunc(func(c *opConfig) { c.noUpscale = !on }) }
+// WithUpscale turns enlarging on or off for [Resize] and [ThumbnailOp]
+// (default on for Resize; thumbnails turn it off). With it off, a fit that would enlarge keeps the image size.
+func WithUpscale(on bool) OpOption {
+	return opOpt("WithUpscale", func(c *opConfig) { c.noUpscale = !on })
+}
 
-// WithKeepMetadata makes [Thumbnail] keep the Exif, XMP, IPTC and text blobs
+// WithKeepMetadata makes [ThumbnailOp] (and so [Thumbnail], [ThumbnailImage]
+// and [Source.Thumbnail]) keep the Exif, XMP, IPTC and text blobs
 // it drops by default (they can carry location and other private data). The
 // ICC profile is always kept, and the Exif block is corrected for the new size
 // and orientation when the image is saved.
-func WithKeepMetadata(on bool) OpOption { return opOptFunc(func(c *opConfig) { c.keepMeta = on }) }
+func WithKeepMetadata(on bool) OpOption {
+	return opOpt("WithKeepMetadata", func(c *opConfig) { c.keepMeta = on })
+}
 
-// WithLinear chooses the space resampling and interpolation work in: true
-// (the default) converts sRGB-encoded colour to linear light and back, false
+// WithLinear chooses the space an operation works in: true converts sRGB-encoded colour to linear light and back, false
 // works on the stored values. Alpha is always premultiplied for the maths.
+// The default differs by operation and is stated on each one. Read by
+// [Resize], [ThumbnailOp], [ResizeInto], [Rotate], [Affine], [Perspective],
+// [BoxBlur], [Convolve], [GaussianBlur], [GaussianSharpen], [Sharpen],
+// [Composite], [Fill], [ChannelMixer], [Flatten], [Grayscale],
+// [HueSaturationLightness], [Threshold], [BrightnessContrast], [Curves],
+// [Exposure], [Gamma], [Invert], [Levels] and [Posterize]; for the tone
+// operations "linear" means the sRGB curve.
 func WithLinear(on bool) OpOption {
-	return opOptFunc(func(c *opConfig) { c.stored, c.linearSet = !on, true })
+	return opOpt("WithLinear", func(c *opConfig) { c.stored, c.linearSet = !on, true })
 }
 
 // WithBackground sets the colour of areas the result has no source for
-// (canvas padding, the corners of a rotated image). The default is
+// (canvas padding, the corners of a rotated image). Read by [Resize],
+// [ThumbnailOp], [ResizeInto], [Rotate], [Affine], [Perspective], [Pad],
+// [Trim] and [Flatten]. The default is
 // transparent black. An image without an alpha channel keeps only the colour.
 // color.NRGBA values are used exactly; other colours are converted.
-func WithBackground(c color.Color) OpOption { return opOptFunc(func(o *opConfig) { o.background = c }) }
+func WithBackground(c color.Color) OpOption {
+	return opOpt("WithBackground", func(o *opConfig) { o.background = c })
+}
 
 // WithEdge selects what samples outside the source see (default
-// [EdgeConstant]).
-func WithEdge(e Edge) OpOption { return opOptFunc(func(c *opConfig) { c.edge, c.edgeSet = e, true }) }
+// [EdgeConstant]; [EdgeClamp] for filters). Read by [Rotate], [Affine],
+// [Perspective], [Pad], [BoxBlur], [Convolve], [GaussianBlur],
+// [GaussianSharpen], [Sharpen], [BokehBlur], [DetectEdges] and [Sobel].
+func WithEdge(e Edge) OpOption {
+	return opOpt("WithEdge", func(c *opConfig) { c.edge, c.edgeSet = e, true })
+}
 
-// WithExpand chooses whether a transform grows the canvas to hold the whole
-// transformed image (the default) or keeps the source size.
-func WithExpand(on bool) OpOption { return opOptFunc(func(c *opConfig) { c.noExpand = !on }) }
+// WithExpand chooses whether [Rotate], [Affine] or [Perspective] grows the
+// canvas to hold the whole transformed image (the default) or keeps the source
+// size.
+func WithExpand(on bool) OpOption { return opOpt("WithExpand", func(c *opConfig) { c.noExpand = !on }) }
 
 func (c *opConfig) backgroundParam() []int {
 	r, g, b, a := opNRGBA(c.background)

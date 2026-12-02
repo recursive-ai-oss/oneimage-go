@@ -41,6 +41,7 @@ const (
 
 var taperSideNames = [...]string{"top", "bottom", "left", "right"}
 
+// String returns the name of the TaperSide, spelled as its text form and Parse function read it.
 func (s TaperSide) String() string {
 	if int(s) < len(taperSideNames) {
 		return taperSideNames[s]
@@ -61,6 +62,7 @@ const (
 
 var taperCornerNames = [...]string{"both", "left-or-top", "right-or-bottom"}
 
+// String returns the name of the TaperCorner, spelled as its text form and Parse function read it.
 func (c TaperCorner) String() string {
 	if int(c) < len(taperCornerNames) {
 		return taperCornerNames[c]
@@ -757,3 +759,5 @@ func geomSample(p *Pixmap, inv Matrix, ow, oh int, ox, oy float64, c *opConfig) 
 	}
 	return out, nil
 }
+
+func (o *transformOp) options() *opConfig { return o.cfg }

@@ -119,8 +119,10 @@ func NewDocument(width, height int, opts DocumentOptions) (*Document, error) {
 	return d, nil
 }
 
-// Width and Height are the document's size in pixels.
-func (d *Document) Width() int  { return d.w }
+// Width is the document's width in pixels.
+func (d *Document) Width() int { return d.w }
+
+// Height is the document's height in pixels.
 func (d *Document) Height() int { return d.h }
 
 // Bounds is the document's rectangle, with its corner at the origin.
@@ -152,7 +154,12 @@ func (d *Document) SetBlendInLinearLight(on bool) {
 }
 
 // LayerRenderStats counts tile requests, for tests and tuning.
-type LayerRenderStats struct{ TilesComputed, TilesReused int64 }
+type LayerRenderStats struct {
+	// TilesComputed counts the tiles that were composited.
+	TilesComputed int64
+	// TilesReused counts the tiles answered from the cache.
+	TilesReused int64
+}
 
 // Stats returns how many tile requests were computed and how many were
 // answered from the cache since the document was made.
@@ -193,7 +200,14 @@ const (
 // LayerLocks are lock flags carried as plain data, for formats that store
 // them. The model never refuses an edit because of them.
 type LayerLocks struct {
-	TransparentPixels, Pixels, Position, All bool
+	// TransparentPixels locks the transparency of the layer's pixels.
+	TransparentPixels bool
+	// Pixels locks the layer's pixel values.
+	Pixels bool
+	// Position locks the layer's position.
+	Position bool
+	// All locks everything.
+	All bool
 }
 
 // Layer is one node of a document's layer tree: a [PixelLayer], [GroupLayer],
@@ -206,9 +220,13 @@ type Layer interface {
 	// ID is a number unique within the document, assigned at creation and
 	// kept by edits.
 	ID() int
+	// Name is the layer's display name; names need not be unique.
 	Name() string
+	// SetName changes the name.
 	SetName(name string)
+	// Visible reports whether the layer is drawn (default true).
 	Visible() bool
+	// SetVisible shows or hides the layer.
 	SetVisible(v bool)
 	// Opacity is 0..1 (default 1); the effective opacity of a layer is
 	// Opacity times FillOpacity.
@@ -225,12 +243,18 @@ type Layer interface {
 	// (default [BlendNormal]). A group's blend mode applies when the group
 	// is isolated; a pass-through group ignores it.
 	BlendMode() oneimage.BlendMode
+	// SetBlendMode changes the blend mode; a value that is not a blend mode is
+	// an [oneimage.ErrOperation].
 	SetBlendMode(m oneimage.BlendMode) error
 	// ClipToBelow draws the layer only where the nearest unclipped layer
 	// below it (its base) has coverage.
 	ClipToBelow() bool
+	// SetClipToBelow turns clipping to the layer below on or off.
 	SetClipToBelow(v bool)
+	// Locks returns the lock flags, which are data only: the model never
+	// refuses an edit because of them.
 	Locks() LayerLocks
+	// SetLocks stores the lock flags.
 	SetLocks(l LayerLocks)
 	// Mask returns the layer's mask or nil.
 	Mask() *LayerMask
@@ -446,6 +470,7 @@ func (d *Document) NewPixelLayerFromImage(name string, img image.Image, x, y int
 	return l, nil
 }
 
+// Kind returns [KindPixel].
 func (l *PixelLayer) Kind() LayerKind { return KindPixel }
 
 // Offset is the position of the layer's top-left pixel in the document.
@@ -552,6 +577,7 @@ func (d *Document) NewSolidFillLayer(name string, c color.NRGBA) (*FillLayer, er
 	return d.NewFillLayer(name, oneimage.SolidBrush(c))
 }
 
+// Kind returns [KindFill].
 func (l *FillLayer) Kind() LayerKind { return KindFill }
 
 // Brush returns the layer's brush.
@@ -589,6 +615,7 @@ func (d *Document) NewAdjustmentLayer(name string, op oneimage.Op) (*AdjustmentL
 	return l, nil
 }
 
+// Kind returns [KindAdjustment].
 func (l *AdjustmentLayer) Kind() LayerKind { return KindAdjustment }
 
 // Operation returns the layer's operation.
@@ -622,6 +649,7 @@ func (d *Document) NewGroup(name string, passThrough bool) *GroupLayer {
 	return g
 }
 
+// Kind returns [KindGroup].
 func (g *GroupLayer) Kind() LayerKind { return KindGroup }
 
 // PassThrough reports whether the group is pass-through.
@@ -963,8 +991,11 @@ func (m *LayerMask) Edit(fn func(p *oneimage.Pixmap) error) error {
 // fixed order whose values are int64, float64, bool or string, and the
 // children of a group, bottom first. Pixels are not part of it.
 type LayerDescription struct {
-	Kind     string
-	Params   []oneimage.Param
+	// Kind is "document", "pixel", "group", "fill" or "adjustment".
+	Kind string
+	// Params are the parameters in a fixed order.
+	Params []oneimage.Param
+	// Children are a group's layers, bottom first.
 	Children []LayerDescription
 }
 

@@ -7,6 +7,7 @@ import (
 	"image"
 	"image/color"
 	"io"
+	"strings"
 	"testing"
 )
 
@@ -325,5 +326,23 @@ func TestFormatErrorOffset(t *testing.T) {
 	}
 	if fe.Offset != 8+25 {
 		t.Errorf("offset %d, want %d (%v)", fe.Offset, 8+25, err)
+	}
+}
+
+func TestDescribeListsIgnoredOptions(t *testing.T) {
+	img := NewImage(NewPixmap(image.Rect(0, 0, 20, 20), NRGBA8))
+	lines, err := Describe(img, Resize(10, 10, WithDither(DitherNone), WithFit(FitStretch)), GaussianBlur(1, WithFit(FitCover), WithFit(FitCover)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Outermost (last) operation first.
+	if len(lines) != 3 || strings.Contains(lines[2], "ignored") {
+		t.Fatalf("lines %q", lines)
+	}
+	if !strings.HasSuffix(lines[0], "[ignored: WithFit]") {
+		t.Errorf("gaussian_blur ignores WithFit: %q", lines[0])
+	}
+	if !strings.HasSuffix(lines[1], "[ignored: WithDither]") {
+		t.Errorf("resize ignores WithDither: %q", lines[1])
 	}
 }

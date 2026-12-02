@@ -27,6 +27,7 @@ const (
 	AbsoluteColorimetric
 )
 
+// String returns the name of the RenderingIntent, spelled as its text form and Parse function read it.
 func (i RenderingIntent) String() string {
 	switch i {
 	case RelativeColorimetric:

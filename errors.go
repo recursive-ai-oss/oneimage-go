@@ -41,6 +41,7 @@ type FormatError struct {
 	Err error
 }
 
+// Error describes the invalid data, with its format and offset when known.
 func (e *FormatError) Error() string {
 	s := "oneimage: "
 	if e.Format != "" {
@@ -74,6 +75,7 @@ type LimitError struct {
 	Value, Max int64
 }
 
+// Error names the limit and the amount that exceeded it.
 func (e *LimitError) Error() string {
 	s := "oneimage: "
 	if e.Format != "" {
@@ -98,6 +100,7 @@ type UnsupportedError struct {
 	Feature string
 }
 
+// Error describes the unsupported feature.
 func (e *UnsupportedError) Error() string {
 	if e.Format != "" {
 		return "oneimage: " + e.Format + ": unsupported " + e.Feature

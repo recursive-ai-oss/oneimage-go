@@ -298,7 +298,7 @@ func TestPatternIDIsWritten(t *testing.T) {
 	doc, _ := layers.NewDocument(8, 8, layers.DocumentOptions{})
 	l, _ := doc.NewPixelLayerFromImage("l", solid(8, 8, color.NRGBA{A: 255}), 0, 0)
 	pat := layers.EffectPattern{ID: "6b1c0f5e-0d45-4d0e-9b6a-0a0c0d0e0f10", Width: 2, Height: 2,
-		RGBA: []uint8{255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 9, 9, 9, 255}}
+		NRGBA: []uint8{255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 9, 9, 9, 255}}
 	o := layers.NewPatternOverlay(pat)
 	l.SetStyle(&layers.LayerStyle{Effects: []layers.LayerEffect{o}})
 	doc.Root().Add(l)

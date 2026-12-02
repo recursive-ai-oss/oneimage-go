@@ -34,6 +34,7 @@ const (
 	TIFFCompressionPackBits   TIFFCompression = 32773
 )
 
+// String returns the name of the TIFFCompression, spelled as its text form and Parse function read it.
 func (c TIFFCompression) String() string {
 	switch c {
 	case TIFFCompressionNone:
@@ -77,9 +78,11 @@ type TIFFPage struct {
 	Planar bool
 	// Tiled reports tiles instead of strips; TileWidth and TileLength are
 	// then set, otherwise RowsPerStrip is (clamped to Height).
-	Tiled                 bool
+	Tiled bool
+	// TileWidth and TileLength are the tile size in pixels when Tiled.
 	TileWidth, TileLength int
-	RowsPerStrip          int
+	// RowsPerStrip is the strip height in pixels when not Tiled.
+	RowsPerStrip int
 	// Predictor is tag 317: 1 none, 2 horizontal differencing, 3
 	// floating-point differencing.
 	Predictor int
@@ -93,7 +96,9 @@ type TIFFPage struct {
 	// 296 (1 none, 2 inch, 3 centimetre; 2 when absent). Zero when the file
 	// has none.
 	XResolution, YResolution float64
-	ResolutionUnit           int
+	// ResolutionUnit is the unit of the resolutions: 1 none, 2 inch, 3
+	// centimetre.
+	ResolutionUnit int
 }
 
 // TIFFInfo holds the facts a TIFF file states about itself, in

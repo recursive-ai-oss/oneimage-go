@@ -22,6 +22,8 @@ import (
 // 0..30000, spread, choke and opacities 0..1; Validate reports a value
 // outside.
 type LayerStyle struct {
+	// Effects are the effects in the order they were added (see the type's
+	// comment for the order they are drawn in); at most [MaxLayerStyleEffects].
 	Effects []LayerEffect
 	// ShapeFromMask takes the shape the effects follow from the layer's
 	// mask alone instead of its alpha times the mask.
@@ -102,19 +104,35 @@ func (c EffectContour) eval(v float32) float32 {
 // GradientColorStop is a colour stop of an [EffectGradient]: a location and
 // midpoint in 0..1 and the colour (alpha ignored; see the opacity stops).
 type GradientColorStop struct {
-	Location, Midpoint float64
-	Color              color.NRGBA
+	// Location is the stop's position along the ramp, 0..1.
+	Location float64
+	// Midpoint is where, 0..1, the blend towards the next stop is halfway
+	// (0.5 is the middle).
+	Midpoint float64
+	// Color is the stop's colour; its alpha is ignored (see the opacity stops).
+	Color color.NRGBA
 }
 
 // GradientOpacityStop is an opacity stop of an [EffectGradient].
-type GradientOpacityStop struct{ Location, Midpoint, Opacity float64 }
+type GradientOpacityStop struct {
+	// Location is the stop's position along the ramp, 0..1.
+	Location float64
+	// Midpoint is where, 0..1, the blend towards the next stop is halfway.
+	Midpoint float64
+	// Opacity is the opacity at the stop, 0..1.
+	Opacity float64
+}
 
 // EffectGradient is a Photoshop-style gradient: colour stops and opacity
 // stops (at most 256 each), and a smoothness in 0..1 (1 eases between stops
 // with a smooth step, 0 interpolates linearly).
 type EffectGradient struct {
-	Colors     []GradientColorStop
-	Opacities  []GradientOpacityStop
+	// Colors are the colour stops in order of Location; 1 to 256.
+	Colors []GradientColorStop
+	// Opacities are the opacity stops in order of Location; none means
+	// fully opaque. At most 256.
+	Opacities []GradientOpacityStop
+	// Smoothness is 0..1: 1 eases between stops, 0 interpolates linearly.
 	Smoothness float64
 }
 
@@ -167,31 +185,49 @@ const (
 // layer's bounds instead of the document, and OffsetX/OffsetY move the
 // centre by fractions of the box.
 type GradientFill struct {
-	Gradient       EffectGradient
-	Style          GradientFillStyle
-	Angle, Scale   float64
-	Reverse        bool
+	// Gradient is the colour ramp.
+	Gradient EffectGradient
+	// Style is the layout: linear, radial, angle, reflected, diamond or
+	// shape-burst.
+	Style GradientFillStyle
+	// Angle is the direction in degrees counter-clockwise from the right; Scale
+	// is the size relative to the box, 0.1..10 (1 spans it).
+	Angle, Scale float64
+	// Reverse flips the ramp.
+	Reverse bool
+	// AlignWithLayer lays the gradient on the layer's box instead of the
+	// document.
 	AlignWithLayer bool
-	OffsetX        float64
-	OffsetY        float64
+	// OffsetX moves the centre horizontally, in fractions of the box width.
+	OffsetX float64
+	// OffsetY moves the centre vertically, in fractions of the box height.
+	OffsetY float64
 }
 
 // EffectPattern is an RGBA tile (straight alpha, up to 2^24 pixels). ID names
 // the pattern in file formats that identify patterns (a PSD writes it as the
 // pattern's identifier); empty, the writer derives one from the pixels.
 type EffectPattern struct {
-	ID            string
+	// ID names the pattern in file formats that identify patterns.
+	ID string
+	// Width and Height are the tile size in pixels.
 	Width, Height int
-	RGBA          []uint8
+	// NRGBA holds the pixels, 4 bytes each with straight alpha, row by row; its
+	// length is 4*Width*Height.
+	NRGBA []uint8
 }
 
 // PatternFill tiles an [EffectPattern] with Scale 0.01..10, anchored to the
 // layer when LinkWithLayer is set and to the document otherwise, shifted by
 // PhaseX and PhaseY pixels.
 type PatternFill struct {
-	Pattern        EffectPattern
-	Scale          float64
-	LinkWithLayer  bool
+	// Pattern is the tile.
+	Pattern EffectPattern
+	// Scale is the pattern's size factor, 0.01..10 (1 is natural size).
+	Scale float64
+	// LinkWithLayer anchors the pattern to the layer instead of the document.
+	LinkWithLayer bool
+	// PhaseX and PhaseY shift the pattern, in pixels.
 	PhaseX, PhaseY float64
 }
 
@@ -215,7 +251,7 @@ func (p *PatternFill) validate() error {
 		return nil
 	}
 	n := int64(p.Pattern.Width) * int64(p.Pattern.Height)
-	if p.Pattern.Width <= 0 || p.Pattern.Height <= 0 || n > 1<<24 || int64(len(p.Pattern.RGBA)) != 4*n {
+	if p.Pattern.Width <= 0 || p.Pattern.Height <= 0 || n > 1<<24 || int64(len(p.Pattern.NRGBA)) != 4*n {
 		return fmt.Errorf("%w: a pattern is Width x Height RGBA pixels of at most 2^24", oneimage.ErrOperation)
 	}
 	if !(p.Scale >= 0.01 && p.Scale <= 10) {
@@ -238,7 +274,7 @@ func (p *PatternFill) clone() *PatternFill {
 		return nil
 	}
 	c := *p
-	c.Pattern.RGBA = append([]uint8(nil), p.Pattern.RGBA...)
+	c.Pattern.NRGBA = append([]uint8(nil), p.Pattern.NRGBA...)
 	return &c
 }
 
@@ -264,15 +300,27 @@ func commonParams(c *EffectCommon, kind string) []oneimage.Param {
 // 5, size 5, knocked out where the shape is.
 type DropShadow struct {
 	EffectCommon
-	Angle, Distance, Size, Spread float64
-	Contour                       EffectContour
-	KnockedOut                    bool
+	// Angle is the direction of the light in degrees; the shadow falls away
+	// from it.
+	Angle float64
+	// Distance is the offset of the shadow in pixels, 0..30000.
+	Distance float64
+	// Size is the blur radius in pixels, 0..250.
+	Size float64
+	// Spread is 0..1: how much of the blur stays solid.
+	Spread float64
+	// Contour remaps the falloff; nil is linear.
+	Contour EffectContour
+	// KnockedOut hides the shadow where the shape itself is.
+	KnockedOut bool
 }
 
 // NewDropShadow returns a drop shadow with Photoshop's defaults.
 func NewDropShadow() *DropShadow {
 	return &DropShadow{EffectCommon: EffectCommon{Blend: oneimage.BlendMultiply, Opacity: .75, Color: color.NRGBA{A: 255}}, Angle: 120, Distance: 5, Size: 5, KnockedOut: true}
 }
+
+// EffectKind returns "drop-shadow".
 func (*DropShadow) EffectKind() string { return "drop-shadow" }
 func (e *DropShadow) validate() error {
 	if err := e.Contour.validate(); err != nil {
@@ -295,14 +343,24 @@ func (e *DropShadow) clone() LayerEffect {
 // black, angle 120, distance 5, size 5, choke 0.
 type InnerShadow struct {
 	EffectCommon
-	Angle, Distance, Size, Choke float64
-	Contour                      EffectContour
+	// Angle is the direction of the light in degrees.
+	Angle float64
+	// Distance is the offset in pixels, 0..30000.
+	Distance float64
+	// Size is the blur radius in pixels, 0..250.
+	Size float64
+	// Choke is 0..1: how much of the blur stays solid.
+	Choke float64
+	// Contour remaps the falloff; nil is linear.
+	Contour EffectContour
 }
 
 // NewInnerShadow returns an inner shadow with Photoshop's defaults.
 func NewInnerShadow() *InnerShadow {
 	return &InnerShadow{EffectCommon: EffectCommon{Blend: oneimage.BlendMultiply, Opacity: .75, Color: color.NRGBA{A: 255}}, Angle: 120, Distance: 5, Size: 5}
 }
+
+// EffectKind returns "inner-shadow".
 func (*InnerShadow) EffectKind() string { return "inner-shadow" }
 func (e *InnerShadow) validate() error {
 	if err := e.Contour.validate(); err != nil {
@@ -326,15 +384,24 @@ func (e *InnerShadow) clone() LayerEffect {
 // first stop at the shape.
 type OuterGlow struct {
 	EffectCommon
-	Size, Spread, Range float64
-	Contour             EffectContour
-	Gradient            *EffectGradient
+	// Size is the blur radius in pixels, 0..250.
+	Size float64
+	// Spread is 0..1: how much of the blur stays solid.
+	Spread float64
+	// Range is 0..1: how much of the falloff the contour applies to.
+	Range float64
+	// Contour remaps the falloff; nil is linear.
+	Contour EffectContour
+	// Gradient colours the glow by its falloff; nil uses Color.
+	Gradient *EffectGradient
 }
 
 // NewOuterGlow returns an outer glow with Photoshop's defaults.
 func NewOuterGlow() *OuterGlow {
 	return &OuterGlow{EffectCommon: EffectCommon{Blend: oneimage.BlendScreen, Opacity: .75, Color: color.NRGBA{255, 255, 190, 255}}, Size: 5, Range: 1}
 }
+
+// EffectKind returns "outer-glow".
 func (*OuterGlow) EffectKind() string { return "outer-glow" }
 func (e *OuterGlow) validate() error {
 	if err := e.Contour.validate(); err != nil {
@@ -360,16 +427,26 @@ func (e *OuterGlow) clone() LayerEffect {
 // centre ("center"). Defaults: Screen, 75%, light yellow, size 5, choke 0.
 type InnerGlow struct {
 	EffectCommon
-	Size, Choke, Range float64
-	Source             string
-	Contour            EffectContour
-	Gradient           *EffectGradient
+	// Size is the blur radius in pixels, 0..250.
+	Size float64
+	// Choke is 0..1: how much of the blur stays solid.
+	Choke float64
+	// Range is 0..1: how much of the falloff the contour applies to.
+	Range float64
+	// Source is where the glow starts: "edge" or "center".
+	Source string
+	// Contour remaps the falloff; nil is linear.
+	Contour EffectContour
+	// Gradient colours the glow by its falloff; nil uses Color.
+	Gradient *EffectGradient
 }
 
 // NewInnerGlow returns an inner glow with Photoshop's defaults.
 func NewInnerGlow() *InnerGlow {
 	return &InnerGlow{EffectCommon: EffectCommon{Blend: oneimage.BlendScreen, Opacity: .75, Color: color.NRGBA{255, 255, 190, 255}}, Size: 5, Range: 1, Source: "edge"}
 }
+
+// EffectKind returns "inner-glow".
 func (*InnerGlow) EffectKind() string { return "inner-glow" }
 func (e *InnerGlow) validate() error {
 	if e.Source != "edge" && e.Source != "center" {
@@ -399,9 +476,13 @@ func (e *InnerGlow) clone() LayerEffect {
 // Normal, 100%, black, 3 pixels, outside.
 type Stroke struct {
 	EffectCommon
-	Size        float64
-	Position    string
-	Gradient    *GradientFill
+	// Size is the stroke width in pixels, 0..250.
+	Size float64
+	// Position is "outside", "inside" or "center".
+	Position string
+	// Gradient paints the stroke with a gradient when set.
+	Gradient *GradientFill
+	// PatternFill paints the stroke with a pattern when set.
 	PatternFill *PatternFill
 }
 
@@ -409,6 +490,8 @@ type Stroke struct {
 func NewStroke() *Stroke {
 	return &Stroke{EffectCommon: EffectCommon{Opacity: 1, Color: color.NRGBA{A: 255}}, Size: 3, Position: "outside"}
 }
+
+// EffectKind returns "stroke".
 func (*Stroke) EffectKind() string { return "stroke" }
 func (e *Stroke) validate() error {
 	if e.Position != "outside" && e.Position != "inside" && e.Position != "center" {
@@ -440,6 +523,8 @@ type ColorOverlay struct{ EffectCommon }
 func NewColorOverlay() *ColorOverlay {
 	return &ColorOverlay{EffectCommon{Opacity: 1, Color: color.NRGBA{A: 255}}}
 }
+
+// EffectKind returns "color-overlay".
 func (*ColorOverlay) EffectKind() string { return "color-overlay" }
 func (e *ColorOverlay) validate() error  { return effectCheck(&e.EffectCommon) }
 func (e *ColorOverlay) reach() int       { return 0 }
@@ -451,6 +536,7 @@ func (e *ColorOverlay) clone() LayerEffect { c := *e; return &c }
 // GradientOverlay paints a gradient over the shape.
 type GradientOverlay struct {
 	EffectCommon
+	// Fill is the gradient laid over the shape.
 	Fill GradientFill
 }
 
@@ -464,6 +550,8 @@ func NewGradientOverlay(fill GradientFill) *GradientOverlay {
 func NewGradientFill(g EffectGradient) GradientFill {
 	return GradientFill{Gradient: g, Style: GradientLinear, Scale: 1, AlignWithLayer: true}
 }
+
+// EffectKind returns "gradient-overlay".
 func (*GradientOverlay) EffectKind() string { return "gradient-overlay" }
 func (e *GradientOverlay) validate() error {
 	if err := e.Fill.validate(); err != nil {
@@ -480,6 +568,7 @@ func (e *GradientOverlay) clone() LayerEffect { c := *e; c.Fill = *e.Fill.clone(
 // PatternOverlay tiles a pattern over the shape.
 type PatternOverlay struct {
 	EffectCommon
+	// Fill is the pattern laid over the shape.
 	Fill PatternFill
 }
 
@@ -487,6 +576,8 @@ type PatternOverlay struct {
 func NewPatternOverlay(p EffectPattern) *PatternOverlay {
 	return &PatternOverlay{EffectCommon{Opacity: 1, Color: color.NRGBA{A: 255}}, PatternFill{Pattern: p, Scale: 1, LinkWithLayer: true}}
 }
+
+// EffectKind returns "pattern-overlay".
 func (*PatternOverlay) EffectKind() string { return "pattern-overlay" }
 func (e *PatternOverlay) validate() error {
 	if err := e.Fill.validate(); err != nil {
@@ -504,15 +595,24 @@ func (e *PatternOverlay) clone() LayerEffect { c := *e; c.Fill = *e.Fill.clone()
 // Multiply, 50%, black, angle 19, distance 11, size 14, inverted.
 type Satin struct {
 	EffectCommon
-	Angle, Distance, Size float64
-	Inverted              bool
-	Contour               EffectContour
+	// Angle is the direction of the ripples in degrees.
+	Angle float64
+	// Distance is the offset of the ripples in pixels, 0..30000.
+	Distance float64
+	// Size is the blur radius in pixels, 0..250.
+	Size float64
+	// Inverted flips the shading.
+	Inverted bool
+	// Contour remaps the falloff; nil is linear.
+	Contour EffectContour
 }
 
 // NewSatin returns a satin effect with Photoshop's defaults.
 func NewSatin() *Satin {
 	return &Satin{EffectCommon: EffectCommon{Blend: oneimage.BlendMultiply, Opacity: .5, Color: color.NRGBA{A: 255}}, Angle: 19, Distance: 11, Size: 14, Inverted: true}
 }
+
+// EffectKind returns "satin".
 func (*Satin) EffectKind() string { return "satin" }
 func (e *Satin) validate() error {
 	if err := e.Contour.validate(); err != nil {
@@ -542,17 +642,37 @@ func (e *Satin) clone() LayerEffect {
 // shadow black Multiply 75%.
 type BevelEmboss struct {
 	EffectCommon
-	Style, Technique    string
-	Depth, Size, Soften float64
-	Angle, Altitude     float64
-	Up                  bool
-	HighlightBlend      oneimage.BlendMode
-	HighlightColor      color.NRGBA
-	HighlightOpacity    float64
-	ShadowBlend         oneimage.BlendMode
-	ShadowColor         color.NRGBA
-	ShadowOpacity       float64
-	Contour             EffectContour
+	// Style is "outer-bevel", "inner-bevel", "emboss", "pillow-emboss" or
+	// "stroke-emboss".
+	Style string
+	// Technique is "smooth", "chisel-hard" or "chisel-soft".
+	Technique string
+	// Depth is the strength, 0..10.
+	Depth float64
+	// Size is the bevel width in pixels, 0..250.
+	Size float64
+	// Soften is the blur of the height field in pixels, 0..16.
+	Soften float64
+	// Angle is the direction of the light in degrees.
+	Angle float64
+	// Altitude is the height of the light above the surface in degrees.
+	Altitude float64
+	// Up raises the surface; false sinks it.
+	Up bool
+	// HighlightBlend is how the lit side combines with what is below it.
+	HighlightBlend oneimage.BlendMode
+	// HighlightColor is the lit side's colour.
+	HighlightColor color.NRGBA
+	// HighlightOpacity is its opacity, 0..1.
+	HighlightOpacity float64
+	// ShadowBlend is how the shaded side combines with what is below it.
+	ShadowBlend oneimage.BlendMode
+	// ShadowColor is the shaded side's colour.
+	ShadowColor color.NRGBA
+	// ShadowOpacity is its opacity, 0..1.
+	ShadowOpacity float64
+	// Contour remaps the falloff; nil is linear.
+	Contour EffectContour
 }
 
 // NewBevelEmboss returns a bevel with Photoshop's defaults.
@@ -562,6 +682,8 @@ func NewBevelEmboss() *BevelEmboss {
 		HighlightBlend: oneimage.BlendScreen, HighlightColor: color.NRGBA{255, 255, 255, 255}, HighlightOpacity: .75,
 		ShadowBlend: oneimage.BlendMultiply, ShadowColor: color.NRGBA{A: 255}, ShadowOpacity: .75}
 }
+
+// EffectKind returns "bevel-emboss".
 func (*BevelEmboss) EffectKind() string { return "bevel-emboss" }
 func (e *BevelEmboss) validate() error {
 	switch e.Style {

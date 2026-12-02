@@ -17,6 +17,20 @@ type opOptFunc func(*opConfig)
 
 func (f opOptFunc) applyOp(c *opConfig) { f(c) }
 
+// namedOpOption is an operation option that records its name on the config,
+// so [Describe] can report the options an operation does not read.
+type namedOpOption struct {
+	name string
+	f    func(*opConfig)
+}
+
+func (o namedOpOption) applyOp(c *opConfig) {
+	c.setOpts = append(c.setOpts, o.name)
+	o.f(c)
+}
+
+func opOpt(name string, f func(*opConfig)) OpOption { return namedOpOption{name, f} }
+
 type colorOptFunc func(*colorConfig)
 
 func (f colorOptFunc) applyColor(c *colorConfig) { f(c) }

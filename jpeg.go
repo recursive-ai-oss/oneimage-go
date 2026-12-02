@@ -72,6 +72,7 @@ const (
 	JPEGSubsample444
 )
 
+// String returns the name of the JPEGSubsampling, spelled as its text form and Parse function read it.
 func (s JPEGSubsampling) String() string {
 	switch s {
 	case JPEGSubsample420:

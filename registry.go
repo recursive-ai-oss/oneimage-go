@@ -132,6 +132,7 @@ type Format struct {
 	Sniff func(head []byte) bool
 	// Decoder and Encoder are optional: a format may only read or only write.
 	Decoder Decoder
+	// Encoder writes the format; nil for a format that is only read.
 	Encoder Encoder
 	// NewOptions, when set, returns a new zero options value for the encoder,
 	// the pointer type [Encoder.Encode] accepts (a *[PNGOptions] for "png"). It

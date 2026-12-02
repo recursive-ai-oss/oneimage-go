@@ -22,7 +22,7 @@ func Median(radius int, opts ...OpOption) Op {
 	if eerr != nil {
 		return filterFail("median", params, eerr)
 	}
-	return &filterOp{name: "median", params: params, run: func(p *Pixmap) (*Pixmap, error) {
+	return &filterOp{name: "median", params: params, cfg: c, run: func(p *Pixmap) (*Pixmap, error) {
 		wk, restore, err := toneWorking(p)
 		if err != nil {
 			return nil, err
@@ -305,7 +305,7 @@ func Vignette(c color.Color, radiusX, radiusY float64, opts ...OpOption) Op {
 	if radiusX < 0 || radiusY < 0 || !opFinite(radiusX, radiusY) {
 		return filterFail("vignette", params, toneBad("radius must not be negative"))
 	}
-	return &filterOp{name: "vignette", params: params, run: func(p *Pixmap) (*Pixmap, error) {
+	return &filterOp{name: "vignette", params: params, cfg: cfg, run: func(p *Pixmap) (*Pixmap, error) {
 		a := effectArea(cfg, p.Rect.Dx(), p.Rect.Dy())
 		cx, cy := a.Min.X+a.Dx()/2, a.Min.Y+a.Dy()/2
 		rx, ry := radiusX, radiusY
@@ -341,7 +341,7 @@ func Glow(c color.Color, radius float64, opts ...OpOption) Op {
 	if radius < 0 || !opFinite(radius) {
 		return filterFail("glow", params, toneBad("radius must not be negative"))
 	}
-	return &filterOp{name: "glow", params: params, run: func(p *Pixmap) (*Pixmap, error) {
+	return &filterOp{name: "glow", params: params, cfg: cfg, run: func(p *Pixmap) (*Pixmap, error) {
 		a := effectArea(cfg, p.Rect.Dx(), p.Rect.Dy())
 		cx, cy := a.Min.X+a.Dx()/2, a.Min.Y+a.Dy()/2
 		rad := radius

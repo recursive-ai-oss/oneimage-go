@@ -358,3 +358,9 @@ func (o *maskOp) Apply(img *Image) (*Image, error) {
 		return restore(out)
 	})
 }
+
+func (o *compositeOp) options() *opConfig { return o.cfg }
+
+func (o *fillOp) options() *opConfig { return o.cfg }
+
+func (o *maskOp) options() *opConfig { return o.cfg }

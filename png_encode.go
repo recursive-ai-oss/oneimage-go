@@ -42,9 +42,13 @@ const (
 	// PNGFilterNone, PNGFilterSub, PNGFilterUp, PNGFilterAverage and
 	// PNGFilterPaeth use that filter type on every scanline.
 	PNGFilterNone
+	// PNGFilterSub predicts each byte from the one to its left.
 	PNGFilterSub
+	// PNGFilterUp predicts each byte from the one above.
 	PNGFilterUp
+	// PNGFilterAverage predicts from the mean of the left and upper bytes.
 	PNGFilterAverage
+	// PNGFilterPaeth predicts with the Paeth predictor (PNG section 9.4).
 	PNGFilterPaeth
 )
 

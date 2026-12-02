@@ -380,3 +380,5 @@ func resizeBestWindow(n, win int, centre float64, sum func(int) float64) int {
 	}
 	return best
 }
+
+func (o *resizeOp) options() *opConfig { return o.cfg }

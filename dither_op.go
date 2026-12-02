@@ -330,3 +330,7 @@ func dopNearestAll(idx []int, pix []uint8, w int, pal [][4]uint8, mat []uint8, n
 		idx[i] = v
 	}
 }
+
+func (o *quantizeOp) options() *opConfig { return o.cfg }
+
+func (o *ditherOp) options() *opConfig { return o.cfg }

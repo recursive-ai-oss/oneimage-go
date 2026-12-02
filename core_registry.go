@@ -287,6 +287,7 @@ type SourceChangedError struct {
 	Err error
 }
 
+// Error describes the failed check.
 func (e *SourceChangedError) Error() string {
 	if e.Err != nil {
 		return ErrSourceChanged.Error() + ": " + e.Err.Error()

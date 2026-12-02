@@ -11,6 +11,7 @@ type filterOp struct {
 	params []Param
 	err    error
 	run    func(p *Pixmap) (*Pixmap, error)
+	cfg    *opConfig // the options the op was built with, for Describe
 }
 
 func (o *filterOp) Name() string    { return o.name }
@@ -54,7 +55,7 @@ func GaussianBlur(sigma float64, opts ...OpOption) Op {
 	if eerr != nil {
 		return filterFail("gaussian_blur", params, eerr)
 	}
-	return &filterOp{name: "gaussian_blur", params: params, run: func(p *Pixmap) (*Pixmap, error) {
+	return &filterOp{name: "gaussian_blur", params: params, cfg: c, run: func(p *Pixmap) (*Pixmap, error) {
 		if sigma == 0 && sy == 0 {
 			return p, nil
 		}
@@ -99,7 +100,7 @@ func BoxBlur(radius int, opts ...OpOption) Op {
 	for i := range k {
 		k[i] = 1 / float64(len(k))
 	}
-	return &filterOp{name: "box_blur", params: params, run: func(p *Pixmap) (*Pixmap, error) {
+	return &filterOp{name: "box_blur", params: params, cfg: c, run: func(p *Pixmap) (*Pixmap, error) {
 		return filterRun(par, p, lin, func(pl *filtPlane) (*filtPlane, error) { return filtSeparable(par, pl, k, k, e) })
 	}}
 }
@@ -121,7 +122,7 @@ func Sharpen(amount, radius, threshold float64, opts ...OpOption) Op {
 	if eerr != nil {
 		return filterFail("sharpen", params, eerr)
 	}
-	return &filterOp{name: "sharpen", params: params, run: func(p *Pixmap) (*Pixmap, error) {
+	return &filterOp{name: "sharpen", params: params, cfg: c, run: func(p *Pixmap) (*Pixmap, error) {
 		return filterRun(par, p, lin, func(pl *filtPlane) (*filtPlane, error) {
 			var k []float64
 			if radius > 0 {
@@ -184,7 +185,7 @@ func GaussianSharpen(sigma float64, opts ...OpOption) Op {
 	if eerr != nil {
 		return filterFail("gaussian_sharpen", params, eerr)
 	}
-	return &filterOp{name: "gaussian_sharpen", params: params, run: func(p *Pixmap) (*Pixmap, error) {
+	return &filterOp{name: "gaussian_sharpen", params: params, cfg: c, run: func(p *Pixmap) (*Pixmap, error) {
 		if sigma == 0 {
 			return p, nil
 		}
@@ -254,7 +255,7 @@ func Convolve(kernel [][]float64, divisor, offset float64, opts ...OpOption) Op 
 			kern[i][j] = v / div
 		}
 	}
-	return &filterOp{name: "convolve", params: params, run: func(p *Pixmap) (*Pixmap, error) {
+	return &filterOp{name: "convolve", params: params, cfg: c, run: func(p *Pixmap) (*Pixmap, error) {
 		return filterRun(par, p, lin, func(pl *filtPlane) (*filtPlane, error) {
 			out := filtCorrelate(par, pl, kern, e)
 			if offset != 0 {
@@ -288,7 +289,7 @@ func BokehBlur(radius, components int, gamma float64, opts ...OpOption) Op {
 	if eerr != nil {
 		return filterFail("bokeh_blur", params, eerr)
 	}
-	return &filterOp{name: "bokeh_blur", params: params, run: func(p *Pixmap) (*Pixmap, error) {
+	return &filterOp{name: "bokeh_blur", params: params, cfg: c, run: func(p *Pixmap) (*Pixmap, error) {
 		return filterRun(par, p, false, func(pl *filtPlane) (*filtPlane, error) { return filtBokeh(par, pl, radius, gamma, e), nil })
 	}}
 }
@@ -393,6 +394,7 @@ const (
 var edgeDetectorNames = []string{"sobel", "prewitt", "scharr", "roberts-cross", "kayyali", "laplacian3x3", "laplacian5x5",
 	"laplacian-of-gaussian", "kirsch", "robinson"}
 
+// String returns the name of the EdgeDetector, spelled as its text form and Parse function read it.
 func (d EdgeDetector) String() string { return opEnumName(edgeDetectorNames, int(d), "EdgeDetector") }
 
 // ParseEdgeDetector reads a detector name as String writes it.
@@ -567,7 +569,7 @@ func DetectEdges(detector EdgeDetector, grayscale bool, opts ...OpOption) Op {
 	if eerr != nil {
 		return filterFail("detect_edges", params, eerr)
 	}
-	return &filterOp{name: "detect_edges", params: params, run: func(p *Pixmap) (*Pixmap, error) {
+	return &filterOp{name: "detect_edges", params: params, cfg: c, run: func(p *Pixmap) (*Pixmap, error) {
 		wk, restore, err := toneWorking(p)
 		if err != nil {
 			return nil, err
@@ -609,7 +611,7 @@ func Sobel(scale float64, opts ...OpOption) Op {
 	}
 	gx := [][]float64{{-1, 0, 1}, {-2, 0, 2}, {-1, 0, 1}}
 	gy := filterTranspose(gx)
-	return &filterOp{name: "sobel", params: params, run: func(p *Pixmap) (*Pixmap, error) {
+	return &filterOp{name: "sobel", params: params, cfg: c, run: func(p *Pixmap) (*Pixmap, error) {
 		wk, _, err := toneWorking(p)
 		if err != nil {
 			return nil, err
@@ -626,3 +628,5 @@ func Sobel(scale float64, opts ...OpOption) Op {
 		return filterFromPlanes(PixelFormat{Gray, wk.Format.Sample, AlphaNone}, w, h, [4][]float64{y, y, y, nil}), nil
 	}}
 }
+
+func (o *filterOp) options() *opConfig { return o.cfg }

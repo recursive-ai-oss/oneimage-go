@@ -28,6 +28,7 @@ func (s SampleType) Bits() int {
 	return 0
 }
 
+// String returns the name of the SampleType, spelled as its text form and Parse function read it.
 func (s SampleType) String() string {
 	switch s {
 	case Uint8:
@@ -58,6 +59,7 @@ const (
 	Lab
 )
 
+// String returns the name of the ColorModel, spelled as its text form and Parse function read it.
 func (m ColorModel) String() string {
 	switch m {
 	case Gray:
@@ -101,6 +103,7 @@ const (
 	AlphaPremultiplied
 )
 
+// String returns the name of the AlphaMode, spelled as its text form and Parse function read it.
 func (a AlphaMode) String() string {
 	switch a {
 	case AlphaNone:
@@ -117,9 +120,14 @@ func (a AlphaMode) String() string {
 // type and alpha mode. Channels are interleaved: colour channels first, then
 // alpha.
 type PixelFormat struct {
-	Model  ColorModel
+	// Model is the colour model: gray, RGB, CMYK or Lab.
+	Model ColorModel
+	// Sample is the type of one sample: 8 or 16-bit integer, half or single
+	// float.
 	Sample SampleType
-	Alpha  AlphaMode
+	// Alpha says whether there is an alpha channel and whether the colour
+	// channels are premultiplied by it.
+	Alpha AlphaMode
 }
 
 // Common pixel formats. Alpha follows the standard library's naming: NRGBA
@@ -179,6 +187,8 @@ func (f PixelFormat) Valid() bool {
 	return true
 }
 
+// String returns the format as "model/sample" with the alpha mode, such as
+// "rgb/uint8".
 func (f PixelFormat) String() string {
 	s := f.Model.String() + "/" + f.Sample.String()
 	if f.Alpha != AlphaNone {

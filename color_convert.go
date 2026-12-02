@@ -71,8 +71,10 @@ func NewColorTransform(src, dst *Profile, opts ...ColorOption) (*ColorTransform,
 	return &ColorTransform{t: t, src: src, dst: dst, par: c.par}, nil
 }
 
-// Source and Destination return the profiles the transform converts between.
-func (t *ColorTransform) Source() *Profile      { return t.src }
+// Source returns the profile the transform converts from.
+func (t *ColorTransform) Source() *Profile { return t.src }
+
+// Destination returns the profile the transform converts to.
 func (t *ColorTransform) Destination() *Profile { return t.dst }
 
 // ---- transform cache -----------------------------------------------------
