@@ -18,13 +18,14 @@
 // decoder (size, anti-aliasing, background, fonts).
 //
 // Text needs faces: the package opens no files, so the caller supplies them in
-// a [Fonts] value (a collection, face-name substitutions and a last-resort
+// a [WithFonts] value (a collection, face-name substitutions and a last-resort
 // family). Text for which no face is found draws nothing.
 //
 // Files are untrusted. [Limits] bounds the file size, records, commands,
 // objects, path points, bitmaps, nesting, saves and the interpreter's total
-// work; a limit that is reached fails with an error matching
-// [oneimage.LimitError], malformed input with one matching
-// [oneimage.FormatError]. Nothing recurses on the file's depth and no input
+// work; a limit that is reached fails with an error for which
+// errors.Is(err, [oneimage.ErrLimit]) holds (errors.As finds a
+// *[oneimage.LimitError]), malformed input with one matching
+// [oneimage.ErrFormat] (a *[oneimage.FormatError]). Nothing recurses on the file's depth and no input
 // panics.
 package metafile

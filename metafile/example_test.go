@@ -32,7 +32,7 @@ func ExampleDocument_All() {
 	for c := range doc.All() {
 		switch c := c.(type) {
 		case FillPath:
-			fmt.Printf("fill %s %v\n", c.Brush.BrushType(), c.Path.Bounds())
+			fmt.Printf("fill %s %v\n", c.Paint.PaintType(), c.Path.Bounds())
 		}
 	}
 	// Output: fill solid {0 0 401 301}
@@ -51,8 +51,8 @@ func ExampleEMFFormat() {
 }
 
 // A path builder with a bound on its points.
-func ExampleNewPathBuilder() {
-	p, err := NewPathBuilder(0).MoveTo(pt(0, 0)).LineTo(pt(10, 0)).LineTo(pt(10, 5)).Close().Build()
+func ExampleNewOutlineBuilder() {
+	p, err := NewOutlineBuilder().MoveTo(pt(0, 0)).LineTo(pt(10, 0)).LineTo(pt(10, 5)).Close().Build()
 	fmt.Println(p.SVG(), err)
 	// Output: M 0 0 L 10 0 L 10 5 Z <nil>
 }

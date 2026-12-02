@@ -90,37 +90,6 @@ func (v *ClipMode) UnmarshalText(text []byte) error {
 	return nil
 }
 
-var fillRuleNames = [...]string{"nonzero", "evenodd"}
-
-// String returns the lower-case name, or FillRule(n) for an unknown value.
-func (v FillRule) String() string {
-	if int(v) < len(fillRuleNames) {
-		return fillRuleNames[v]
-	}
-	return "FillRule(" + strconv.Itoa(int(v)) + ")"
-}
-
-// MarshalText implements [encoding.TextMarshaler]. It fails for an unknown
-// value; otherwise it is the name String returns.
-func (v FillRule) MarshalText() ([]byte, error) {
-	b, err := enumtext.Marshal(v.String())
-	if err != nil {
-		return nil, enumMarshalError("FillRule", int(v))
-	}
-	return b, nil
-}
-
-// UnmarshalText implements [encoding.TextUnmarshaler]; names are compared
-// ignoring ASCII case.
-func (v *FillRule) UnmarshalText(text []byte) error {
-	x, err := enumtext.Parse(text, 255, FillRule.String)
-	if err != nil {
-		return enumParseError("FillRule", text)
-	}
-	*v = x
-	return nil
-}
-
 var mixModeNames = [...]string{"black", "not-merge-pen", "mask-not-pen", "not-copy-pen", "mask-pen-not", "not", "xor-pen", "not-mask-pen", "mask-pen", "not-xor-pen", "nop", "merge-not-pen", "copy-pen", "merge-pen-not", "merge-pen", "white"}
 
 // String returns the lower-case name, or MixMode(n) for an unknown value.

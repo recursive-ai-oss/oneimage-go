@@ -199,7 +199,7 @@ type dcState struct {
 
 type pathBracket struct {
 	open    bool
-	b       *PathBuilder
+	b       *OutlineBuilder
 	hasText bool
 }
 

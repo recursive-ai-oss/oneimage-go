@@ -6,13 +6,17 @@ import (
 	"fmt"
 	"io"
 	"iter"
+	"math"
 
 	"recursiveai.org/go/oneimage"
 )
 
 // Limits bounds what the interpreter reads and builds. Every size a record
 // declares is checked against its own length and these limits before memory is
-// allocated. A zero field takes its default (see [DefaultLimits]).
+// allocated. A zero field takes its default (see [DefaultLimits]) and a
+// negative field switches that bound off, as in [oneimage.Limits]; switching
+// one off removes a safety bound, so do it only for files you trust (see
+// [UnrestrictedLimits]).
 //
 // Breaking MaxFileBytes, MaxRecords, MaxCommands, MaxSaveDepth,
 // MaxTotalBitmapPixels or MaxWork fails the parse with an error that matches
@@ -67,11 +71,24 @@ func DefaultLimits() Limits {
 	}
 }
 
+// UnrestrictedLimits returns limits that are all off. A file read with them
+// can use as much memory and time as it asks for.
+func UnrestrictedLimits() Limits {
+	return Limits{MaxFileBytes: -1, MaxRecords: -1, MaxCommands: -1, MaxObjects: -1, MaxPathPoints: -1,
+		MaxBitmapPixels: -1, MaxTotalBitmapPixels: -1, MaxSaveDepth: -1, MaxRegionRectangles: -1,
+		MaxTextCharacters: -1, MaxDashEntries: -1, MaxWork: -1, MaxEmbeddedEMFBytes: -1,
+		MaxNestedDepth: -1, MaxPlusObjectBytes: -1}
+}
+
+// resolved fills zero fields with the defaults and turns negative fields into
+// a bound too large to matter.
 func (l Limits) resolved() Limits {
 	d := DefaultLimits()
 	pick := func(v *int, def int) {
 		if *v == 0 {
 			*v = def
+		} else if *v < 0 {
+			*v = math.MaxInt32
 		}
 	}
 	pick(&l.MaxFileBytes, d.MaxFileBytes)
@@ -86,20 +103,21 @@ func (l Limits) resolved() Limits {
 	pick(&l.MaxEmbeddedEMFBytes, d.MaxEmbeddedEMFBytes)
 	pick(&l.MaxNestedDepth, d.MaxNestedDepth)
 	pick(&l.MaxPlusObjectBytes, d.MaxPlusObjectBytes)
-	if l.MaxBitmapPixels == 0 {
-		l.MaxBitmapPixels = d.MaxBitmapPixels
+	pick64 := func(v *int64, def int64) {
+		if *v == 0 {
+			*v = def
+		} else if *v < 0 {
+			*v = math.MaxInt64
+		}
 	}
-	if l.MaxTotalBitmapPixels == 0 {
-		l.MaxTotalBitmapPixels = d.MaxTotalBitmapPixels
-	}
-	if l.MaxWork == 0 {
-		l.MaxWork = d.MaxWork
-	}
+	pick64(&l.MaxBitmapPixels, d.MaxBitmapPixels)
+	pick64(&l.MaxTotalBitmapPixels, d.MaxTotalBitmapPixels)
+	pick64(&l.MaxWork, d.MaxWork)
 	return l
 }
 
 // Option configures [Parse], [Read] and [Identify].
-type Option func(*readConfig)
+type Option func(*optionSet)
 
 type readConfig struct {
 	ctx        context.Context
@@ -137,27 +155,31 @@ func (c ctxReader) Read(p []byte) (int, error) {
 	return c.r.Read(p)
 }
 
-// WithLimits sets the limits; zero fields keep their defaults.
-func WithLimits(l Limits) Option { return func(c *readConfig) { c.limits = l } }
+// WithLimits sets the limits; a zero field keeps its default and a negative
+// field switches the bound off (see [Limits]). Read by Parse, Read and Identify.
+func WithLimits(l Limits) Option { return func(c *optionSet) { c.limits = l } }
 
 // WithEmbeddedEMF chooses whether a WMF that carries an enhanced metafile in
 // its escape records is read through that EMF (the default, true) or through
 // its own records (false).
-func WithEmbeddedEMF(prefer bool) Option { return func(c *readConfig) { c.noEmbedded = !prefer } }
+func WithEmbeddedEMF(prefer bool) Option { return func(c *optionSet) { c.noEmbedded = !prefer } }
 
 // WithMeasureText supplies text widths, in logical units, for records that
 // carry none. It is needed for text alignment and the update-current-position
 // mode; without it such text is placed by an estimate of half the font height
 // per character.
 func WithMeasureText(f func(font FontSpec, text string) float64) Option {
-	return func(c *readConfig) { c.measure = f }
+	return func(c *optionSet) { c.measure = f }
 }
 
 func newConfig(opts []Option) readConfig {
-	var c readConfig
+	var set optionSet
 	for _, o := range opts {
-		o(&c)
+		if o != nil {
+			o(&set)
+		}
 	}
+	c := set.readConfig
 	c.limits = c.limits.resolved()
 	return c
 }
@@ -182,7 +204,12 @@ func (d *Document) Commands() []Command { return d.cmds }
 // the command stream.
 func (d *Document) Diagnostics() []Diagnostic { return d.diags }
 
-// All iterates over the command stream.
+// All iterates over the command stream; use it when the caller wants to stop
+// early, to test a context between commands or to switch on command types
+// itself. [Document.Play] suits an exporter that handles each type with its own
+// function and has no use for early exit; [Document.Commands] returns the same
+// stream as a slice, which is the cheap form when the caller needs random access
+// or several passes.
 func (d *Document) All() iter.Seq[Command] {
 	return func(yield func(Command) bool) {
 		for _, c := range d.cmds {
@@ -193,26 +220,45 @@ func (d *Document) All() iter.Seq[Command] {
 	}
 }
 
-// Visitor receives commands by type; any field may be nil.
+// Visitor receives commands by type; any field may be nil. A field is called
+// for each command of its type, in stream order, by [Document.Play].
 type Visitor struct {
-	BeginPicture   func(BeginPicture)
-	Save           func(Save)
-	Restore        func(Restore)
-	SetTransform   func(SetTransform)
-	Clip           func(Clip)
-	OffsetClip     func(OffsetClip)
-	FillPath       func(FillPath)
-	StrokePath     func(StrokePath)
-	Blit           func(Blit)
-	GradientFill   func(GradientFill)
-	DrawText       func(DrawText)
-	Comment        func(Comment)
-	Clear          func(Clear)
+	// BeginPicture receives each [BeginPicture] command.
+	BeginPicture func(BeginPicture)
+	// Save receives each [Save] command.
+	Save func(Save)
+	// Restore receives each [Restore] command.
+	Restore func(Restore)
+	// SetTransform receives each [SetTransform] command.
+	SetTransform func(SetTransform)
+	// Clip receives each [Clip] command.
+	Clip func(Clip)
+	// OffsetClip receives each [OffsetClip] command.
+	OffsetClip func(OffsetClip)
+	// FillPath receives each [FillPath] command.
+	FillPath func(FillPath)
+	// StrokePath receives each [StrokePath] command.
+	StrokePath func(StrokePath)
+	// Blit receives each [Blit] command.
+	Blit func(Blit)
+	// GradientFill receives each [GradientFill] command.
+	GradientFill func(GradientFill)
+	// DrawText receives each [DrawText] command.
+	DrawText func(DrawText)
+	// Comment receives each [Comment] command.
+	Comment func(Comment)
+	// Clear receives each [Clear] command.
+	Clear func(Clear)
+	// RenderingHints receives each [RenderingHints] command.
 	RenderingHints func(RenderingHints)
-	DrawString     func(DrawString)
-	DrawGlyphs     func(DrawGlyphs)
-	DrawImage      func(DrawImage)
-	Diagnostic     func(Diagnostic)
+	// DrawString receives each [DrawString] command.
+	DrawString func(DrawString)
+	// DrawGlyphs receives each [DrawGlyphs] command.
+	DrawGlyphs func(DrawGlyphs)
+	// DrawImage receives each [DrawImage] command.
+	DrawImage func(DrawImage)
+	// Diagnostic receives each [Diagnostic] command.
+	Diagnostic func(Diagnostic)
 }
 
 // Play calls the visitor's function for each command in order.
@@ -347,7 +393,8 @@ func limitErr(what string, value, max int64) error {
 	return &oneimage.LimitError{Format: "metafile", Limit: what, Value: value, Max: max}
 }
 
-// Read reads at most MaxFileBytes from r and parses them.
+// Read reads at most [Limits.MaxFileBytes] bytes from r and parses them like
+// [Parse]; a longer input is a limit error.
 func Read(r io.Reader, opts ...Option) (*Document, error) {
 	return ReadContext(context.Background(), r, opts...)
 }
@@ -369,7 +416,9 @@ func ReadContext(ctx context.Context, r io.Reader, opts ...Option) (*Document, e
 
 // Parse interprets a metafile. The kind (EMF or WMF) is detected from the
 // bytes. A file whose header is unreadable fails with an error matching
-// [oneimage.ErrFormat]; one that breaks a limit with [oneimage.ErrLimit].
+// [oneimage.ErrFormat] (errors.Is, or errors.As with *[oneimage.FormatError]);
+// one that breaks a limit with [oneimage.ErrLimit] (errors.As with
+// *[oneimage.LimitError]).
 // Anything wrong inside the records is a [Diagnostic] and the rest of the
 // file is still read.
 func Parse(data []byte, opts ...Option) (doc *Document, err error) {
