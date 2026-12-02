@@ -1,0 +1,785 @@
+package oneimage
+
+import (
+	"container/list"
+	"fmt"
+	"image"
+	"math"
+	"runtime"
+	"sync"
+	"sync/atomic"
+
+	"recursiveai.org/go/oneimage/internal/blend"
+)
+
+// DocumentSnapshot is an immutable copy of a document's state. Render it
+// from any goroutine while the document goes on changing; the pixels of the
+// state it was taken in never change.
+type DocumentSnapshot struct {
+	doc    *Document
+	rev    uint64
+	w, h   int
+	format PixelFormat
+	bg     [4]float32
+	linear bool
+	nodes  []*rnode
+}
+
+// rnode is a layer frozen for rendering.
+type rnode struct {
+	kind          LayerKind
+	visible       bool
+	opacity, fill float32
+	blend         BlendMode
+	clip, pass    bool
+	mask          *rmask
+	style         *LayerStyle
+	pix           *pixStore
+	x, y, w, h    int
+	brush         Brush
+	op            Op
+	kids          []*rnode
+	bounds        image.Rectangle
+	whole         bool // can change any pixel of the document
+	align         image.Rectangle
+}
+
+type rmask struct {
+	pix              *pixStore
+	x, y, w, h       int
+	density, feather float32
+	outside          uint8
+}
+
+func (n *rnode) eff() float32 { return n.opacity * n.fill }
+
+// hasStyle reports whether the node draws any effect.
+func (n *rnode) hasStyle() bool {
+	if n.style == nil || (n.kind != KindPixel && n.kind != KindFill) {
+		return false
+	}
+	for _, e := range n.style.Effects {
+		if !e.common().Disabled {
+			return true
+		}
+	}
+	return false
+}
+
+// Snapshot freezes the document's current state in time proportional to the
+// number of layers. Layer pixels are shared with the document until the
+// document next writes them, which copies them first.
+func (d *Document) Snapshot() *DocumentSnapshot {
+	d.mu.RLock()
+	rev := d.rev
+	d.mu.RUnlock()
+	bg := d.opts.Background
+	sn := &DocumentSnapshot{doc: d, rev: rev, w: d.w, h: d.h, format: d.opts.Format, linear: d.opts.BlendInLinearLight,
+		bg: [4]float32{float32(bg.R) / 255, float32(bg.G) / 255, float32(bg.B) / 255, float32(bg.A) / 255}}
+	sn.nodes = freezeChildren(d.root)
+	return sn
+}
+
+func freezeOne(l Layer) *rnode {
+	b := l.lbase()
+	n := &rnode{kind: l.Kind(), visible: b.visible, opacity: float32(b.opacity), fill: float32(b.fill), blend: b.blend, clip: b.clip, style: b.style.clone()}
+	if m := b.mask; m != nil && m.enabled {
+		m.pix.shared.Store(true)
+		n.mask = &rmask{pix: m.pix, x: m.x, y: m.y, w: m.pix.pm.Rect.Dx(), h: m.pix.pm.Rect.Dy(), density: float32(m.density), feather: float32(m.feather), outside: m.outside}
+	}
+	if n.style != nil && !n.style.AlignBox.Empty() {
+		n.align = n.style.AlignBox
+	}
+	switch t := l.(type) {
+	case *PixelLayer:
+		t.pix.shared.Store(true)
+		n.pix, n.x, n.y = t.pix, t.x, t.y
+		n.w, n.h = t.pix.pm.Rect.Dx(), t.pix.pm.Rect.Dy()
+		n.bounds = image.Rect(n.x, n.y, n.x+n.w, n.y+n.h)
+		if n.align.Empty() {
+			n.align = n.bounds
+		}
+		if rc := n.style.reach(); rc > 0 {
+			n.bounds = n.bounds.Inset(-rc)
+		}
+	case *FillLayer:
+		n.brush, n.whole = t.brush, true
+	case *AdjustmentLayer:
+		n.op, n.whole = t.op, true
+	case *GroupLayer:
+		n.pass = t.passThrough
+	}
+	return n
+}
+
+func freezeChildren(g *GroupLayer) []*rnode {
+	list := make([]*rnode, len(g.children))
+	type frame struct {
+		g    *GroupLayer
+		dst  []*rnode
+		own  *rnode
+		next int
+	}
+	stack := []frame{{g: g, dst: list}}
+	for len(stack) > 0 {
+		f := &stack[len(stack)-1]
+		if f.next == len(f.g.children) {
+			// children done: fold their bounds into the group's node
+			if f.own != nil {
+				for _, k := range f.dst {
+					f.own.bounds = f.own.bounds.Union(k.bounds)
+					f.own.whole = f.own.whole || k.whole
+				}
+			}
+			stack = stack[:len(stack)-1]
+			continue
+		}
+		c := f.g.children[f.next]
+		n := freezeOne(c)
+		f.dst[f.next] = n
+		f.next++
+		if cg, ok := c.(*GroupLayer); ok {
+			n.kids = make([]*rnode, len(cg.children))
+			stack = append(stack, frame{g: cg, dst: n.kids, own: n})
+		}
+	}
+	return list
+}
+
+// Render computes the whole document.
+func (sn *DocumentSnapshot) Render() (*Pixmap, error) {
+	return sn.RenderRegion(image.Rect(0, 0, sn.w, sn.h))
+}
+
+// RenderRegion computes the part of the document inside r (clipped to the
+// document) and returns it as a pixmap whose bounds are r's size at the
+// origin. Only the 128 by 128 tiles r touches are computed, and a tile
+// whose layers have not changed since it was last computed comes from the
+// cache. A region equals the same pixels of a whole render, at any degree of
+// parallelism.
+func (sn *DocumentSnapshot) RenderRegion(r image.Rectangle) (*Pixmap, error) {
+	r = r.Intersect(image.Rect(0, 0, sn.w, sn.h))
+	if r.Empty() {
+		return nil, fmt.Errorf("%w: the region lies outside the document", ErrOperation)
+	}
+	out := NewPixmap(image.Rect(0, 0, r.Dx(), r.Dy()), sn.format)
+	d := sn.doc
+	var tiles [][2]int
+	for ty := r.Min.Y / layerTile; ty <= (r.Max.Y-1)/layerTile; ty++ {
+		for tx := r.Min.X / layerTile; tx <= (r.Max.X-1)/layerTile; tx++ {
+			tiles = append(tiles, [2]int{tx, ty})
+		}
+	}
+	workers := min(runtime.GOMAXPROCS(0), 8, len(tiles))
+	var next int64 = -1
+	var firstErr atomic.Value
+	var wg sync.WaitGroup
+	for w := 0; w < workers; w++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			c := &lctx{sn: sn}
+			for {
+				i := int(atomic.AddInt64(&next, 1))
+				if i >= len(tiles) || firstErr.Load() != nil {
+					return
+				}
+				if err := c.tile(tiles[i][0], tiles[i][1], r, out); err != nil {
+					firstErr.CompareAndSwap(nil, err)
+					return
+				}
+			}
+		}()
+	}
+	wg.Wait()
+	_ = d
+	if e := firstErr.Load(); e != nil {
+		return nil, e.(error)
+	}
+	return out, nil
+}
+
+// Render computes the current state of the whole document as an image with
+// one frame in the document's format.
+func (d *Document) Render() (*Image, error) {
+	pm, err := d.Snapshot().Render()
+	if err != nil {
+		return nil, err
+	}
+	return NewImage(pm), nil
+}
+
+// RenderRegion is [DocumentSnapshot.RenderRegion] on the current state.
+func (d *Document) RenderRegion(r image.Rectangle) (*Pixmap, error) {
+	return d.Snapshot().RenderRegion(r)
+}
+
+// ---------------------------------------------------------------- tile cache
+
+type layerTileCache struct {
+	mu     sync.Mutex
+	budget int64
+	used   int64
+	lru    *list.List
+	byKey  map[int]*list.Element
+}
+
+type layerCached struct {
+	key  int
+	rev  uint64
+	px8  []uint8
+	px16 []uint16
+	pxf  []float32
+}
+
+func (e *layerCached) size() int64 { return int64(len(e.px8) + 2*len(e.px16) + 4*len(e.pxf)) }
+
+func newLayerTileCache(budget int64) *layerTileCache {
+	return &layerTileCache{budget: budget, lru: list.New(), byKey: map[int]*list.Element{}}
+}
+
+// get returns the cached tile for key when it is valid for a render at
+// revision rev: nothing under it changed between the two revisions.
+func (c *layerTileCache) get(key int, rev, changed uint64) *layerCached {
+	if c.budget < 0 {
+		return nil
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	el := c.byKey[key]
+	if el == nil {
+		return nil
+	}
+	e := el.Value.(*layerCached)
+	if e.rev != rev && changed > min(e.rev, rev) {
+		return nil
+	}
+	c.lru.MoveToFront(el)
+	return e
+}
+
+func (c *layerTileCache) put(e *layerCached) {
+	if c.budget < 0 || e.size() > c.budget {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if el := c.byKey[e.key]; el != nil {
+		c.used -= el.Value.(*layerCached).size()
+		c.lru.Remove(el)
+	}
+	c.byKey[e.key] = c.lru.PushFront(e)
+	c.used += e.size()
+	for c.used > c.budget && c.lru.Len() > 1 {
+		el := c.lru.Back()
+		old := el.Value.(*layerCached)
+		c.used -= old.size()
+		delete(c.byKey, old.key)
+		c.lru.Remove(el)
+	}
+}
+
+// ---------------------------------------------------------------- tiles
+
+// lctx is the working state of one render goroutine.
+type lctx struct {
+	sn   *DocumentSnapshot
+	rect image.Rectangle // the tile being computed, document coordinates
+	w, h int
+	maxv float32 // 255 or 65535; 0 for float documents (no rounding)
+	inv  float32
+	pool [][]float32
+	err  error
+}
+
+// surf is a tile-sized straight RGBA float surface.
+type surf struct{ px []float32 }
+
+func (c *lctx) getSurf() *surf {
+	n := c.w * c.h * 4
+	if k := len(c.pool); k > 0 && cap(c.pool[k-1]) >= n {
+		p := c.pool[k-1][:n]
+		c.pool = c.pool[:k-1]
+		clear(p)
+		return &surf{p}
+	}
+	return &surf{make([]float32, n)}
+}
+
+func (c *lctx) putSurf(s *surf) {
+	if len(c.pool) < 12 {
+		c.pool = append(c.pool, s.px[:cap(s.px)])
+	}
+}
+
+// q rounds a 0..1 value to the document's sample depth, half up.
+func (c *lctx) q(v float32) float32 {
+	if c.maxv == 0 {
+		return v
+	}
+	if !(v > 0) {
+		return 0
+	}
+	if v >= 1 {
+		return 1
+	}
+	return float32(int32(v*c.maxv+0.5)) * c.inv
+}
+
+// tile computes (or fetches) one tile and copies the part inside r to out.
+func (c *lctx) tile(tx, ty int, r image.Rectangle, out *Pixmap) error {
+	sn, d := c.sn, c.sn.doc
+	tr := image.Rect(tx*layerTile, ty*layerTile, min((tx+1)*layerTile, sn.w), min((ty+1)*layerTile, sn.h))
+	key := ty*d.tw + tx
+	d.mu.RLock()
+	changed := d.tileRev[key]
+	d.mu.RUnlock()
+	e := d.cache.get(key, sn.rev, changed)
+	if e != nil {
+		atomic.AddInt64(&d.stats.TilesReused, 1)
+	} else {
+		var err error
+		if e, err = c.compute(tr, key); err != nil {
+			return err
+		}
+		atomic.AddInt64(&d.stats.TilesComputed, 1)
+		d.cache.put(e)
+	}
+	// copy the intersection of the tile and the region
+	ov := tr.Intersect(r)
+	nch := 4
+	for y := ov.Min.Y; y < ov.Max.Y; y++ {
+		so := ((y-tr.Min.Y)*tr.Dx() + (ov.Min.X - tr.Min.X)) * nch
+		do := (y-r.Min.Y)*out.Stride + (ov.Min.X-r.Min.X)*nch
+		n := ov.Dx() * nch
+		switch {
+		case e.px8 != nil:
+			copy(out.Pix8[do:do+n], e.px8[so:so+n])
+		case e.px16 != nil:
+			copy(out.Pix16[do:do+n], e.px16[so:so+n])
+		default:
+			copy(out.PixF[do:do+n], e.pxf[so:so+n])
+		}
+	}
+	return nil
+}
+
+// compute folds every layer over the background for one tile.
+func (c *lctx) compute(tr image.Rectangle, key int) (*layerCached, error) {
+	sn := c.sn
+	c.rect, c.w, c.h, c.err = tr, tr.Dx(), tr.Dy(), nil
+	switch sn.format.Sample {
+	case Uint8:
+		c.maxv = 255
+	case Uint16:
+		c.maxv = 65535
+	default:
+		c.maxv = 0
+	}
+	if c.maxv != 0 {
+		c.inv = 1 / c.maxv
+	}
+	s := c.getSurf()
+	bg := [4]float32{c.q(sn.bg[0]), c.q(sn.bg[1]), c.q(sn.bg[2]), c.q(sn.bg[3])}
+	if bg[3] == 0 {
+		bg = [4]float32{}
+	}
+	for i := 0; i < len(s.px); i += 4 {
+		copy(s.px[i:i+4], bg[:])
+	}
+	c.fold(sn.nodes, s, 1)
+	if c.err != nil {
+		return nil, c.err
+	}
+	e := &layerCached{key: key, rev: sn.rev}
+	switch sn.format.Sample {
+	case Uint8:
+		e.px8 = make([]uint8, len(s.px))
+		for i, v := range s.px {
+			e.px8[i] = uint8(v*255 + 0.5)
+		}
+	case Uint16:
+		e.px16 = make([]uint16, len(s.px))
+		for i, v := range s.px {
+			e.px16[i] = uint16(v*65535 + 0.5)
+		}
+	default:
+		e.pxf = append([]float32(nil), s.px...)
+	}
+	c.putSurf(s)
+	return e, nil
+}
+
+// fold draws nodes, bottom first, onto s. Layers clipped to a base are drawn
+// with it as one run.
+func (c *lctx) fold(nodes []*rnode, s *surf, depth int) {
+	if depth > MaxGroupDepth+2 {
+		c.err = layerErr("groups nest deeper than %d", MaxGroupDepth)
+		return
+	}
+	for i := 0; i < len(nodes) && c.err == nil; {
+		n := nodes[i]
+		j := i + 1
+		if n.kind != KindAdjustment && !n.clip {
+			for j < len(nodes) && nodes[j].clip {
+				j++
+			}
+		}
+		if j == i+1 {
+			c.drawOne(n, s, depth)
+		} else {
+			c.drawRun(nodes[i:j], s, depth)
+		}
+		i = j
+	}
+}
+
+func (c *lctx) reaches(n *rnode) bool { return n.whole || n.bounds.Overlaps(c.rect) }
+
+func (c *lctx) drawOne(n *rnode, s *surf, depth int) {
+	if !n.visible || n.opacity <= 0 || !c.reaches(n) {
+		return
+	}
+	styled := n.hasStyle()
+	if n.eff() <= 0 && !styled {
+		return
+	}
+	switch n.kind {
+	case KindPixel, KindFill:
+		if styled {
+			c.drawStyled(n, s)
+			return
+		}
+		content := c.content(n, c.rect)
+		if content == nil {
+			return
+		}
+		cov := c.maskCov(n.mask, c.rect)
+		c.blendOnto(s.px, content, cov, n.blend, CompSrcOver, n.eff())
+	case KindAdjustment:
+		c.adjustInto(s, n)
+	case KindGroup:
+		k := n.eff()
+		if k <= 0 {
+			return
+		}
+		cov := c.maskCov(n.mask, c.rect)
+		if n.pass {
+			if k >= 1 && cov == nil {
+				c.fold(n.kids, s, depth+1)
+				return
+			}
+			backup := c.getSurf()
+			copy(backup.px, s.px)
+			c.fold(n.kids, s, depth+1)
+			c.mixBack(s.px, backup.px, k, cov)
+			c.putSurf(backup)
+			return
+		}
+		t := c.getSurf()
+		c.fold(n.kids, t, depth+1)
+		c.blendOnto(s.px, t.px, cov, n.blend, CompSrcOver, k)
+		c.putSurf(t)
+	}
+}
+
+// drawRun draws a base and the layers clipped to it: all on a transparent
+// surface (the base as it is, each clipped layer source-atop with its own
+// mode, opacity and mask), then the surface over s with the base's mode,
+// opacity and mask.
+func (c *lctx) drawRun(run []*rnode, s *surf, depth int) {
+	base := run[0]
+	if !base.visible || base.eff() <= 0 || !c.reaches(base) {
+		return
+	}
+	t := c.getSurf()
+	defer c.putSurf(t)
+	if base.kind == KindGroup {
+		c.fold(base.kids, t, depth+1)
+	} else if content := c.content(base, c.rect); content != nil {
+		copy(t.px, content)
+	}
+	for _, l := range run[1:] {
+		c.drawClipped(l, t, depth+1)
+	}
+	c.blendOnto(s.px, t.px, c.maskCov(base.mask, c.rect), base.blend, CompSrcOver, base.eff())
+}
+
+// drawClipped draws l onto the clipping surface t, only where t has alpha.
+func (c *lctx) drawClipped(l *rnode, t *surf, depth int) {
+	if !l.visible || l.eff() <= 0 || c.err != nil {
+		return
+	}
+	if depth > MaxGroupDepth+2 {
+		c.err = layerErr("groups nest deeper than %d", MaxGroupDepth)
+		return
+	}
+	k := l.eff()
+	switch l.kind {
+	case KindPixel, KindFill:
+		if !c.reaches(l) {
+			return
+		}
+		if content := c.content(l, c.rect); content != nil {
+			c.blendOnto(t.px, content, c.maskCov(l.mask, c.rect), l.blend, CompSrcAtop, k)
+		}
+	case KindAdjustment:
+		c.adjustInto(t, l)
+	case KindGroup:
+		cov := c.maskCov(l.mask, c.rect)
+		if !l.pass {
+			g := c.getSurf()
+			c.fold(l.kids, g, depth+1)
+			c.blendOnto(t.px, g.px, cov, l.blend, CompSrcAtop, k)
+			c.putSurf(g)
+			return
+		}
+		var backup *surf
+		if k < 1 || cov != nil {
+			backup = c.getSurf()
+			copy(backup.px, t.px)
+		}
+		for _, kid := range l.kids {
+			c.drawClipped(kid, t, depth+1)
+		}
+		if backup != nil {
+			c.mixBack(t.px, backup.px, k, cov)
+			c.putSurf(backup)
+		}
+	}
+}
+
+// content returns the layer's straight RGBA pixels over r (nil when the
+// layer is empty there). The slice is new.
+func (c *lctx) content(n *rnode, r image.Rectangle) []float32 {
+	w, h := r.Dx(), r.Dy()
+	out := make([]float32, w*h*4)
+	switch n.kind {
+	case KindPixel:
+		ov := r.Intersect(image.Rect(n.x, n.y, n.x+n.w, n.y+n.h))
+		if ov.Empty() {
+			return nil
+		}
+		pm := c.sn.doc.spill.pageIn(n.pix)
+		for y := ov.Min.Y; y < ov.Max.Y; y++ {
+			so := (y-n.y)*pm.Stride + (ov.Min.X-n.x)*4
+			do := ((y-r.Min.Y)*w + (ov.Min.X - r.Min.X)) * 4
+			cnt := ov.Dx() * 4
+			switch {
+			case pm.Pix8 != nil:
+				for i, v := range pm.Pix8[so : so+cnt] {
+					out[do+i] = float32(v) * (1.0 / 255)
+				}
+			case pm.Pix16 != nil:
+				for i, v := range pm.Pix16[so : so+cnt] {
+					out[do+i] = float32(v) * (1.0 / 65535)
+				}
+			default:
+				copy(out[do:do+cnt], pm.PixF[so:so+cnt])
+			}
+		}
+	case KindFill:
+		row := make([]float32, w*4)
+		for y := r.Min.Y; y < r.Max.Y; y++ {
+			n.brush.FillRow(r.Min.X, y, row)
+			for i, v := range row {
+				if !(v > 0) {
+					v = 0
+				} else if v > 1 {
+					v = 1
+				}
+				out[(y-r.Min.Y)*w*4+i] = c.q(v)
+			}
+		}
+	}
+	return out
+}
+
+// blendOnto composites the straight RGBA tile src onto dst with mode and
+// operator. cov (nil for none) scales the source alpha and op scales it
+// again. Each result is rounded to the document's depth.
+func (c *lctx) blendOnto(dst, src, cov []float32, mode BlendMode, comp AlphaComposition, op float32) {
+	n := len(dst) / 4
+	linear := c.sn.linear
+	fast := mode == BlendNormal && comp == CompSrcOver && !linear
+	skip0 := comp == CompSrcOver || comp == CompSrcAtop
+	for i := 0; i < n; i++ {
+		sp := src[4*i : 4*i+4 : 4*i+4]
+		sa := sp[3]
+		if cov != nil {
+			sa = c.q(sa * cov[i])
+		}
+		if sa <= 0 && skip0 {
+			continue
+		}
+		dp := dst[4*i : 4*i+4 : 4*i+4]
+		if fast {
+			sa *= op
+			if sa <= 0 {
+				continue
+			}
+			ab := dp[3]
+			ia := ab * (1 - sa)
+			ao := sa + ia
+			if ao <= 0 {
+				dp[0], dp[1], dp[2], dp[3] = 0, 0, 0, 0
+				continue
+			}
+			k := 1 / ao
+			dp[0] = c.q((sp[0]*sa + dp[0]*ia) * k)
+			dp[1] = c.q((sp[1]*sa + dp[1]*ia) * k)
+			dp[2] = c.q((sp[2]*sa + dp[2]*ia) * k)
+			dp[3] = c.q(ao)
+			continue
+		}
+		d := [4]float64{float64(dp[0]), float64(dp[1]), float64(dp[2]), float64(dp[3])}
+		s := [4]float64{float64(sp[0]), float64(sp[1]), float64(sp[2]), float64(sa)}
+		if linear {
+			for k := 0; k < 3; k++ {
+				d[k], s[k] = toneS2L(d[k]), toneS2L(s[k])
+			}
+		}
+		blend.Pixel(&d, &s, uint8(mode), uint8(comp), float64(op))
+		if linear {
+			for k := 0; k < 3; k++ {
+				d[k] = toneL2S(d[k])
+			}
+		}
+		dp[0], dp[1], dp[2], dp[3] = c.q(float32(d[0])), c.q(float32(d[1])), c.q(float32(d[2])), c.q(float32(d[3]))
+	}
+}
+
+// mixBack sets dst to backup + k*(dst - backup) on premultiplied values, with
+// k scaled per pixel by cov (nil for none).
+func (c *lctx) mixBack(dst, backup []float32, k float32, cov []float32) {
+	for i := 0; i < len(dst)/4; i++ {
+		kk := k
+		if cov != nil {
+			kk *= cov[i]
+		}
+		d, b := dst[4*i:4*i+4:4*i+4], backup[4*i:4*i+4:4*i+4]
+		ra, ba := d[3], b[3]
+		a := ba + kk*(ra-ba)
+		if a <= 0 {
+			d[0], d[1], d[2], d[3] = 0, 0, 0, 0
+			continue
+		}
+		for j := 0; j < 3; j++ {
+			pb := b[j] * ba
+			d[j] = c.q((pb + kk*(d[j]*ra-pb)) / a)
+		}
+		d[3] = c.q(a)
+	}
+}
+
+// adjustInto applies an adjustment layer to s: the adjusted colour (alpha
+// untouched) is blended over the backdrop with the layer's mode, then mixed
+// back by opacity and mask.
+func (c *lctx) adjustInto(s *surf, n *rnode) {
+	if !n.visible || n.eff() <= 0 || c.err != nil {
+		return
+	}
+	pm := NewPixmap(image.Rect(0, 0, c.w, c.h), c.sn.format)
+	for i, v := range s.px {
+		switch {
+		case pm.Pix8 != nil:
+			pm.Pix8[i] = uint8(v*255 + 0.5)
+		case pm.Pix16 != nil:
+			pm.Pix16[i] = uint16(v*65535 + 0.5)
+		default:
+			pm.PixF[i] = v
+		}
+	}
+	res, err := n.op.Apply(NewImage(pm))
+	if err != nil {
+		c.err = err
+		return
+	}
+	var rp *Pixmap
+	if res != nil && len(res.Frames) > 0 {
+		rp = FromImage(res.Frames[0].Image)
+	}
+	if rp == nil || rp.Format != pm.Format || rp.Rect.Dx() != c.w || rp.Rect.Dy() != c.h {
+		c.err = fmt.Errorf("%w: an adjustment must keep the size and format of its input", ErrOperation)
+		return
+	}
+	adj := make([]float32, len(s.px))
+	for y := 0; y < c.h; y++ {
+		for x := 0; x < c.w*4; x++ {
+			var v float32
+			switch {
+			case rp.Pix8 != nil:
+				v = float32(rp.Pix8[y*rp.Stride+x]) * (1.0 / 255)
+			case rp.Pix16 != nil:
+				v = float32(rp.Pix16[y*rp.Stride+x]) * (1.0 / 65535)
+			default:
+				v = rp.PixF[y*rp.Stride+x]
+			}
+			adj[y*c.w*4+x] = v
+		}
+	}
+	backup := c.getSurf()
+	defer c.putSurf(backup)
+	copy(backup.px, s.px)
+	if n.blend != BlendNormal {
+		// the adjusted backdrop is blended over the backdrop with the mode
+		copy(s.px, backup.px)
+		c.blendOnto(s.px, adj, nil, n.blend, CompSrcOver, 1)
+	} else {
+		copy(s.px, adj)
+	}
+	c.mixBack(s.px, backup.px, n.eff(), c.maskCov(n.mask, c.rect))
+}
+
+// maskCov returns the per-pixel coverage of the mask over r (nil when there
+// is none).
+func (c *lctx) maskCov(m *rmask, r image.Rectangle) []float32 {
+	if m == nil {
+		return nil
+	}
+	w, h := r.Dx(), r.Dy()
+	pad := 0
+	if m.feather > 0 {
+		pad = int(math.Ceil(float64(m.feather)*4)) + 1
+	}
+	win := r.Inset(-pad)
+	ww, wh := win.Dx(), win.Dy()
+	field := make([]float32, ww*wh)
+	pm := c.sn.doc.spill.pageIn(m.pix)
+	out := float32(m.outside) * (1.0 / 255)
+	at := func(mx, my int) float32 {
+		return float32(pm.Pix8[my*pm.Stride+mx]) * (1.0 / 255)
+	}
+	for y := 0; y < wh; y++ {
+		my := win.Min.Y + y - m.y
+		for x := 0; x < ww; x++ {
+			mx := win.Min.X + x - m.x
+			switch {
+			case mx >= 0 && mx < m.w && my >= 0 && my < m.h:
+				field[y*ww+x] = at(mx, my)
+			case m.feather > 0 && m.w > 0 && m.h > 0:
+				// feathering blurs the mask's own pixels with clamped edges
+				field[y*ww+x] = at(min(max(mx, 0), m.w-1), min(max(my, 0), m.h-1))
+			default:
+				field[y*ww+x] = out
+			}
+		}
+	}
+	if m.feather > 0 {
+		layerGauss(field, ww, wh, float64(m.feather))
+	}
+	cov := make([]float32, w*h)
+	d := m.density
+	for y := 0; y < h; y++ {
+		my := r.Min.Y + y - m.y
+		for x := 0; x < w; x++ {
+			mx := r.Min.X + x - m.x
+			v := field[(y+pad)*ww+x+pad]
+			if m.feather > 0 && !(mx >= 0 && mx < m.w && my >= 0 && my < m.h) {
+				v = out
+			}
+			cov[y*w+x] = (1 - d) + d*v
+		}
+	}
+	return cov
+}
