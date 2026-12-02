@@ -2,6 +2,7 @@ package svg
 
 import (
 	"math"
+	"slices"
 	"strings"
 	"sync"
 
@@ -383,8 +384,13 @@ type glyphGroup struct {
 
 type textLayout struct {
 	groups []glyphGroup
-	bbox   rect
-	has    bool
+	// under and over are the decoration bars drawn before and after the
+	// glyphs (CSS Text Decoration 3, section 3: underlines and overlines
+	// first, then the text, then line-through). Each bar is painted whole,
+	// fill and stroke, so it covers the glyph strokes it crosses.
+	under, over []glyphGroup
+	bbox        rect
+	has         bool
 	// cells are the em boxes of the clusters: the text's own bounding box
 	// runs over the whole line height, not just the ink.
 	cells geom.Path
@@ -1084,6 +1090,35 @@ func (r *renderer) addGlyph(lay *textLayout, c *tchar, p geom.Path) {
 	}
 }
 
+// textContentElement reports whether n is part of a text element's content.
+func textContentElement(n *node) bool {
+	switch n.name {
+	case "text", "tspan", "textPath", "a", "altGlyph":
+		return true
+	}
+	return false
+}
+
+// addDecoration records one decoration bar as a group of its own, never merged
+// with glyph outlines.
+func (r *renderer) addDecoration(lay *textLayout, c *tchar, p geom.Path, above bool) {
+	g := glyphGroup{st: c.st, hidden: c.hidden}
+	g.add(p)
+	if above {
+		lay.over = append(lay.over, g)
+	} else {
+		lay.under = append(lay.under, g)
+	}
+	if x0, y0, x1, y1, ok := p.Bounds(); ok {
+		b := rect{x0, y0, x1, y1}
+		if !lay.has {
+			lay.bbox, lay.has = b, true
+		} else {
+			lay.bbox = lay.bbox.union(b)
+		}
+	}
+}
+
 // emitDecorations draws underline, overline and line-through for the
 // characters whose element or ancestors ask for them (CSS Text Decoration 3).
 // A run of clusters on one straight baseline gets one bar; a cluster that was
@@ -1101,14 +1136,25 @@ func (r *renderer) emitDecorations(lay *textLayout, items []placed, cs []tchar, 
 		var kinds []deco
 		for e := c.el; e != nil && e.name != "svg"; e = e.parent {
 			if v, ok := e.get("text-decoration"); ok {
+				// The decorating box is the text content element that carries
+				// the property; set on a container outside the text, the text
+				// element itself is the box (CSS Text Decoration 3, section 2).
+				box := e
+				if !textContentElement(e) {
+					for t := c.el; t != nil; t = t.parent {
+						if t.name == "text" {
+							box = t
+						}
+					}
+				}
 				for _, w := range strings.Fields(keyword(v)) {
 					switch w {
 					case "underline":
-						kinds = append(kinds, deco{'u', e})
+						kinds = append(kinds, deco{'u', box})
 					case "overline":
-						kinds = append(kinds, deco{'o', e})
+						kinds = append(kinds, deco{'o', box})
 					case "line-through":
-						kinds = append(kinds, deco{'l', e})
+						kinds = append(kinds, deco{'l', box})
 					}
 				}
 				break
@@ -1177,7 +1223,7 @@ func (r *renderer) emitDecorations(lay *textLayout, items []placed, cs []tchar, 
 							dc.st = ds
 							dc.hidden = ds.hidden
 						}
-						r.addGlyph(lay, &dc, gp.Transform(geom.Matrix(fr)))
+						r.addDecoration(lay, &dc, gp.Transform(geom.Matrix(fr)), d.kind == 'l')
 					}
 				}
 			}
@@ -1317,8 +1363,21 @@ func (r *renderer) drawText(n *node, c *rctx) error {
 		return err
 	}
 	bb := lay.bbox
-	for i := range lay.groups {
-		g := &lay.groups[i]
+	for _, list := range [][]glyphGroup{lay.under, lay.groups} {
+		if err := r.drawGlyphGroups(c, list, bb); err != nil {
+			return err
+		}
+	}
+	if err := r.drawColourGlyphs(c, lay.colour); err != nil {
+		return err
+	}
+	return r.drawGlyphGroups(c, lay.over, bb)
+}
+
+// drawGlyphGroups paints each group's fill and stroke in its paint order.
+func (r *renderer) drawGlyphGroups(c *rctx, groups []glyphGroup, bb rect) error {
+	for i := range groups {
+		g := &groups[i]
 		if g.hidden || g.st.hidden {
 			continue
 		}
@@ -1335,14 +1394,16 @@ func (r *renderer) drawText(n *node, c *rctx) error {
 			case 0:
 				err = r.fillPathWith(&gc, g.path, bb)
 			case 1:
+				r.glyphStroke = true
 				err = r.strokePathWith(&gc, g.path, bb)
+				r.glyphStroke = false
 			}
 			if err != nil {
 				return err
 			}
 		}
 	}
-	return r.drawColourGlyphs(c, lay.colour)
+	return nil
 }
 
 func (r *renderer) textBBox(n *node, st *style, vp [2]float64, m mat) (rect, bool) {
@@ -1357,8 +1418,8 @@ func (r *renderer) textBBox(n *node, st *style, vp [2]float64, m mat) (rect, boo
 	}
 	var acc rect
 	has := false
-	for i := range lay.groups {
-		p := lay.groups[i].path.Transform(geom.Matrix(m))
+	for _, g := range slices.Concat(lay.under, lay.groups, lay.over) {
+		p := g.path.Transform(geom.Matrix(m))
 		if x0, y0, x1, y1, ok := p.Bounds(); ok {
 			b := rect{x0, y0, x1, y1}
 			if !has {

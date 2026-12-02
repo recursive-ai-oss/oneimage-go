@@ -230,6 +230,12 @@ func (f *wmfFile) embedded(max int) (emf []byte, ok bool, err error) {
 		if cur < 0 || 38+cur > int64(len(p)) || int64(len(emf))+cur > total {
 			return nil, true, formatErr("embedded EMF chunk is damaged")
 		}
+		// RemainingBytes counts the EMF bytes still to come after this chunk;
+		// a value that disagrees with the chunks seen so far means the
+		// sequence is not trustworthy and the WMF records are played instead.
+		if int64(le32(p, 30)) != total-int64(len(emf))-cur {
+			return nil, true, formatErr("embedded EMF chunk disagrees about the bytes remaining")
+		}
 		emf = append(emf, p[38:38+cur]...)
 	}
 	if total < 0 {

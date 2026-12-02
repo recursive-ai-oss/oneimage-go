@@ -201,11 +201,20 @@ func (r *renderer) drawMarkers(n *node, c *rctx, path geom.Path, bb rect) error 
 }
 
 func (r *renderer) drawMarker(mk *node, c *rctx, v *mvertex, isStart bool, bb rect) error {
+	// A marker is never drawn inside itself, however far back it started.
+	for _, s := range r.refStack {
+		if s == mk {
+			return nil
+		}
+	}
 	ok, err := r.pushRef(mk)
 	if err != nil || !ok {
 		return err
 	}
 	defer r.popRef()
+	base := r.refBase
+	r.refBase = len(r.refStack)
+	defer func() { r.refBase = base }()
 	if err := r.countInstance(); err != nil {
 		return err
 	}

@@ -501,7 +501,9 @@ func (p *Pixmap) StrokePath(pen Pen, path Path, opts ...DrawOption) error {
 	// The outline's contours overlap at joins, caps and dashes. Summed signed
 	// areas would count an overlap twice inside an edge pixel, so merge the
 	// contours into their union first; a shape too big for the merge is
-	// painted as it is.
+	// painted as it is. Contours that reach beyond the pixmap are cut to it
+	// first, so the merge never works on edges far outside the picture.
+	ofl = ofl.ClipTo(cull[0], cull[1], cull[2], cull[3])
 	if res, err := boolean.Resolve(&ofl, boolean.NonZero); err == nil {
 		ofl = res
 	}
