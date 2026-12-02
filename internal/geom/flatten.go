@@ -33,6 +33,9 @@ const maxSegmentsPerCurve = 1 << 14
 // non-finite coordinate.
 func (p Path) Flatten(tol float64, cull *[4]float64) (Flat, error) {
 	var fl Flat
+	// Most points of most paths are the path's own; sizing for them avoids the
+	// copies that growing by appends makes of a path with millions of points.
+	fl.Pts = make([]float64, 0, len(p.Pts))
 	if !(tol > 0) {
 		tol = DefaultTolerance
 	}

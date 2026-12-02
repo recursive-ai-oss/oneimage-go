@@ -8,6 +8,7 @@
 !/go.mod
 !/*.go
 !/internal
+!/svg
 !/text
 !/metafile
 !/web

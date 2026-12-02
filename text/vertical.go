@@ -120,11 +120,11 @@ func (l *layout) uprightMatrix(c *cell, g *placedGlyph, pen, colCenter, top floa
 	vo := fc.vertOrigin(g.gid) * st.sy
 	var x0 float64
 	if IsUpright(c.r) {
-		x0 = colCenter - float64(fc.f.Advance(g.gid))*st.sx/2
+		x0 = colCenter - float64(fc.font().Advance(g.gid))*st.sx/2
 	} else if tight, err := fc.glyphBounds(g.gid); err == nil && !tight.Empty() {
 		x0 = colCenter - float64(tight.MinX+tight.MaxX)/2*st.sx
 	} else {
-		x0 = colCenter - float64(fc.f.Advance(g.gid))*st.sx/2
+		x0 = colCenter - float64(fc.font().Advance(g.gid))*st.sx/2
 	}
 	return affine64{a: st.sx, d: -st.sy, e: x0, f: top + pen + vo}
 }

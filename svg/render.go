@@ -1,0 +1,754 @@
+package svg
+
+import (
+	"image"
+	"math"
+	"strings"
+
+	"recursiveai.org/go/oneimage"
+	"recursiveai.org/go/oneimage/internal/blend"
+	"recursiveai.org/go/oneimage/internal/geom"
+	"recursiveai.org/go/oneimage/internal/raster"
+)
+
+type rect struct{ x0, y0, x1, y1 float64 }
+
+func (a rect) w() float64 { return a.x1 - a.x0 }
+func (a rect) h() float64 { return a.y1 - a.y0 }
+func (a rect) union(b rect) rect {
+	return rect{math.Min(a.x0, b.x0), math.Min(a.y0, b.y0), math.Max(a.x1, b.x1), math.Max(a.y1, b.y1)}
+}
+
+// renderer is the state of one render: the budgets and the chain of
+// references being followed.
+type renderer struct {
+	doc         *Document
+	cfg         *config
+	lim         *Limits
+	refStack    []*node
+	layerDepth  int
+	filtDepth   int
+	inst        int64
+	inUse       int
+	cycCache    map[*node]bool
+	patDepth    int
+	filterOwner *node           // the element whose filter is running
+	canvas      image.Rectangle // the whole render, for work that must not depend on the band
+}
+
+func newRenderer(d *Document, _ any) *renderer {
+	return &renderer{doc: d, cfg: d.cfg, lim: &d.cfg.limits}
+}
+
+// rctx is the drawing context passed down the tree.
+type rctx struct {
+	ctm mat
+	st  *style
+	vp  [2]float64 // viewport size in user units, for percentages
+	dst *layer
+}
+
+func (r *renderer) countInstance() error {
+	if r.inUse > 0 {
+		r.inst++
+		if r.inst > int64(r.lim.MaxInstances) {
+			return errLimit("instances", r.inst, int64(r.lim.MaxInstances))
+		}
+	}
+	return nil
+}
+
+func (r *renderer) pushRef(n *node) (bool, error) {
+	for _, s := range r.refStack {
+		if s == n {
+			return false, nil // a cycle: the reference is dangling
+		}
+	}
+	if len(r.refStack)+1 > r.lim.MaxReferenceDepth {
+		return false, errLimit("reference depth", int64(len(r.refStack)+1), int64(r.lim.MaxReferenceDepth))
+	}
+	r.refStack = append(r.refStack, n)
+	return true, nil
+}
+func (r *renderer) popRef() { r.refStack = r.refStack[:len(r.refStack)-1] }
+
+// ---- Document rendering ----
+
+func checkOutput(w, h int, lim oneimage.Limits) error {
+	if w <= 0 || h <= 0 {
+		return &oneimage.FormatError{Format: formatName, Msg: "the output size must be positive"}
+	}
+	return lim.CheckFrame(formatName, w, h)
+}
+
+// Render draws the document at width by height pixels. Zero for both means
+// the natural size rounded up; the document's natural-size box is stretched
+// to fill exactly the raster, so choose a size with its aspect ratio unless
+// stretching is wanted. The result is straight-alpha RGBA, transparent
+// where nothing is drawn.
+func (d *Document) Render(width, height int) (*oneimage.Pixmap, error) {
+	if width == 0 && height == 0 {
+		width, height = d.PixelSize()
+	}
+	return d.RenderRegion(width, height, image.Rect(0, 0, width, height))
+}
+
+// RenderRegion draws only region of the width by height render. The result
+// has the region's size and its pixels equal that part of a whole render.
+func (d *Document) RenderRegion(width, height int, region image.Rectangle) (*oneimage.Pixmap, error) {
+	if err := checkOutput(width, height, d.cfg.imgLimits); err != nil {
+		return nil, err
+	}
+	region = region.Intersect(image.Rect(0, 0, width, height))
+	if region.Empty() {
+		return nil, &oneimage.FormatError{Format: formatName, Msg: "the region is outside the render"}
+	}
+	if err := d.cfg.imgLimits.CheckFrame(formatName, region.Dx(), region.Dy()); err != nil {
+		return nil, err
+	}
+	out := oneimage.NewPixmap(image.Rect(0, 0, region.Dx(), region.Dy()), oneimage.RGBA8)
+	// Offscreen work goes band by band so memory follows the region's width.
+	bandRows := max(1, min(region.Dy(), (4<<20)/region.Dx()))
+	for y := region.Min.Y; y < region.Max.Y; y += bandRows {
+		band := image.Rect(region.Min.X, y, region.Max.X, min(y+bandRows, region.Max.Y))
+		l, err := d.renderBand(width, height, band)
+		if err != nil {
+			return nil, err
+		}
+		off := (band.Min.Y - region.Min.Y) * out.Stride
+		l.toStraight8(out.Pix8[off:], out.Stride, band)
+	}
+	return out, nil
+}
+
+func (d *Document) renderBand(width, height int, band image.Rectangle) (*layer, error) {
+	r := newRenderer(d, nil)
+	r.canvas = image.Rect(0, 0, width, height)
+	l := newLayer(band)
+	if err := d.drawOnto(r, l, scaleM(float64(width)/d.w, float64(height)/d.h)); err != nil {
+		return nil, err
+	}
+	return l, nil
+}
+
+// drawOnto draws the document onto l with base mapping the document's natural
+// size (width by height user units) to device pixels.
+func (d *Document) drawOnto(r *renderer, l *layer, base mat) error {
+	vp := [2]float64{d.w, d.h}
+	root := d.root
+	st := r.resolveStyle(root, r.rootStyle())
+	if isDisplayNone(root) || !r.conditionsPass(root) {
+		return nil
+	}
+	// The root's transform works on the viewport, after the viewBox mapping,
+	// around the centre of the viewport unless transform-origin says otherwise
+	// (SVG 2 section 8.5, CSS Transforms 1).
+	m := base
+	if _, ok := root.get("transform"); ok {
+		rn := *root
+		rn.attrs = append([]attr(nil), root.attrs...)
+		if _, ok := rn.get("transform-origin"); !ok {
+			rn.attrs = append(rn.attrs, attr{"transform-origin", "50% 50%"})
+		}
+		if t, ok := r.elemTransform(&rn, &rctx{ctm: ident, st: st, vp: vp, dst: l}, st, nil); ok {
+			m = m.mul(t)
+		}
+	}
+	if d.hasVB {
+		vp = [2]float64{d.vb.w, d.vb.h}
+		m = m.mul(viewBoxTransform(d.vb, d.aspect, d.w, d.h))
+	}
+	if v, ok := root.get("background-color"); ok {
+		if bc, n, ok := parseColorPrefix(strings.TrimSpace(v)); ok && n == len(strings.TrimSpace(v)) {
+			p := premulColor(bc, 1)
+			for i := 0; i < len(l.pix); i += 4 {
+				copy(l.pix[i:i+4], p[:])
+			}
+		}
+	}
+	return r.renderRoot(root, &rctx{ctm: m, st: st, vp: vp, dst: l})
+}
+
+func (r *renderer) renderRoot(root *node, c *rctx) error {
+	return r.drawEffects(root, c, func(nc *rctx) error { return r.drawChildren(root, nc) })
+}
+
+// ---- Element dispatch ----
+
+func isGraphic(name string) bool {
+	switch name {
+	case "g", "a", "svg", "use", "switch", "path", "rect", "circle", "ellipse", "line", "polyline", "polygon", "image", "text":
+		return true
+	}
+	return false
+}
+
+func (r *renderer) languageMatches(v string) bool {
+	for _, tag := range strings.Split(v, ",") {
+		tag = strings.TrimSpace(tag)
+		if tag == "" {
+			continue
+		}
+		for _, u := range r.cfg.languages {
+			if asciiEqualFold(tag, u) {
+				return true
+			}
+			if i := strings.IndexByte(tag, '-'); i > 0 && asciiEqualFold(tag[:i], u) {
+				return true
+			}
+			if i := strings.IndexByte(u, '-'); i > 0 && asciiEqualFold(u[:i], tag) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// conditionsPass evaluates the conditional processing attributes (SVG 1.1
+// section 5.8).
+func (r *renderer) conditionsPass(n *node) bool {
+	if v, ok := n.get("systemLanguage"); ok && !r.languageMatches(v) {
+		return false
+	}
+	if v, ok := n.get("requiredExtensions"); ok && strings.TrimSpace(v) != "" || ok && v == "" {
+		return false
+	}
+	return true
+}
+
+func (r *renderer) drawChildren(n *node, c *rctx) error {
+	for _, k := range n.kids {
+		if k.isText() || k.ns != nsSVG {
+			continue
+		}
+		if err := r.renderElement(k, c); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func isDisplayNone(n *node) bool {
+	v, ok := n.get("display")
+	return ok && keyword(v) == "none"
+}
+
+// renderElement draws one element with its transform and group effects.
+func (r *renderer) renderElement(n *node, c *rctx) error {
+	if !isGraphic(n.name) || isDisplayNone(n) || !r.conditionsPass(n) {
+		return nil
+	}
+	if err := r.countInstance(); err != nil {
+		return err
+	}
+	return r.renderResolved(n, c, r.resolveStyle(n, c.st))
+}
+
+func (r *renderer) renderResolved(n *node, c *rctx, st *style) error {
+	m := c.ctm
+	if t, ok := r.elemTransform(n, c, st, nil); ok {
+		m = m.mul(t)
+	}
+	if !m.finite() || m.det() == 0 {
+		return nil
+	}
+	nc := &rctx{ctm: m, st: st, vp: c.vp, dst: c.dst}
+	return r.drawEffects(n, nc, func(cc *rctx) error { return r.drawContent(n, cc) })
+}
+
+// elemTransform is the matrix of n's transform attribute, with the
+// transform-origin and transform-box properties applied (CSS Transforms 1
+// section 6). An invalid transform is ignored.
+func (r *renderer) elemTransform(n *node, c *rctx, st *style, bb *rect) (mat, bool) {
+	return r.attrTransform(n, "transform", c, st, bb)
+}
+
+// attrTransform is elemTransform for a transform-valued attribute with another
+// name (gradientTransform, patternTransform); the node's transform-origin
+// applies to it as well.
+func (r *renderer) attrTransform(n *node, attrName string, c *rctx, st *style, bb *rect) (mat, bool) {
+	v, ok := n.get(attrName)
+	if !ok {
+		return ident, false
+	}
+	t, ok := parseTransform(v)
+	if !ok {
+		return ident, false
+	}
+	ov, ok := n.get("transform-origin")
+	if !ok {
+		return t, true
+	}
+	f := strings.Fields(keyword(ov))
+	if len(f) == 0 || len(f) > 3 {
+		return t, true
+	}
+	box := rect{0, 0, c.vp[0], c.vp[1]}
+	if tb, ok := n.get("transform-box"); ok {
+		switch keyword(tb) {
+		case "fill-box", "content-box", "stroke-box", "border-box":
+			if bb == nil {
+				if b, ok := r.nodeBBox(n, &rctx{ctm: ident, st: st, vp: c.vp, dst: c.dst}); ok {
+					box = b
+				}
+			} else {
+				box = *bb
+			}
+		}
+	}
+	axis := func(s string, horiz bool, size float64, lo float64) (float64, bool) {
+		switch s {
+		case "left", "top":
+			return lo, true
+		case "center":
+			return lo + size/2, true
+		case "right", "bottom":
+			return lo + size, true
+		}
+		l, ok := parseLength(s)
+		if !ok {
+			return 0, false
+		}
+		switch l.unit {
+		case unitPct:
+			return lo + size*l.v/100, true
+		case unitEm:
+			return lo + l.v*st.fontSize, true
+		case unitEx:
+			return lo + l.v*st.fontSize/2, true
+		}
+		return lo + l.v, true
+	}
+	// keywords may come in either order: "top left"
+	x, y := f[0], "center"
+	if len(f) >= 2 {
+		y = f[1]
+	}
+	if len(f) == 1 && (x == "top" || x == "bottom") {
+		x, y = "center", x
+	}
+	if len(f) >= 2 && (x == "top" || x == "bottom" || y == "left" || y == "right") {
+		x, y = y, x
+	}
+	ox, ok1 := axis(x, true, box.w(), box.x0)
+	oy, ok2 := axis(y, false, box.h(), box.y0)
+	if !ok1 || !ok2 {
+		return t, true
+	}
+	return translate(ox, oy).mul(t).mul(translate(-ox, -oy)), true
+}
+
+func (r *renderer) drawContent(n *node, c *rctx) error {
+	switch n.name {
+	case "g", "a":
+		return r.drawChildren(n, c)
+	case "svg":
+		return r.drawNestedSVG(n, c, nil)
+	case "use":
+		return r.drawUse(n, c)
+	case "switch":
+		for _, k := range n.kids {
+			if k.isText() || k.ns != nsSVG || !isGraphic(k.name) {
+				continue
+			}
+			if !r.conditionsPass(k) {
+				continue
+			}
+			return r.renderElement(k, c)
+		}
+		return nil
+	case "image":
+		return r.drawImage(n, c)
+	case "text":
+		return r.drawText(n, c)
+	case "path", "rect", "circle", "ellipse", "line", "polyline", "polygon":
+		return r.drawShape(n, c)
+	}
+	return nil
+}
+
+// ---- Group effects ----
+
+var blendModes = map[string]uint8{
+	"normal": blend.ModeNormal, "multiply": blend.ModeMultiply, "screen": blend.ModeScreen, "overlay": blend.ModeOverlay,
+	"darken": blend.ModeDarken, "lighten": blend.ModeLighten, "color-dodge": blend.ModeColorDodge,
+	"color-burn": blend.ModeColorBurn, "hard-light": blend.ModeHardLight, "soft-light": blend.ModeSoftLight,
+	"difference": blend.ModeDifference, "exclusion": blend.ModeExclusion, "hue": blend.ModeHue,
+	"saturation": blend.ModeSaturation, "color": blend.ModeColor, "luminosity": blend.ModeLuminosity,
+}
+
+// drawEffects runs draw, on an offscreen layer when the element has
+// opacity, a filter, a clip path, a mask, a blend mode or isolation. The
+// order is filter, clip, mask, opacity (SVG 1.1 section 14.2 and Filter
+// Effects).
+func (r *renderer) drawEffects(n *node, c *rctx, draw func(*rctx) error) error {
+	opacity := 1.0
+	if v, ok := n.get("opacity"); ok {
+		if f, ok := parseOpacity(v); ok {
+			opacity = f
+		}
+	}
+	mode := blend.ModeNormal
+	comp := blend.CompSrcOver
+	if v, ok := n.get("mix-blend-mode"); ok {
+		if m, ok := blendModes[keyword(v)]; ok {
+			mode = m
+		} else if keyword(v) == "plus-lighter" {
+			comp = blend.CompPlus
+		}
+	}
+	isolate := false
+	if v, ok := n.get("isolation"); ok && keyword(v) == "isolate" {
+		isolate = true
+	}
+	var clipNode, maskNode *node
+	if v, ok := n.get("clip-path"); ok {
+		if id, _, ok := parseURLRef(strings.TrimSpace(v)); ok && id != "" {
+			if t := r.doc.ids[id]; t != nil && t.name == "clipPath" && t.ns == nsSVG {
+				clipNode = t
+			} else if t == nil || t.name != "clipPath" {
+				clipNode = nil
+			}
+		}
+	}
+	if v, ok := n.get("mask"); ok {
+		if id, _, ok := parseURLRef(strings.TrimSpace(v)); ok && id != "" {
+			if t := r.doc.ids[id]; t != nil && t.name == "mask" && t.ns == nsSVG {
+				maskNode = t
+			}
+		}
+	}
+	fspec, fok, ferr := r.filterSpec(n, c)
+	if ferr != nil {
+		return ferr
+	}
+	if fok && fspec.invalid {
+		return nil // the element is not rendered (an unusable filter)
+	}
+	if opacity >= 1 && mode == blend.ModeNormal && comp == blend.CompSrcOver && !isolate && clipNode == nil && maskNode == nil && !fok {
+		return draw(c)
+	}
+	if opacity <= 0 && !fok {
+		return nil
+	}
+	if r.layerDepth+1 > r.lim.MaxLayerDepth {
+		return errLimit("layer depth", int64(r.layerDepth+1), int64(r.lim.MaxLayerDepth))
+	}
+	var bb rect
+	var bbOK, bbDone bool
+	getBBox := func() (rect, bool) {
+		if !bbDone {
+			bb, bbOK = r.nodeBBox(n, c)
+			bbDone = true
+		}
+		return bb, bbOK
+	}
+	lrect := c.dst.r
+	var freg *filterRegion
+	// fc is the context the content and the filter work in. With a rotating or
+	// skewing transform the filter runs in a canvas-aligned space that only has
+	// the transform's scale; the result is then mapped to the device
+	// (Filter Effects 1 section 6: the filter works in the user coordinate
+	// system's pixel grid).
+	fc := c
+	var toDev mat
+	warp := false
+	if fok && (math.Abs(c.ctm[1]) > 1e-9 || math.Abs(c.ctm[2]) > 1e-9) {
+		sc := scaleM(math.Hypot(c.ctm[0], c.ctm[1]), math.Hypot(c.ctm[2], c.ctm[3]))
+		if inv, ok := sc.invert(); ok && sc.finite() {
+			toDev = c.ctm.mul(inv)
+			warp = true
+			cp := *c
+			cp.ctm = sc
+			fc = &cp
+		}
+	}
+	if fok {
+		visible := r.canvas.Union(c.dst.r)
+		if warp {
+			if inv, ok := toDev.invert(); ok {
+				visible = r.devRect(inv, rect{float64(visible.Min.X), float64(visible.Min.Y), float64(visible.Max.X), float64(visible.Max.Y)})
+			}
+		}
+		fr, err := r.filterRegionFor(&fspec, fc, getBBox, visible)
+		if err != nil {
+			return err
+		}
+		if fr == nil {
+			return nil
+		}
+		freg = fr
+		lrect = fr.dev
+	}
+	r.layerDepth++
+	defer func() { r.layerDepth-- }()
+	l := newLayer(lrect)
+	cc := *fc
+	cc.dst = l
+	if err := draw(&cc); err != nil {
+		return err
+	}
+	if fok {
+		prevOwner := r.filterOwner
+		r.filterOwner = n
+		out, err := r.runFilters(&fspec, freg, fc, l, getBBox)
+		r.filterOwner = prevOwner
+		if err != nil {
+			return err
+		}
+		l = out
+		if warp {
+			l = warpLayer(l, toDev, c.dst.r)
+		}
+	}
+	if clipNode != nil {
+		bbox, ok := getBBox()
+		m, err := r.clipMask(clipNode, c, bbox, ok, l.r)
+		if err != nil {
+			return err
+		}
+		if m == nil {
+			return nil
+		}
+		l.multiplyMask(m)
+	}
+	if maskNode != nil {
+		bbox, ok := getBBox()
+		m, err := r.maskCoverage(maskNode, c, bbox, ok, l.r)
+		if err != nil {
+			return err
+		}
+		if m == nil {
+			return nil
+		}
+		l.multiplyMask(m)
+	}
+	compositeLayerComp(c.dst, l, float32(opacity), mode, comp)
+	return nil
+}
+
+// ---- Nested viewports, use ---
+
+// drawNestedSVG draws an svg element's content in its own viewport.
+// override carries the use element's width and height when it instantiates
+// the svg.
+func (r *renderer) drawNestedSVG(n *node, c *rctx, override *[2]float64) error {
+	if n == r.doc.root {
+		return r.drawChildren(n, c)
+	}
+	x := r.attrLen(n, "x", 'x', c.st, c.vp, 0)
+	y := r.attrLen(n, "y", 'y', c.st, c.vp, 0)
+	w := r.attrLen(n, "width", 'x', c.st, c.vp, c.vp[0])
+	h := r.attrLen(n, "height", 'y', c.st, c.vp, c.vp[1])
+	if override != nil {
+		// A use element's own width and height replace the svg's (SVG 1.1
+		// section 5.6).
+		if !math.IsNaN(override[0]) {
+			w = override[0]
+		}
+		if !math.IsNaN(override[1]) {
+			h = override[1]
+		}
+	}
+	return r.drawViewport(n, c, x, y, w, h)
+}
+
+// drawViewport establishes a viewport at x,y of size w,h and draws n's
+// children in it (SVG 1.1 section 7.7 for svg and symbol).
+func (r *renderer) drawViewport(n *node, c *rctx, x, y, w, h float64) error {
+	if !(w > 0) || !(h > 0) {
+		return nil
+	}
+	m := c.ctm
+	vp := [2]float64{w, h}
+	inner := m.mul(translate(x, y))
+	if v, ok := n.get("viewBox"); ok {
+		if vb, ok := parseViewBox(v); ok {
+			a := defaultAspect
+			if pa, ok := n.get("preserveAspectRatio"); ok {
+				a = parseAspect(pa)
+			}
+			inner = inner.mul(viewBoxTransform(vb, a, w, h))
+			vp = [2]float64{vb.w, vb.h}
+		}
+	}
+	clip := !overflowVisible(n)
+	nc := &rctx{ctm: inner, st: c.st, vp: vp, dst: c.dst}
+	if !clip {
+		return r.drawChildren(n, nc)
+	}
+	// Clip to the viewport rectangle.
+	cr := rectPath(x, y, w, h, 0, 0)
+	return r.withClipPath(c, cr, m, func(layerCtx *rctx) error {
+		lc := *nc
+		lc.dst = layerCtx.dst
+		return r.drawChildren(n, &lc)
+	})
+}
+
+// withClipPath draws into a layer and keeps only what falls inside the path
+// (in the space of m), compositing the result onto c.dst.
+func (r *renderer) withClipPath(c *rctx, p geom.Path, m mat, draw func(*rctx) error) error {
+	if r.layerDepth+1 > r.lim.MaxLayerDepth {
+		return errLimit("layer depth", int64(r.layerDepth+1), int64(r.lim.MaxLayerDepth))
+	}
+	r.layerDepth++
+	defer func() { r.layerDepth-- }()
+	l := newLayer(c.dst.r)
+	cc := *c
+	cc.dst = l
+	if err := draw(&cc); err != nil {
+		return err
+	}
+	fl, err := p.Transform(geom.Matrix(m)).Flatten(flatTol, nil)
+	if err != nil {
+		return nil
+	}
+	l.multiplyMask(coverage(l.r, &fl, raster.NonZero, true))
+	compositeLayer(c.dst, l, 1, blend.ModeNormal)
+	return nil
+}
+
+// mkContext makes the context paint a use element or a marked shape hands
+// to its content: its own paint, or the one it was handed when its paint is
+// itself a context keyword.
+func (r *renderer) mkContext(p paint, st *style, bb rect, ctm mat) *contextPaint {
+	switch p.kind {
+	case paintContextFill:
+		return st.ctxFill
+	case paintContextStroke:
+		return st.ctxStroke
+	}
+	return &contextPaint{p: p, st: st, bbox: bb, has: p.kind != paintNone, ctm: ctm}
+}
+
+func hrefOf(n *node) string {
+	if v, ok := n.get("href"); ok {
+		return v
+	}
+	v, _ := n.get("xlink:href")
+	return v
+}
+
+// lookupHref resolves "#id"; anything else is dangling (nothing is fetched).
+func (r *renderer) lookupHref(n *node) *node {
+	h := strings.TrimSpace(hrefOf(n))
+	if !strings.HasPrefix(h, "#") {
+		return nil
+	}
+	return r.doc.ids[h[1:]]
+}
+
+func isAncestor(a, n *node) bool {
+	for p := n; p != nil; p = p.parent {
+		if p == a {
+			return true
+		}
+	}
+	return false
+}
+
+// useCycles reports whether following the use elements at or below t leads
+// back to t, to n, or to an ancestor of n.
+func (r *renderer) useCycles(n, t *node) bool {
+	if r.cycCache == nil {
+		r.cycCache = map[*node]bool{}
+	}
+	if v, ok := r.cycCache[n]; ok {
+		return v
+	}
+	seen := map[*node]bool{}
+	var res bool
+	stack := []*node{t}
+	for len(stack) > 0 && !res {
+		x := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
+		if x.isText() || seen[x] {
+			continue
+		}
+		seen[x] = true
+		if isAncestor(x, n) {
+			res = true
+			break
+		}
+		if x.name == "use" {
+			if tt := r.lookupHref(x); tt != nil {
+				if isAncestor(tt, x) || isAncestor(tt, n) {
+					res = true
+					break
+				}
+				stack = append(stack, tt)
+			}
+		}
+		stack = append(stack, x.kids...)
+	}
+	r.cycCache[n] = res
+	return res
+}
+
+func (r *renderer) drawUse(n *node, c *rctx) error {
+	t := r.lookupHref(n)
+	if t == nil || t.ns != nsSVG || r.useCycles(n, t) {
+		return nil
+	}
+	x := r.attrLen(n, "x", 'x', c.st, c.vp, 0)
+	y := r.attrLen(n, "y", 'y', c.st, c.vp, 0)
+	// The use element is the context of what it instantiates.
+	var ubb rect
+	if c.st.fill.kind == paintURL || c.st.stroke.kind == paintURL {
+		ubb, _ = r.nodeBBox(n, c)
+	}
+	ust := *c.st
+	ust.ctxFill = r.mkContext(c.st.fill, c.st, ubb, c.ctm)
+	ust.ctxStroke = r.mkContext(c.st.stroke, c.st, ubb, c.ctm)
+	c = &rctx{ctm: c.ctm, st: &ust, vp: c.vp, dst: c.dst}
+	ok, err := r.pushRef(t)
+	if err != nil || !ok {
+		return err
+	}
+	defer r.popRef()
+	r.inUse++
+	defer func() { r.inUse-- }()
+	nc := &rctx{ctm: c.ctm.mul(translate(x, y)), st: c.st, vp: c.vp, dst: c.dst}
+	switch t.name {
+	case "symbol":
+		if isDisplayNone(t) {
+			return nil
+		}
+		w := r.attrLen(n, "width", 'x', c.st, c.vp, math.NaN())
+		h := r.attrLen(n, "height", 'y', c.st, c.vp, math.NaN())
+		if math.IsNaN(w) {
+			w = r.attrLen(t, "width", 'x', c.st, c.vp, c.vp[0])
+		}
+		if math.IsNaN(h) {
+			h = r.attrLen(t, "height", 'y', c.st, c.vp, c.vp[1])
+		}
+		st := r.resolveStyle(t, c.st)
+		sc := &rctx{ctm: nc.ctm, st: st, vp: c.vp, dst: c.dst}
+		return r.drawEffects(t, sc, func(cc *rctx) error {
+			// symbol's own x/y are not used; the use's translation is
+			return r.drawViewport(t, cc, 0, 0, w, h)
+		})
+	case "svg":
+		if isDisplayNone(t) || !r.conditionsPass(t) {
+			return nil
+		}
+		var ov *[2]float64
+		w := r.attrLen(n, "width", 'x', c.st, c.vp, math.NaN())
+		h := r.attrLen(n, "height", 'y', c.st, c.vp, math.NaN())
+		if !math.IsNaN(w) || !math.IsNaN(h) {
+			ov = &[2]float64{w, h}
+		}
+		st := r.resolveStyle(t, c.st)
+		sc := &rctx{ctm: nc.ctm, st: st, vp: c.vp, dst: c.dst}
+		if v, ok := t.get("transform"); ok {
+			if tm, ok := parseTransform(v); ok {
+				sc.ctm = sc.ctm.mul(tm)
+			}
+		}
+		return r.drawEffects(t, sc, func(cc *rctx) error { return r.drawNestedSVG(t, cc, ov) })
+	}
+	return r.renderElement(t, nc)
+}
+
+var _ = oneimage.ErrFormat

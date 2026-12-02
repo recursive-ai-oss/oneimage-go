@@ -66,7 +66,7 @@ func (l *layout) shapeSegment(sh *onefont.Shaper, run *onefont.Run, script *stri
 	if *script != "" {
 		opts = append(opts, onefont.WithDefaultScript(*script))
 	}
-	if err := sh.Shape(run, seg, st.face.f, opts...); err != nil {
+	if err := sh.Shape(run, seg, st.face.font(), opts...); err != nil {
 		return fmt.Errorf("%w: shaping: %v", ErrLimit, err)
 	}
 	if run.Script != "" && run.Script != "Zyyy" {
