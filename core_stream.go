@@ -110,6 +110,9 @@ func (s *Source) Bands(i int, r image.Rectangle, rows int) iter.Seq2[*Pixmap, er
 			rows = max(1, (1<<20)/(r.Dx()*4))
 		}
 		handled, err := s.rowsDirect(i, r, rows, func(b *Pixmap) error {
+			if err := s.cfg.cancelled(); err != nil {
+				return err
+			}
 			if !yield(b, nil) {
 				return errStopBands
 			}
@@ -133,6 +136,10 @@ func (s *Source) Bands(i int, r image.Rectangle, rows int) iter.Seq2[*Pixmap, er
 			return
 		}
 		for y := r.Min.Y; y < r.Max.Y; y += rows {
+			if err := s.cfg.cancelled(); err != nil {
+				yield(nil, err)
+				return
+			}
 			y1 := min(y+rows, r.Max.Y)
 			b := pixmapBand(pm, y+pm.Rect.Min.Y, y1+pm.Rect.Min.Y)
 			if r.Min.X != 0 || r.Max.X != fb.Dx() {
@@ -175,7 +182,13 @@ func (s *Source) rowsDirect(i int, r image.Rectangle, rows int, yield func(*Pixm
 	if r == image.Rect(0, 0, s.info.FrameInfo[i].Width, s.info.FrameInfo[i].Height) {
 		req.Region = image.Rectangle{}
 	}
-	return rd.DecodeRows(s.data, &req, i, rows, yield)
+	s.mu.Lock()
+	data, err := s.bytes()
+	s.mu.Unlock()
+	if err != nil {
+		return true, err
+	}
+	return rd.DecodeRows(data, &req, i, rows, yield)
 }
 
 var errStopBands = fmt.Errorf("oneimage: bands stopped")

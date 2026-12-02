@@ -1,6 +1,7 @@
 package oneimage
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"image"
@@ -286,6 +287,7 @@ func (e *SourceChangedError) Is(target error) bool {
 type EncodeOption func(*encodeConfig)
 
 type encodeConfig struct {
+	ctx    context.Context
 	limits Limits
 	reg    *Registry
 }

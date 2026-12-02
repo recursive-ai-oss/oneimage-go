@@ -47,7 +47,9 @@ func WithSourceCheck(check func() error) DecodeOption {
 // front. The compressed bytes are held in memory. A Source is safe for
 // concurrent use.
 type Source struct {
-	data   []byte
+	data   []byte // nil after Release for a Source opened on a ReaderAt
+	ra     io.ReaderAt
+	size   int64
 	format Format
 	cfg    decodeConfig
 	orient bool // apply the stored orientation to the pixels
@@ -69,6 +71,9 @@ type Source struct {
 // [WithSourceCheck].
 func Open(data []byte, opts ...DecodeOption) (*Source, error) {
 	c := newDecodeConfig(opts)
+	if err := c.cancelled(); err != nil {
+		return nil, err
+	}
 	f, err := c.pick(data)
 	if err != nil {
 		return nil, err
@@ -103,7 +108,7 @@ func Open(data []byte, opts ...DecodeOption) (*Source, error) {
 // Limits.MaxInputBytes).
 func OpenReader(r io.Reader, opts ...DecodeOption) (*Source, error) {
 	c := newDecodeConfig(opts)
-	data, err := readAll(r, c.req.Limits.MaxInputBytes)
+	data, err := readAll(c.reader(r), c.req.Limits.MaxInputBytes)
 	if err != nil {
 		return nil, err
 	}
@@ -111,9 +116,39 @@ func OpenReader(r io.Reader, opts ...DecodeOption) (*Source, error) {
 }
 
 // OpenReaderAt is Open for a random-access source of the given size, such as
-// a file the caller opened.
+// a file the caller opened. The compressed bytes are read once to open the
+// Source; [Source.Release] then drops them too, together with the decoded
+// pixels, and the next read fetches them from r again (so r must stay open
+// while the Source is used; pair it with [WithSourceCheck] to notice a file
+// that changed).
 func OpenReaderAt(r io.ReaderAt, size int64, opts ...DecodeOption) (*Source, error) {
-	return OpenReader(io.NewSectionReader(r, 0, size), opts...)
+	s, err := OpenReader(io.NewSectionReader(r, 0, size), opts...)
+	if err != nil {
+		return nil, err
+	}
+	s.ra, s.size = r, size
+	return s, nil
+}
+
+// bytes returns the compressed file, reading it again from the ReaderAt a
+// Source was opened on when [Source.Release] dropped it. A file that changed
+// or got shorter since is caught by [WithSourceCheck] or by the decoder.
+func (s *Source) bytes() ([]byte, error) {
+	if s.data != nil {
+		return s.data, nil
+	}
+	if s.ra == nil {
+		return nil, fmt.Errorf("%w: the source has no data", ErrOperation)
+	}
+	if err := s.checkSource(); err != nil {
+		return nil, err
+	}
+	data, err := readAll(io.NewSectionReader(s.ra, 0, s.size), s.cfg.req.Limits.Resolved().MaxInputBytes)
+	if err != nil {
+		return nil, err
+	}
+	s.data = data
+	return data, nil
 }
 
 // Info returns what the file declares. Width, Height, FrameInfo and
@@ -135,6 +170,9 @@ func (s *Source) Bounds() image.Rectangle {
 func (s *Source) Metadata() Metadata { return s.info.Metadata }
 
 func (s *Source) checkSource() error {
+	if err := s.cfg.cancelled(); err != nil {
+		return err
+	}
 	if s.cfg.check == nil {
 		return nil
 	}
@@ -160,7 +198,11 @@ func (s *Source) decodeUpTo(n int) error {
 	if n >= s.info.Frames {
 		c.req.FrameLimit = 0
 	}
-	img, err := decodeBytes(s.data, &c)
+	data, err := s.bytes()
+	if err != nil {
+		return err
+	}
+	img, err := decodeBytes(data, &c)
 	if err != nil {
 		return err
 	}
@@ -277,7 +319,11 @@ func (s *Source) Region(i int, r image.Rectangle) (*Pixmap, error) {
 		c := s.cfg
 		c.req.FrameLimit = i + 1
 		c.req.Region = r
-		img, err := decodeBytes(s.data, &c)
+		data, err := s.bytes()
+		if err != nil {
+			return nil, err
+		}
+		img, err := decodeBytes(data, &c)
 		if err != nil {
 			return nil, err
 		}
@@ -303,10 +349,14 @@ func (s *Source) Region(i int, r image.Rectangle) (*Pixmap, error) {
 // decoder's region is the delivered region.
 func (s *Source) noRotation() bool { return !s.orient || s.stored == 1 }
 
-// Release drops the decoded pixels; the next read decodes again. The facts
+// Release drops the decoded pixels (and, for a Source opened on a ReaderAt,
+// the compressed bytes); the next read decodes again. The facts
 // from Open stay.
 func (s *Source) Release() {
 	s.mu.Lock()
 	s.frames, s.full, s.img = nil, false, nil
+	if s.ra != nil {
+		s.data = nil
+	}
 	s.mu.Unlock()
 }

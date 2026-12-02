@@ -1,6 +1,7 @@
 package oneimage
 
 import (
+	"context"
 	"fmt"
 	"image/color"
 	"math"
@@ -150,6 +151,11 @@ func opMapFrames(img *Image, fn func(*Pixmap) (*Pixmap, error)) (*Image, error) 
 	}
 	var out *Image
 	for i, f := range img.Frames {
+		if img.ctx != nil {
+			if err := img.ctx.Err(); err != nil {
+				return nil, err
+			}
+		}
 		if f.Image == nil {
 			return nil, fmt.Errorf("%w: frame %d has no pixels", ErrOperation, i)
 		}
@@ -397,6 +403,7 @@ func ParseAxis(s string) (Axis, error) {
 
 // opConfig is what OpOption values fill in.
 type opConfig struct {
+	ctx        context.Context
 	filter     Filter
 	fit        Fit
 	anchor     Anchor
