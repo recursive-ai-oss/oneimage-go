@@ -405,6 +405,7 @@ type opConfig struct {
 	edge       Edge
 	noExpand   bool
 	limits     Limits
+	keepMeta   bool
 }
 
 // OpOption adjusts an operation built by a constructor such as [Resize] or
@@ -434,6 +435,12 @@ func WithAnchor(a Anchor) OpOption { return func(c *opConfig) { c.anchor = a } }
 // WithUpscale turns enlarging on or off for [Resize] (default on; [Thumbnail]
 // turns it off). With it off, a fit that would enlarge keeps the image size.
 func WithUpscale(on bool) OpOption { return func(c *opConfig) { c.noUpscale = !on } }
+
+// WithKeepMetadata makes [Thumbnail] keep the Exif, XMP, IPTC and text blobs
+// it drops by default (they can carry location and other private data). The
+// ICC profile is always kept, and the Exif block is corrected for the new size
+// and orientation when the image is saved.
+func WithKeepMetadata(on bool) OpOption { return func(c *opConfig) { c.keepMeta = on } }
 
 // WithLinear chooses the space resampling and interpolation work in: true
 // (the default) converts sRGB-encoded colour to linear light and back, false

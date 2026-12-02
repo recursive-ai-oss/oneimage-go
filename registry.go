@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"image"
 	"io"
+	"math"
 	"sort"
 	"sync"
 )
@@ -24,6 +25,10 @@ const (
 	// decoder rasterises at [DecodeRequest.RenderSize] (SVG, metafiles,
 	// PDF pages).
 	CapRenderSize
+	// CapRandomAccess: the decoder reads any part of a frame without decoding
+	// the rest (tiled or block-structured data), so region reads are cheap.
+	// It implies CapRegion: the core sends regions to such a decoder.
+	CapRandomAccess
 )
 
 // DecodeRequest is what a decoder is asked for. It is the low-level form of
@@ -35,10 +40,16 @@ type DecodeRequest struct {
 	// KeepIndexed asks for palette images as *image.Paletted frames instead of
 	// expanding them to a Pixmap. Decoders without palettes ignore it.
 	KeepIndexed bool
+	// FrameLimit, when positive, says the caller needs only the first n frames:
+	// a decoder may stop after them. Frames are composited, so the first n are
+	// the same either way. A decoder may ignore it and return all frames; the
+	// core drops the extra ones.
+	FrameLimit int
 	// Region, when not empty, asks for only that rectangle of the full-size
-	// image (full-size pixel coordinates, origin at the top left). The result's
-	// bounds start at (0, 0). Sent only to decoders with CapRegion; the core
-	// crops for the others.
+	// image (full-size pixel coordinates, origin at the top left; pixels of
+	// the render when RenderSize is set). The result's bounds start at
+	// (0, 0). Sent only to decoders with CapRegion or CapRandomAccess; the
+	// core crops for the others.
 	Region image.Rectangle
 	// ScaleDenominator asks for 1/n size, n of 1, 2, 4 or 8 (0 means 1). Sent
 	// only to decoders with CapScale. When a Region is also set it is in
@@ -50,8 +61,9 @@ type DecodeRequest struct {
 	RenderSize image.Point
 }
 
-// Decoder reads one format. Implementations are stateless and safe for
-// concurrent use; they treat data as hostile: no panic, no hang, every
+// Decoder reads one format. A decoder returns finished pictures (an [*Image]),
+// not rows written into a caller's sink, so there is no row order to get wrong.
+// Implementations are stateless and safe for concurrent use; they treat data as hostile: no panic, no hang, every
 // allocation within req.Limits.
 type Decoder interface {
 	// Capabilities reports the request hints the decoder honours.
@@ -133,35 +145,21 @@ func FormatNames() []string {
 	return names
 }
 
-// LookupFormat finds a registered format by name.
+// LookupFormat finds a registered format by name, ignoring ASCII case.
 func LookupFormat(name string) (Format, bool) {
 	regMu.RLock()
 	defer regMu.RUnlock()
-	for _, f := range formats {
-		if f.Name == name {
-			return f, true
-		}
-	}
-	return Format{}, false
+	return lookupIn(formats, name)
 }
 
-// FormatForExtension finds a registered format by file extension, with or
-// without the dot, compared ignoring ASCII case.
+// FormatForExtension finds a registered format by file extension, compared
+// ignoring ASCII case. ext may be the extension with or without its dot
+// ("png", ".png") or a file name or path ("dir/photo.JPG"), whose extension
+// is the part after the last dot of the last path element.
 func FormatForExtension(ext string) (Format, bool) {
-	ext = asciiLower(ext)
-	if ext != "" && ext[0] != '.' {
-		ext = "." + ext
-	}
 	regMu.RLock()
 	defer regMu.RUnlock()
-	for _, f := range formats {
-		for _, e := range f.Extensions {
-			if e == ext {
-				return f, true
-			}
-		}
-	}
-	return Format{}, false
+	return forExtensionIn(formats, ext)
 }
 
 func asciiLower(s string) string {
@@ -183,12 +181,7 @@ func Detect(head []byte) (Format, bool) {
 	}
 	regMu.RLock()
 	defer regMu.RUnlock()
-	for _, f := range formats {
-		if f.Sniff(head) {
-			return f, true
-		}
-	}
-	return Format{}, false
+	return detectIn(formats, head)
 }
 
 // DecodeOption configures [Decode], [DecodeBytes], [Identify] and
@@ -196,12 +189,19 @@ func Detect(head []byte) (Format, bool) {
 type DecodeOption func(*decodeConfig)
 
 type decodeConfig struct {
-	req    DecodeRequest
-	format string
+	req       DecodeRequest
+	format    string
+	reg       *Registry
+	limitsSet bool
+	validate  bool
+	orient    int // 0 unset, 1 on, -1 off
+	check     func() error
 }
 
 // WithLimits sets the resource limits; the default is [DefaultLimits].
-func WithLimits(l Limits) DecodeOption { return func(c *decodeConfig) { c.req.Limits = l } }
+func WithLimits(l Limits) DecodeOption {
+	return func(c *decodeConfig) { c.req.Limits, c.limitsSet = l, true }
+}
 
 // WithKeepIndexed asks for palette images as *image.Paletted.
 func WithKeepIndexed() DecodeOption { return func(c *decodeConfig) { c.req.KeepIndexed = true } }
@@ -228,6 +228,9 @@ func newDecodeConfig(opts []DecodeOption) *decodeConfig {
 	for _, o := range opts {
 		o(c)
 	}
+	if !c.limitsSet && c.reg != nil && c.reg.hasLimits {
+		c.req.Limits = c.reg.limits
+	}
 	c.req.Limits = c.req.Limits.Resolved()
 	return c
 }
@@ -240,7 +243,11 @@ func readAll(r io.Reader, max int64) ([]byte, error) {
 			buf.Grow(l.Len())
 		}
 	}
-	n, err := io.Copy(&buf, io.LimitReader(r, max+1))
+	var src io.Reader = r
+	if max < math.MaxInt64 {
+		src = io.LimitReader(r, max+1)
+	}
+	n, err := io.Copy(&buf, src)
 	if err != nil {
 		return nil, err
 	}
@@ -251,14 +258,18 @@ func readAll(r io.Reader, max int64) ([]byte, error) {
 }
 
 func (c *decodeConfig) pick(data []byte) (Format, error) {
+	lookup, detect := LookupFormat, Detect
+	if c.reg != nil {
+		lookup, detect = c.reg.Lookup, c.reg.Detect
+	}
 	if c.format != "" {
-		f, ok := LookupFormat(c.format)
+		f, ok := lookup(c.format)
 		if !ok || f.Decoder == nil {
 			return f, &UnsupportedError{Feature: "decoding " + c.format}
 		}
 		return f, nil
 	}
-	f, ok := Detect(data)
+	f, ok := detect(data)
 	if !ok {
 		return f, &FormatError{Msg: "unrecognised image format"}
 	}
@@ -270,20 +281,47 @@ func (c *decodeConfig) pick(data []byte) (Format, error) {
 
 // Decode reads an image from r in any registered format, detected from its
 // first bytes. The whole input is read into memory first, up to
-// Limits.MaxInputBytes. Animated images give every frame.
+// Limits.MaxInputBytes. Animated images give every frame. Pixels come as
+// stored; [WithAutoOrient] turns them upright (see also [Open]).
 func Decode(r io.Reader, opts ...DecodeOption) (*Image, error) {
 	c := newDecodeConfig(opts)
 	data, err := readAll(r, c.req.Limits.MaxInputBytes)
 	if err != nil {
 		return nil, err
 	}
-	return decodeBytes(data, c)
+	return decodeOriented(data, c)
 }
 
 // DecodeBytes is Decode for data already in memory; the decoder reads it
 // without copying.
 func DecodeBytes(data []byte, opts ...DecodeOption) (*Image, error) {
-	return decodeBytes(data, newDecodeConfig(opts))
+	return decodeOriented(data, newDecodeConfig(opts))
+}
+
+// decodeOriented decodes and, when the caller asked for it with
+// [WithAutoOrient], turns the pixels upright.
+func decodeOriented(data []byte, c *decodeConfig) (*Image, error) {
+	img, err := decodeBytes(data, c)
+	if err != nil || c.orient <= 0 {
+		return img, err
+	}
+	o := img.Metadata.Orientation
+	img.Metadata.Orientation = 1
+	if o <= 1 {
+		return img, nil
+	}
+	for i, f := range img.Frames {
+		pm := FromImage(f.Image)
+		if pm == nil {
+			return nil, errNoPixels()
+		}
+		q, err := Orient(pm, o)
+		if err != nil {
+			return nil, err
+		}
+		img.Frames[i].Image = q
+	}
+	return img, nil
 }
 
 func decodeBytes(data []byte, c *decodeConfig) (*Image, error) {
@@ -295,7 +333,7 @@ func decodeBytes(data []byte, c *decodeConfig) (*Image, error) {
 	req := c.req
 	req.Region = req.Region.Canon()
 	cropAfter := image.Rectangle{}
-	if !req.Region.Empty() && caps&CapRegion == 0 {
+	if !req.Region.Empty() && caps&(CapRegion|CapRandomAccess) == 0 {
 		cropAfter = req.Region
 		req.Region = image.Rectangle{}
 	}
@@ -316,8 +354,20 @@ func decodeBytes(data []byte, c *decodeConfig) (*Image, error) {
 	if err != nil {
 		return nil, err
 	}
+	if img == nil || len(img.Frames) == 0 {
+		return nil, &FormatError{Format: f.Name, Msg: "decoder returned no frames"}
+	}
 	if img.Format == "" {
 		img.Format = f.Name
+	}
+	if req.FrameLimit > 0 && len(img.Frames) > req.FrameLimit {
+		img.Frames = img.Frames[:req.FrameLimit]
+	}
+	if err := req.Limits.CheckMetadata(f.Name, img.Metadata); err != nil {
+		return nil, err
+	}
+	if img.Metadata.Orientation == 0 {
+		img.Metadata.Orientation = exifOrientation(img.Metadata.Exif)
 	}
 	if !cropAfter.Empty() {
 		return cropImage(img, cropAfter)
@@ -384,27 +434,48 @@ func identifyBytes(data []byte, c *decodeConfig) (Info, error) {
 	if info.Format == "" {
 		info.Format = f.Name
 	}
-	return info, nil
+	return normalizeInfo(info, c.req.Limits)
 }
 
 // Encode writes img in the named format. img may be any image.Image; an *Image
 // brings its frames, metadata and format details along. opts is nil for the
 // defaults or the format's options type (*[PNGOptions] for "png").
-func Encode(w io.Writer, img image.Image, format string, opts any) error {
-	f, ok := LookupFormat(format)
+//
+// Before the encoder runs, the Exif block of an *Image is corrected for the
+// image's size and orientation (see [ExifForOutput]); a block that cannot be
+// parsed is dropped rather than written with stale tags. Encoders that list
+// the pixel formats they take (see [FormatEncoder]) get frames converted to the
+// best of them.
+func Encode(w io.Writer, img image.Image, format string, opts any, eopts ...EncodeOption) error {
+	var c encodeConfig
+	for _, o := range eopts {
+		o(&c)
+	}
+	lookup := LookupFormat
+	if c.reg != nil {
+		lookup = c.reg.Lookup
+	}
+	f, ok := lookup(format)
 	if !ok || f.Encoder == nil {
 		return &UnsupportedError{Feature: "encoding " + format}
 	}
 	if img == nil {
 		return fmt.Errorf("%w: no image to encode", ErrOperation)
 	}
-	return f.Encoder.Encode(w, NewImage(img), opts)
+	prepared, err := prepareEncode(NewImage(img), f.Encoder, &c)
+	if err != nil {
+		return err
+	}
+	if le, ok := f.Encoder.(LimitedEncoder); ok {
+		return le.EncodeLimited(w, prepared, opts, c.limits.Resolved())
+	}
+	return f.Encoder.Encode(w, prepared, opts)
 }
 
 // EncodeBytes is Encode into a new byte slice.
-func EncodeBytes(img image.Image, format string, opts any) ([]byte, error) {
+func EncodeBytes(img image.Image, format string, opts any, eopts ...EncodeOption) ([]byte, error) {
 	var buf bytes.Buffer
-	if err := Encode(&buf, img, format, opts); err != nil {
+	if err := Encode(&buf, img, format, opts, eopts...); err != nil {
 		return nil, err
 	}
 	return buf.Bytes(), nil

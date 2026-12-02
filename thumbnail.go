@@ -8,8 +8,9 @@ import (
 // Thumbnail reads an image from r and returns it scaled to fit inside a
 // width-by-height box, the way [Resize] with [FitContain] does but never
 // enlarging (unless [WithUpscale](true) is passed), turned upright by its Exif
-// orientation, with the Exif and XMP blocks and text entries dropped (they can
-// carry location and other private data) and the ICC profile kept. All frames
+// orientation, with the Exif, XMP and IPTC blocks and text entries dropped (they
+// can carry location and other private data; [WithKeepMetadata] keeps them)
+// and the ICC profile kept. All frames
 // of an animation are scaled.
 //
 // A format whose decoder can decode at a reduced size (JPEG's DCT scaling) is
@@ -45,7 +46,7 @@ func Thumbnail(r io.Reader, width, height int, opts ...OpOption) (*Image, error)
 	}
 	// Stripped before any pixel work: the orientation is applied from the
 	// block and the block is then dropped.
-	o := ExifOrientation(img.Metadata.Exif)
+	o := img.Metadata.EffectiveOrientation()
 	img, err = AutoOrient().Apply(img)
 	if err != nil {
 		return nil, err
@@ -73,7 +74,9 @@ func Thumbnail(r io.Reader, width, height int, opts ...OpOption) (*Image, error)
 		cp := *img
 		out = &cp
 	}
-	out.Metadata.Exif, out.Metadata.XMP, out.Metadata.Text = nil, nil, nil
+	if !c.keepMeta {
+		out.Metadata.Exif, out.Metadata.XMP, out.Metadata.IPTC, out.Metadata.Text = nil, nil, nil, nil
+	}
 	return out, nil
 }
 

@@ -27,6 +27,12 @@ type Limits struct {
 	// MaxInputBytes bounds how much a reader is drained into memory by Decode
 	// and Identify. Default 1 GiB.
 	MaxInputBytes int64
+	// MaxFrameBytes bounds the memory of one decoded frame in bytes, checked by
+	// decoders that build a frame from a declared size (see
+	// [Limits.CheckFrameBytes]). Frames are held in memory in full, so the
+	// pixel limit alone would let a 2^28-pixel RGBA frame take a gigabyte.
+	// Default 512 MiB.
+	MaxFrameBytes int64
 }
 
 // Hard caps that apply even to [UnrestrictedLimits], so sizes always fit the
@@ -40,6 +46,15 @@ const (
 	hardMaxPixels    = 1 << 32
 )
 
+// The hard caps as exported values: no limits, not even [UnrestrictedLimits],
+// allow a side beyond HardMaxDimension or a frame of more than HardMaxPixels.
+// The library holds frames in memory rather than in tiles, so its second cap
+// is on pixels, not on a tile count.
+const (
+	HardMaxDimension = hardMaxDimension
+	HardMaxPixels    = hardMaxPixels
+)
+
 // DefaultLimits returns the limits applied when none are given.
 func DefaultLimits() Limits {
 	return Limits{
@@ -50,6 +65,7 @@ func DefaultLimits() Limits {
 		MaxMetadataBytes:  16 << 20,
 		MaxExpansionRatio: 1100,
 		MaxInputBytes:     1 << 30,
+		MaxFrameBytes:     512 << 20,
 	}
 }
 
@@ -64,6 +80,7 @@ func UnrestrictedLimits() Limits {
 		MaxMetadataBytes:  -1,
 		MaxExpansionRatio: -1,
 		MaxInputBytes:     -1,
+		MaxFrameBytes:     -1,
 	}
 }
 
@@ -114,6 +131,12 @@ func (l Limits) Resolved() Limits {
 	if l.MaxInputBytes < 0 {
 		l.MaxInputBytes = math.MaxInt64
 	}
+	if l.MaxFrameBytes == 0 {
+		l.MaxFrameBytes = d.MaxFrameBytes
+	}
+	if l.MaxFrameBytes < 0 {
+		l.MaxFrameBytes = math.MaxInt64
+	}
 	return l
 }
 
@@ -146,6 +169,18 @@ func (l Limits) CheckTotal(format string, frames, width, height int) error {
 	total := int64(frames) * int64(width) * int64(height)
 	if total > l.MaxTotalPixels || total < 0 {
 		return &LimitError{Format: format, Limit: "total pixels", Value: total, Max: l.MaxTotalPixels}
+	}
+	return nil
+}
+
+// CheckFrameBytes verifies that a frame of the given size at bytesPerPixel
+// stays within MaxFrameBytes (the receiver must be resolved) and returns a
+// [*LimitError] when it does not. Decoders call it, after CheckFrame, with the
+// pixel size of the buffer they are about to allocate.
+func (l Limits) CheckFrameBytes(format string, width, height, bytesPerPixel int) error {
+	n := int64(width) * int64(height) * int64(bytesPerPixel)
+	if n > l.MaxFrameBytes || n < 0 {
+		return &LimitError{Format: format, Limit: "frame bytes", Value: n, Max: l.MaxFrameBytes}
 	}
 	return nil
 }

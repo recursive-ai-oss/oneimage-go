@@ -109,6 +109,14 @@ type Metadata struct {
 	Exif []byte
 	// XMP is the XMP packet.
 	XMP []byte
+	// IPTC is the IPTC-NAA block (the data of Photoshop image resource 0x0404
+	// in a JPEG's APP13 segment), nil when none. Only JPEG carries it.
+	IPTC []byte
+	// Orientation is the Exif orientation of the stored pixels, 1 to 8; 0 means
+	// not stated, which reads as 1. Decoders may set it (TIFF stores it as a
+	// tag of its own); otherwise [Decode] derives it from Exif. Applying the
+	// orientation to the pixels (see [Open]) resets it to 1.
+	Orientation int
 	// Text holds textual chunks (PNG tEXt, zTXt and iTXt) in file order.
 	Text []TextEntry
 }
@@ -129,6 +137,16 @@ type TextEntry struct {
 	International bool
 }
 
+// FrameInfo is what a file declares about one frame without decoding it.
+type FrameInfo struct {
+	// Width and Height are the size of the frame's picture: the canvas for
+	// animations (frames are composited) and the entry's own size for ICO and
+	// multi-page TIFF.
+	Width, Height int
+	// Delay is how long the frame shows; zero for a still image.
+	Delay time.Duration
+}
+
 // Info is what Identify reports without decoding pixels.
 type Info struct {
 	// Format is the detected format name.
@@ -145,6 +163,13 @@ type Info struct {
 	HasAlpha bool
 	// HasICC, HasExif and HasXMP report which metadata blobs are present.
 	HasICC, HasExif, HasXMP bool
+	// Metadata holds the blobs themselves when the decoder's Identify read
+	// them; [Identify] fills the rest from the Has flags it cannot see.
+	Metadata Metadata
+	// FrameInfo lists every frame's size and delay in file order. When a
+	// decoder leaves it empty, [Identify] reports Frames frames of the canvas
+	// size with no delay.
+	FrameInfo []FrameInfo
 	// Details holds the format's own facts (a *[PNGInfo] for PNG).
 	Details any
 }
