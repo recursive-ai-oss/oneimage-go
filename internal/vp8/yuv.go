@@ -18,38 +18,41 @@ func yuvToRGB(y, u, v int) (r, g, b byte) {
 func (f *Frame) ToRGB(dst []byte, stride, channels int) {
 	w, h := f.Width, f.Height
 	cw, ch := (w+1)>>1, (h+1)>>1
-	ur := make([]byte, w)
-	vr := make([]byte, w)
-	for y := 0; y < h; y++ {
-		cy := y >> 1
-		ny := cy + 1
-		if y&1 == 0 {
-			ny = cy - 1
-		}
-		if ny < 0 {
-			ny = 0
-		}
-		if ny >= ch {
-			ny = ch - 1
-		}
-		upsampleRow(ur, f.U[cy*f.UVStride:cy*f.UVStride+cw], f.U[ny*f.UVStride:ny*f.UVStride+cw])
-		upsampleRow(vr, f.V[cy*f.UVStride:cy*f.UVStride+cw], f.V[ny*f.UVStride:ny*f.UVStride+cw])
-		yrow := f.Y[y*f.YStride : y*f.YStride+w]
-		out := dst[y*stride:]
-		if channels == 4 {
-			out = out[:4*w]
-			for x, yv := range yrow {
-				r, g, b := yuvToRGB(int(yv), int(ur[x]), int(vr[x]))
-				out[4*x], out[4*x+1], out[4*x+2], out[4*x+3] = r, g, b, 255
+	// Rows read the planes and write their own output, so bands run side by side.
+	parallelRows(h, w*h, func(y0, y1 int) {
+		ur := make([]byte, w)
+		vr := make([]byte, w)
+		for y := y0; y < y1; y++ {
+			cy := y >> 1
+			ny := cy + 1
+			if y&1 == 0 {
+				ny = cy - 1
 			}
-		} else {
-			out = out[:3*w]
-			for x, yv := range yrow {
-				r, g, b := yuvToRGB(int(yv), int(ur[x]), int(vr[x]))
-				out[3*x], out[3*x+1], out[3*x+2] = r, g, b
+			if ny < 0 {
+				ny = 0
+			}
+			if ny >= ch {
+				ny = ch - 1
+			}
+			upsampleRow(ur, f.U[cy*f.UVStride:cy*f.UVStride+cw], f.U[ny*f.UVStride:ny*f.UVStride+cw])
+			upsampleRow(vr, f.V[cy*f.UVStride:cy*f.UVStride+cw], f.V[ny*f.UVStride:ny*f.UVStride+cw])
+			yrow := f.Y[y*f.YStride : y*f.YStride+w]
+			out := dst[y*stride:]
+			if channels == 4 {
+				out = out[:4*w]
+				for x, yv := range yrow {
+					r, g, b := yuvToRGB(int(yv), int(ur[x]), int(vr[x]))
+					out[4*x], out[4*x+1], out[4*x+2], out[4*x+3] = r, g, b, 255
+				}
+			} else {
+				out = out[:3*w]
+				for x, yv := range yrow {
+					r, g, b := yuvToRGB(int(yv), int(ur[x]), int(vr[x]))
+					out[3*x], out[3*x+1], out[3*x+2] = r, g, b
+				}
 			}
 		}
-	}
+	})
 }
 
 // upsampleRow expands one chroma row to full width, mixing the near row with

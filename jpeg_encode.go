@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"runtime"
 )
 
 // The JPEG encoder: baseline and progressive Huffman coding of T.81 Annex F
@@ -148,6 +149,7 @@ type jpegEnc struct {
 	// Huffman state.
 	dc, ac  [4]jpegEncHuff
 	count   bool
+	raw     bool          // bytes are kept unstuffed, to be joined to another stream
 	freq    [8][257]int64 // [0..3] DC tables, [4..7] AC tables
 	acc     uint64
 	nb      uint
@@ -234,37 +236,39 @@ func (e *jpegEnc) samples(pm *Pixmap) ([][]uint8, error) {
 	for i := range planes {
 		planes[i] = make([]uint8, w*h)
 	}
-	for y := 0; y < h; y++ {
-		o := y * pm.Stride
-		if pm.Pix8 != nil {
-			row := pm.Pix8[o : o+w*ch]
-			switch nc {
-			case 1:
-				for x := 0; x < w; x++ {
-					planes[0][y*w+x] = row[x*ch]
-				}
-			case 3:
-				p0, p1, p2 := planes[0][y*w:y*w+w], planes[1][y*w:y*w+w], planes[2][y*w:y*w+w]
-				for x := 0; x < w; x++ {
-					px := row[x*ch : x*ch+3 : x*ch+3]
-					p0[x], p1[x], p2[x] = px[0], px[1], px[2]
-				}
-			default:
-				for x := 0; x < w; x++ {
-					for c := 0; c < nc; c++ {
-						planes[c][y*w+x] = row[x*ch+c]
+	parallelRows(h, int64(w)*int64(h)*int64(nc), func(y0, y1 int) {
+		for y := y0; y < y1; y++ {
+			o := y * pm.Stride
+			if pm.Pix8 != nil {
+				row := pm.Pix8[o : o+w*ch]
+				switch nc {
+				case 1:
+					for x := 0; x < w; x++ {
+						planes[0][y*w+x] = row[x*ch]
+					}
+				case 3:
+					p0, p1, p2 := planes[0][y*w:y*w+w], planes[1][y*w:y*w+w], planes[2][y*w:y*w+w]
+					for x := 0; x < w; x++ {
+						px := row[x*ch : x*ch+3 : x*ch+3]
+						p0[x], p1[x], p2[x] = px[0], px[1], px[2]
+					}
+				default:
+					for x := 0; x < w; x++ {
+						for c := 0; c < nc; c++ {
+							planes[c][y*w+x] = row[x*ch+c]
+						}
 					}
 				}
+				continue
 			}
-			continue
-		}
-		row := pm.Pix16[o : o+w*ch]
-		for x := 0; x < w; x++ {
-			for c := 0; c < nc; c++ {
-				planes[c][y*w+x] = uint8((uint32(row[x*ch+c]) + 128) / 257)
+			row := pm.Pix16[o : o+w*ch]
+			for x := 0; x < w; x++ {
+				for c := 0; c < nc; c++ {
+					planes[c][y*w+x] = uint8((uint32(row[x*ch+c]) + 128) / 257)
+				}
 			}
 		}
-	}
+	})
 	return planes, nil
 }
 
@@ -328,12 +332,16 @@ func (e *jpegEnc) transform(planes [][]uint8) {
 	w, h := e.width, e.height
 	if e.n == 3 {
 		r, g, b := planes[0], planes[1], planes[2]
-		for i := range r {
-			R, G, B := int32(r[i]), int32(g[i]), int32(b[i])
-			r[i] = uint8((19595*R + 38470*G + 7471*B + 32768) >> 16)
-			g[i] = uint8((-11059*R - 21709*G + 32768*B + 128<<16 + 32767) >> 16)
-			b[i] = uint8((32768*R - 27439*G - 5329*B + 128<<16 + 32767) >> 16)
-		}
+		parallelRows(len(r), int64(len(r))*3, func(lo, hi int) {
+			r, g, b := r[lo:hi], g[lo:hi:hi], b[lo:hi:hi]
+			g, b = g[:len(r)], b[:len(r)]
+			for i := range r {
+				R, G, B := int32(r[i]), int32(g[i]), int32(b[i])
+				r[i] = uint8((19595*R + 38470*G + 7471*B + 32768) >> 16)
+				g[i] = uint8((-11059*R - 21709*G + 32768*B + 128<<16 + 32767) >> 16)
+				b[i] = uint8((32768*R - 27439*G - 5329*B + 128<<16 + 32767) >> 16)
+			}
+		})
 	}
 	if e.n == 4 {
 		// CMYK is stored inverted (255 is no ink), as Adobe writes it.
@@ -343,7 +351,6 @@ func (e *jpegEnc) transform(planes [][]uint8) {
 			}
 		}
 	}
-	var blk [64]int32
 	for ci := 0; ci < e.n; ci++ {
 		c := &e.comps[ci]
 		pw, ph := c.pbw*8, c.pbh*8
@@ -362,26 +369,29 @@ func (e *jpegEnc) transform(planes [][]uint8) {
 			recip[i] = (1<<40 + d - 1) / d
 			half[i] = int32(d / 2)
 		}
-		for by := 0; by < c.pbh; by++ {
-			for bx := 0; bx < c.pbw; bx++ {
-				for r := 0; r < 8; r++ {
-					row := plane[(by*8+r)*pw+bx*8:][:8]
-					for k := 0; k < 8; k++ {
-						blk[r*8+k] = int32(row[k]) - 128
+		parallelRows(c.pbh, int64(c.pbh)*int64(c.pbw)*64, func(lo, hi int) {
+			var blk [64]int32
+			for by := lo; by < hi; by++ {
+				for bx := 0; bx < c.pbw; bx++ {
+					for r := 0; r < 8; r++ {
+						row := plane[(by*8+r)*pw+bx*8:][:8]
+						for k := 0; k < 8; k++ {
+							blk[r*8+k] = int32(row[k]) - 128
+						}
 					}
-				}
-				jpegFDCT(&blk)
-				out := c.coef[(by*c.pbw+bx)*64:][:64]
-				for i := 0; i < 64; i++ {
-					v := blk[i]
-					if v < 0 {
-						out[i] = int16(-(int64(-v+half[i]) * recip[i] >> 40))
-					} else {
-						out[i] = int16(int64(v+half[i]) * recip[i] >> 40)
+					jpegFDCT(&blk)
+					out := c.coef[(by*c.pbw+bx)*64:][:64]
+					for i := 0; i < 64; i++ {
+						v := blk[i]
+						if v < 0 {
+							out[i] = int16(-(int64(-v+half[i]) * recip[i] >> 40))
+						} else {
+							out[i] = int16(int64(v+half[i]) * recip[i] >> 40)
+						}
 					}
 				}
 			}
-		}
+		})
 	}
 }
 
@@ -390,7 +400,18 @@ func (e *jpegEnc) transform(planes [][]uint8) {
 // open) and writes it, padded to pw by ph by replicating the last column and
 // row, into dst.
 func downsample(dst []uint8, pw, ph int, src []uint8, w, h int, c *jpegEncComp) {
-	for y := 0; y < c.ch; y++ {
+	parallelRows(c.ch, int64(c.ch)*int64(pw), func(y0, y1 int) {
+		downsampleRows(dst, pw, src, w, h, c, y0, y1)
+	})
+	for y := c.ch; y < ph; y++ {
+		copy(dst[y*pw:y*pw+pw], dst[(c.ch-1)*pw:c.ch*pw])
+	}
+}
+
+// downsampleRows does rows y0 to y1 of downsample (each row depends only on
+// the source).
+func downsampleRows(dst []uint8, pw int, src []uint8, w, h int, c *jpegEncComp, y0, y1 int) {
+	for y := y0; y < y1; y++ {
 		d := dst[y*pw : y*pw+pw]
 		switch {
 		case c.subH == 1 && c.subV == 1:
@@ -425,9 +446,6 @@ func downsample(dst []uint8, pw, ph int, src []uint8, w, h int, c *jpegEncComp) 
 		for x := c.cw; x < pw; x++ {
 			d[x] = d[c.cw-1]
 		}
-	}
-	for y := c.ch; y < ph; y++ {
-		copy(dst[y*pw:y*pw+pw], dst[(c.ch-1)*pw:c.ch*pw])
 	}
 }
 
@@ -653,6 +671,9 @@ func (e *jpegEnc) scanData(s jpegScanSpec) {
 		c := &e.comps[s.comps[0]]
 		mcuW, mcuH = c.bw, c.bh
 	}
+	if e.scanDataParallel(s, single, mcuW, mcuH) {
+		return
+	}
 	rst := 0
 	total := mcuW * mcuH
 	for mcu := 0; mcu < total; mcu++ {
@@ -713,7 +734,7 @@ func (e *jpegEnc) putBits(v uint32, n uint) {
 	for e.nb >= 8 {
 		b := byte(e.acc >> (e.nb - 8))
 		e.out = append(e.out, b)
-		if b == 0xFF {
+		if b == 0xFF && !e.raw {
 			e.out = append(e.out, 0) // byte stuffing, T.81 B.1.1.5
 		}
 		e.nb -= 8
@@ -915,4 +936,68 @@ func (e *jpegEnc) blockACRefine(c *jpegEncComp, blk []int16, ss, se, al int) {
 			e.flushEOBRun()
 		}
 	}
+}
+
+// scanDataParallel codes a sequential scan without restart markers in bands
+// of MCU rows on several goroutines and joins the bit streams, which gives
+// exactly the bytes of the serial coder. A band's Huffman codes depend only
+// on its coefficients and the DC value just before it, which is known from
+// the coefficients of the row above. It reports whether it handled the scan.
+func (e *jpegEnc) scanDataParallel(s jpegScanSpec, single bool, mcuW, mcuH int) bool {
+	if e.opts.Progressive || e.restart > 0 || single || mcuH < 8 {
+		return false
+	}
+	workers := min(runtime.GOMAXPROCS(0), mcuH/4)
+	if workers < 2 || mcuW*mcuH < 1024 {
+		return false
+	}
+	segs := make([]*jpegEnc, workers)
+	resizeParallel(workers, workers, func(lo, hi int) {
+		for i := lo; i < hi; i++ {
+			r0, r1 := mcuH*i/workers, mcuH*(i+1)/workers
+			se := *e
+			se.out, se.acc, se.nb, se.raw = nil, 0, 0, true
+			se.freq = [8][257]int64{}
+			for _, ci := range s.comps {
+				c := &se.comps[ci]
+				c.pred = 0
+				if r0 > 0 {
+					// The last block of the previous MCU row in scan order.
+					by, bx := r0*c.v-1, mcuW*c.h-1
+					c.pred = int(c.coef[(by*c.pbw+bx)*64])
+				}
+			}
+			for my := r0; my < r1; my++ {
+				for mx := 0; mx < mcuW; mx++ {
+					for _, ci := range s.comps {
+						c := &se.comps[ci]
+						for v := 0; v < c.v; v++ {
+							for h := 0; h < c.h; h++ {
+								bx, by := mx*c.h+h, my*c.v+v
+								se.block(s, c, c.coef[(by*c.pbw+bx)*64:][:64])
+							}
+						}
+					}
+				}
+			}
+			segs[i] = &se
+		}
+	})
+	for _, se := range segs {
+		if e.count {
+			for t := range e.freq {
+				for k, v := range se.freq[t] {
+					e.freq[t][k] += v
+				}
+			}
+			continue
+		}
+		for _, b := range se.out {
+			e.putBits(uint32(b), 8)
+		}
+		e.putBits(uint32(se.acc), se.nb)
+	}
+	e.flushEOBRun()
+	e.flushBits()
+	return true
 }

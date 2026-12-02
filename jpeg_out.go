@@ -91,66 +91,70 @@ func jpegOutput[T jpegSample](d *jpegDec, cs jpegColor, planes [4][]T, dst []T, 
 	n := len(d.comps)
 	x0, x1 := d.region.Min.X, d.region.Max.X
 	rw := x1 - x0
-	var rows [4][]T
-	for i := 0; i < n; i++ {
-		rows[i] = make([]T, rw, rw+1) // one spare: upsampling writes whole pairs
-	}
-	tmp := make([]int32, rw/2+4+d.comps[0].cw)
 	fancy := d.scale < 8
 	center := int32(1) << (bits - 1)
 	maxv := int32(1)<<bits - 1
 	inverted := d.adobe
-	for y := d.region.Min.Y; y < d.region.Max.Y; y++ {
+	// Output rows only read the planes, so bands of rows run side by side.
+	rh := d.region.Dy()
+	parallelRows(rh, int64(rh)*int64(rw)*int64(n), func(lo, hi int) {
+		var rows [4][]T
 		for i := 0; i < n; i++ {
-			c := &d.comps[i]
-			jpegUpRow(c, planes[i], y, x0, x1, rows[i], tmp, fancy)
+			rows[i] = make([]T, rw, rw+1) // one spare: upsampling writes whole pairs
 		}
-		out := dst[(y-d.region.Min.Y)*stride : (y-d.region.Min.Y)*stride+rw*outChannels(cs)]
-		switch cs {
-		case jcGray:
-			if bits == 8 {
-				copy(out, rows[0])
-			} else {
-				for x, v := range rows[0] {
-					out[x] = T(uint32(v)<<4 | uint32(v)>>8)
+		tmp := make([]int32, rw/2+4+d.comps[0].cw)
+		for y := d.region.Min.Y + lo; y < d.region.Min.Y+hi; y++ {
+			for i := 0; i < n; i++ {
+				c := &d.comps[i]
+				jpegUpRow(c, planes[i], y, x0, x1, rows[i], tmp, fancy)
+			}
+			out := dst[(y-d.region.Min.Y)*stride : (y-d.region.Min.Y)*stride+rw*outChannels(cs)]
+			switch cs {
+			case jcGray:
+				if bits == 8 {
+					copy(out, rows[0])
+				} else {
+					for x, v := range rows[0] {
+						out[x] = T(uint32(v)<<4 | uint32(v)>>8)
+					}
+				}
+			case jcRGB:
+				if bits == 8 {
+					interleave3(any(out).([]uint8), any(rows[0]).([]uint8), any(rows[1]).([]uint8), any(rows[2]).([]uint8))
+					continue
+				}
+				for x := 0; x < rw; x++ {
+					r, g, b := int32(rows[0][x]), int32(rows[1][x]), int32(rows[2][x])
+					out[3*x], out[3*x+1], out[3*x+2] = T(widen(r, bits)), T(widen(g, bits)), T(widen(b, bits))
+				}
+			case jcYCbCr:
+				if bits == 8 {
+					ycc8Row(any(out).([]uint8), any(rows[0]).([]uint8), any(rows[1]).([]uint8), any(rows[2]).([]uint8))
+					continue
+				}
+				for x := 0; x < rw; x++ {
+					r, g, b := yccToRGB(int32(rows[0][x]), int32(rows[1][x])-center, int32(rows[2][x])-center, maxv)
+					out[3*x], out[3*x+1], out[3*x+2] = T(widen(r, bits)), T(widen(g, bits)), T(widen(b, bits))
+				}
+			case jcCMYK:
+				for x := 0; x < rw; x++ {
+					c, m, yy, k := int32(rows[0][x]), int32(rows[1][x]), int32(rows[2][x]), int32(rows[3][x])
+					if inverted {
+						c, m, yy, k = 255-c, 255-m, 255-yy, 255-k
+					}
+					out[4*x], out[4*x+1], out[4*x+2], out[4*x+3] = T(c), T(m), T(yy), T(k)
+				}
+			case jcYCCK:
+				// Y, Cb, Cr give the inverted C, M, Y as 255 minus RGB, so the
+				// ink amounts are R, G and B themselves.
+				for x := 0; x < rw; x++ {
+					r, g, b := yccToRGB(int32(rows[0][x]), int32(rows[1][x])-center, int32(rows[2][x])-center, maxv)
+					k := 255 - int32(rows[3][x])
+					out[4*x], out[4*x+1], out[4*x+2], out[4*x+3] = T(r), T(g), T(b), T(k)
 				}
 			}
-		case jcRGB:
-			if bits == 8 {
-				interleave3(any(out).([]uint8), any(rows[0]).([]uint8), any(rows[1]).([]uint8), any(rows[2]).([]uint8))
-				continue
-			}
-			for x := 0; x < rw; x++ {
-				r, g, b := int32(rows[0][x]), int32(rows[1][x]), int32(rows[2][x])
-				out[3*x], out[3*x+1], out[3*x+2] = T(widen(r, bits)), T(widen(g, bits)), T(widen(b, bits))
-			}
-		case jcYCbCr:
-			if bits == 8 {
-				ycc8Row(any(out).([]uint8), any(rows[0]).([]uint8), any(rows[1]).([]uint8), any(rows[2]).([]uint8))
-				continue
-			}
-			for x := 0; x < rw; x++ {
-				r, g, b := yccToRGB(int32(rows[0][x]), int32(rows[1][x])-center, int32(rows[2][x])-center, maxv)
-				out[3*x], out[3*x+1], out[3*x+2] = T(widen(r, bits)), T(widen(g, bits)), T(widen(b, bits))
-			}
-		case jcCMYK:
-			for x := 0; x < rw; x++ {
-				c, m, yy, k := int32(rows[0][x]), int32(rows[1][x]), int32(rows[2][x]), int32(rows[3][x])
-				if inverted {
-					c, m, yy, k = 255-c, 255-m, 255-yy, 255-k
-				}
-				out[4*x], out[4*x+1], out[4*x+2], out[4*x+3] = T(c), T(m), T(yy), T(k)
-			}
-		case jcYCCK:
-			// Y, Cb, Cr give the inverted C, M, Y as 255 minus RGB, so the
-			// ink amounts are R, G and B themselves.
-			for x := 0; x < rw; x++ {
-				r, g, b := yccToRGB(int32(rows[0][x]), int32(rows[1][x])-center, int32(rows[2][x])-center, maxv)
-				k := 255 - int32(rows[3][x])
-				out[4*x], out[4*x+1], out[4*x+2], out[4*x+3] = T(r), T(g), T(b), T(k)
-			}
 		}
-	}
+	})
 }
 
 func outChannels(cs jpegColor) int {

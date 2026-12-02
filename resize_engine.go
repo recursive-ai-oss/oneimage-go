@@ -1,6 +1,7 @@
 package oneimage
 
 import (
+	"encoding/binary"
 	"image"
 	"math"
 	"sync"
@@ -103,6 +104,13 @@ func resizeStraight(p *Pixmap) (*Pixmap, bool, error) {
 	g := f
 	if g.Alpha == AlphaPremultiplied {
 		g.Alpha = AlphaStraight
+	}
+	if f.Sample == Uint8 && f.Alpha == AlphaPremultiplied && opaque8(p) {
+		// Straight and premultiplied bytes are equal when alpha is 255
+		// everywhere, so the same samples serve under the straight label.
+		v := *p
+		v.Format = g
+		return &v, true, nil
 	}
 	if g.Sample == Float16 {
 		g.Sample = Float32
@@ -341,6 +349,43 @@ func resizeHRow(dst, src []float32, t *resample.Table, nc int) {
 func resizeBoxRow(dst, src []float32, f, nc int) {
 	n := len(src) / nc
 	m := len(dst) / nc
+	// Each channel sums its samples in order, whatever the layout, so the
+	// unrolled forms give the same bits as the general loop.
+	switch nc {
+	case 4:
+		for o := 0; o < m; o++ {
+			lo, hi := o*f, min(o*f+f, n)
+			inv := 1 / float32(hi-lo)
+			var a0, a1, a2, a3 float32
+			s := src[lo*4 : hi*4]
+			for i := 0; i+4 <= len(s); i += 4 {
+				q := (*[4]float32)(s[i : i+4])
+				a0 += q[0]
+				a1 += q[1]
+				a2 += q[2]
+				a3 += q[3]
+			}
+			d := dst[o*4 : o*4+4 : o*4+4]
+			d[0], d[1], d[2], d[3] = a0*inv, a1*inv, a2*inv, a3*inv
+		}
+		return
+	case 3:
+		for o := 0; o < m; o++ {
+			lo, hi := o*f, min(o*f+f, n)
+			inv := 1 / float32(hi-lo)
+			var a0, a1, a2 float32
+			s := src[lo*3 : hi*3]
+			for i := 0; i+3 <= len(s); i += 3 {
+				q := s[i : i+3 : i+3]
+				a0 += q[0]
+				a1 += q[1]
+				a2 += q[2]
+			}
+			d := dst[o*3 : o*3+3 : o*3+3]
+			d[0], d[1], d[2] = a0*inv, a1*inv, a2*inv
+		}
+		return
+	}
 	for o := 0; o < m; o++ {
 		lo, hi := o*f, o*f+f
 		if hi > n {
@@ -600,4 +645,43 @@ func resizeSeparable(src *Pixmap, nw, nh int, hf, vf resample.Filter, s resizeSp
 		}
 	})
 	return out
+}
+
+// opaque8 reports whether every pixel of an 8-bit pixmap with alpha has alpha
+// 255.
+func opaque8(p *Pixmap) bool {
+	nc := p.Format.Channels()
+	w := p.Rect.Dx()
+	for y := 0; y < p.Rect.Dy(); y++ {
+		row := p.Pix8[y*p.Stride : y*p.Stride+w*nc]
+		if nc == 4 {
+			if !opaqueRGBA(row) {
+				return false
+			}
+			continue
+		}
+		for i := nc - 1; i < len(row); i += nc {
+			if row[i] != 255 {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// opaqueRGBA reports whether every fourth byte of row, from the fourth, is
+// 255. Two pixels are tested per 64-bit load.
+func opaqueRGBA(row []byte) bool {
+	i := 0
+	for ; i+8 <= len(row); i += 8 {
+		if binary.LittleEndian.Uint64(row[i:])&0xFF000000FF000000 != 0xFF000000FF000000 {
+			return false
+		}
+	}
+	for ; i+4 <= len(row); i += 4 {
+		if row[i+3] != 255 {
+			return false
+		}
+	}
+	return true
 }

@@ -66,8 +66,8 @@ func reverseBits(v uint32, n uint) uint32 {
 }
 
 // build constructs the table from code lengths. Over-subscribed codes are
-// rejected; incomplete codes are accepted only when they hold at most one
-// symbol, as RFC 1951 3.2.7 allows for a single distance code.
+// rejected; incomplete codes are accepted only when they hold one symbol of
+// one bit, as RFC 1951 3.2.7 allows for a single distance code.
 func (h *huffTable) build(lengths []uint8, pbits uint) error {
 	var count [maxCodeLen + 1]int
 	maxLen := 0
@@ -98,7 +98,7 @@ func (h *huffTable) build(lengths []uint8, pbits uint) error {
 			return ErrCorrupt
 		}
 	}
-	if left > 0 && nsym > 1 {
+	if left > 0 && (nsym > 1 || maxLen != 1) {
 		return ErrCorrupt
 	}
 	if uint(maxLen) < pbits {

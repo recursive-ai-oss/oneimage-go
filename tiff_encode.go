@@ -157,6 +157,26 @@ func (tiffEncoder) Encode(w io.Writer, img *Image, opts any) error {
 		for _, fr := range img.Frames {
 			if pm, ok := fr.Image.(*Pixmap); ok {
 				n += int64(pm.Rect.Dx()) * int64(pm.Rect.Dy()) * int64(pm.Format.Channels()*pm.Format.BitDepth()/8)
+			} else if fr.Image != nil {
+				b := fr.Image.Bounds()
+				n += int64(b.Dx()) * int64(b.Dy()) * 4
+			}
+		}
+		if o.Compression == TIFFCompressionNone {
+			n = 0 // eight-bit strips are written from the pixel slice itself
+			for _, fr := range img.Frames {
+				switch m := fr.Image.(type) {
+				case *image.RGBA, *image.NRGBA, *image.Gray, *image.CMYK:
+				case *Pixmap:
+					if m.Pix8 == nil {
+						n += int64(m.Rect.Dx()) * int64(m.Rect.Dy()) * int64(m.Format.Channels()*m.Format.BitDepth()/8)
+					}
+				default:
+					if fr.Image != nil {
+						b := fr.Image.Bounds()
+						n += int64(b.Dx()) * int64(b.Dy()) * 8
+					}
+				}
 			}
 		}
 		e.buf = make([]byte, 0, min(n, 1<<28)+4096)
@@ -206,10 +226,22 @@ func (tiffEncoder) Encode(w io.Writer, img *Image, opts any) error {
 		e.putOffset(patch, off)
 		patch = next
 	}
-	if !o.BigTIFF && len(e.buf) > math.MaxUint32 {
-		return &LimitError{Format: tiffName, Limit: "classic TIFF file size (use BigTIFF)", Value: int64(len(e.buf)), Max: math.MaxUint32}
+	if !o.BigTIFF && e.pos() > math.MaxUint32 {
+		return &LimitError{Format: tiffName, Limit: "classic TIFF file size (use BigTIFF)", Value: int64(e.pos()), Max: math.MaxUint32}
 	}
-	_, err := w.Write(e.buf)
+	done := 0
+	for _, sg := range e.segs {
+		if sg.at > done {
+			if _, err := w.Write(e.buf[done:sg.at]); err != nil {
+				return err
+			}
+			done = sg.at
+		}
+		if _, err := w.Write(sg.data); err != nil {
+			return err
+		}
+	}
+	_, err := w.Write(e.buf[done:])
 	return err
 }
 
@@ -223,8 +255,20 @@ type tiffWriter struct {
 	o   TIFFOptions
 	bo  tiffOrder
 	buf []byte
-	zw  *flate.Writer
+	// segs are pixel runs written straight from the caller's slice instead of
+	// being copied into buf: each goes out just before buf[at:]. ext is their
+	// total length, so a file offset is len(buf)+ext.
+	segs []tiffSeg
+	ext  int
 }
+
+type tiffSeg struct {
+	at   int
+	data []byte
+}
+
+// pos is the file offset of the next byte to be written.
+func (e *tiffWriter) pos() int { return len(e.buf) + e.ext }
 
 func (e *tiffWriter) hdr(version int) []byte {
 	b := make([]byte, 4)
@@ -312,50 +356,78 @@ func (e *tiffWriter) page(p *tiffOut, first bool, md *Metadata) (ifdOff, nextAt 
 	nStrips := (p.h + rps - 1) / rps
 	offs := make([]int, nStrips)
 	cnts := make([]int, nStrips)
-	raw := make([]byte, 0, bytesPerRow*rps)
-	var tmp []byte
-	for s := 0; s < nStrips; s++ {
-		y0 := s * rps
-		rows := min(rps, p.h-y0)
-		raw = raw[:0]
-		for y := y0; y < y0+rows; y++ {
-			raw = e.appendRow(raw, p, y, pred)
-		}
-		var data []byte
-		switch o.Compression {
-		case TIFFCompressionNone:
-			data = raw
-		case TIFFCompressionPackBits:
-			tmp = tmp[:0]
-			for y := 0; y < rows; y++ {
-				tmp = tiffPackBitsRow(tmp, raw[y*bytesPerRow:(y+1)*bytesPerRow])
-			}
-			data = tmp
-		case TIFFCompressionLZW:
-			tmp, err = lzw.Append(tmp[:0], raw, lzw.Config{LitWidth: 8, Order: lzw.MSB, EarlyChange: true})
-			if err != nil {
-				return 0, 0, err
-			}
-			data = tmp
-		case TIFFCompressionDeflate:
-			var bb bytes.Buffer
-			if e.zw == nil {
-				e.zw = flate.NewZlibWriter(&bb, o.DeflateLevel)
+	if o.Compression == TIFFCompressionNone {
+		// Eight-bit rows that are contiguous in the source are written from it
+		// as they are; anything else is converted into the file buffer.
+		direct := p.bps == 8 && p.stride == bytesPerRow
+		for s := 0; s < nStrips; s++ {
+			y0 := s * rps
+			y1 := min(y0+rps, p.h)
+			offs[s] = e.pos()
+			if direct {
+				data := p.pix8[y0*p.stride : y0*p.stride+(y1-y0)*bytesPerRow : y0*p.stride+(y1-y0)*bytesPerRow]
+				e.segs = append(e.segs, tiffSeg{len(e.buf), data})
+				e.ext += len(data)
 			} else {
-				e.zw.Reset(&bb, o.DeflateLevel, true)
+				for y := y0; y < y1; y++ {
+					e.buf = e.appendRow(e.buf, p, y, pred)
+				}
 			}
-			if _, err = e.zw.Write(raw); err == nil {
-				err = e.zw.Close()
+			cnts[s] = e.pos() - offs[s]
+			if e.pos()&1 != 0 {
+				e.buf = append(e.buf, 0)
 			}
-			if err != nil {
-				return 0, 0, err
-			}
-			data = bb.Bytes()
 		}
-		offs[s], cnts[s] = len(e.buf), len(data)
-		e.buf = append(e.buf, data...)
-		if len(e.buf)&1 != 0 {
-			e.buf = append(e.buf, 0)
+	} else {
+		// Strips are separate compressed streams, so they compress side by
+		// side and are laid out in strip order afterwards.
+		datas := make([][]byte, nStrips)
+		errs := make([]error, nStrips)
+		parallelRows(nStrips, int64(p.h)*int64(bytesPerRow)*8, func(lo, hi int) {
+			raw := make([]byte, 0, bytesPerRow*rps)
+			var tmp []byte
+			var zw *flate.Writer
+			var bb bytes.Buffer
+			for s := lo; s < hi; s++ {
+				y0 := s * rps
+				rows := min(rps, p.h-y0)
+				raw = raw[:0]
+				for y := y0; y < y0+rows; y++ {
+					raw = e.appendRow(raw, p, y, pred)
+				}
+				switch o.Compression {
+				case TIFFCompressionPackBits:
+					tmp = tmp[:0]
+					for y := 0; y < rows; y++ {
+						tmp = tiffPackBitsRow(tmp, raw[y*bytesPerRow:(y+1)*bytesPerRow])
+					}
+					datas[s] = append([]byte(nil), tmp...)
+				case TIFFCompressionLZW:
+					tmp, errs[s] = lzw.Append(tmp[:0], raw, lzw.Config{LitWidth: 8, Order: lzw.MSB, EarlyChange: true})
+					datas[s] = append([]byte(nil), tmp...)
+				case TIFFCompressionDeflate:
+					bb.Reset()
+					if zw == nil {
+						zw = flate.NewZlibWriter(&bb, o.DeflateLevel)
+					} else {
+						zw.Reset(&bb, o.DeflateLevel, true)
+					}
+					if _, errs[s] = zw.Write(raw); errs[s] == nil {
+						errs[s] = zw.Close()
+					}
+					datas[s] = append([]byte(nil), bb.Bytes()...)
+				}
+			}
+		})
+		for s, data := range datas {
+			if errs[s] != nil {
+				return 0, 0, errs[s]
+			}
+			offs[s], cnts[s] = e.pos(), len(data)
+			e.buf = append(e.buf, data...)
+			if e.pos()&1 != 0 {
+				e.buf = append(e.buf, 0)
+			}
 		}
 	}
 
@@ -425,10 +497,11 @@ func (e *tiffWriter) writeIFD(tags []tiffTag) (off, nextAt int, err error) {
 	if big {
 		inline, entSize = 8, 20
 	}
-	if len(e.buf)&1 != 0 {
+	if e.pos()&1 != 0 {
 		e.buf = append(e.buf, 0)
 	}
 	off = len(e.buf)
+	fileOff := e.pos()
 	head := 2
 	if big {
 		head = 8
@@ -455,20 +528,20 @@ func (e *tiffWriter) writeIFD(tags []tiffTag) (off, nextAt int, err error) {
 			copy(e.buf[vf:vf+inline], t.val)
 			continue
 		}
-		if len(e.buf)&1 != 0 {
+		if e.pos()&1 != 0 {
 			e.buf = append(e.buf, 0)
 		}
 		if big {
-			e.bo.PutUint64(e.buf[vf:], uint64(len(e.buf)))
+			e.bo.PutUint64(e.buf[vf:], uint64(e.pos()))
 		} else {
-			if len(e.buf) > math.MaxUint32 {
-				return 0, 0, &LimitError{Format: tiffName, Limit: "classic TIFF file size (use BigTIFF)", Value: int64(len(e.buf)), Max: math.MaxUint32}
+			if e.pos() > math.MaxUint32 {
+				return 0, 0, &LimitError{Format: tiffName, Limit: "classic TIFF file size (use BigTIFF)", Value: int64(e.pos()), Max: math.MaxUint32}
 			}
-			e.bo.PutUint32(e.buf[vf:], uint32(len(e.buf)))
+			e.bo.PutUint32(e.buf[vf:], uint32(e.pos()))
 		}
 		e.buf = append(e.buf, t.val...)
 	}
-	return off, nextAt, nil
+	return fileOff, nextAt, nil
 }
 
 // appendRow appends the file bytes of row y, with the predictor applied.
