@@ -340,6 +340,11 @@ func (r *renderer) faceList(ts *textStyle, size float64) []*text.Font {
 	for _, name := range ts.families {
 		addName(name, 0)
 	}
+	// A list none of whose families exists falls back to the default family,
+	// serif (CSS Fonts 3 section 3.1), before the configured fallbacks.
+	if len(out) == 0 {
+		addName("serif", 0)
+	}
 	for _, name := range r.cfg.fallback {
 		addName(name, 0)
 	}
