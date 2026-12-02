@@ -282,7 +282,12 @@ func Pixel(dst, src *[4]float64, mode, comp uint8, opacity float64) {
 // lengths, four values per pixel). The result is premultiplied.
 func Row(dst, src []float32, mode, comp uint8, opacity float32) {
 	n := min(len(dst), len(src)) / 4
+	// A source with no alpha leaves the backdrop alone under these operators.
+	keep := comp == CompSrcOver || comp == CompDestOver || comp == CompDest || comp == CompSrcAtop || comp == CompPlus
 	for i := 0; i < n; i++ {
+		if keep && !(src[4*i+3]*opacity > 0) {
+			continue
+		}
 		d, s := unpremul(dst[4*i:4*i+4]), unpremul(src[4*i:4*i+4])
 		Pixel(&d, &s, mode, comp, float64(opacity))
 		dst[4*i], dst[4*i+1], dst[4*i+2], dst[4*i+3] = float32(d[0]*d[3]), float32(d[1]*d[3]), float32(d[2]*d[3]), float32(d[3])
