@@ -745,6 +745,10 @@ func applyDecl(n *node, d cssDecl) {
 		n.set("marker-end", d.value)
 		return
 	}
+	if d.name == "font" {
+		expandFontShorthand(n, d.value)
+		return
+	}
 	n.set(d.name, d.value)
 }
 
@@ -787,6 +791,8 @@ func applyStyles(root *node, lim *Limits) error {
 		// section 3.2) and are dropped before the cascade adds the real ones.
 		n.del("isolation")
 		n.del("mix-blend-mode")
+		// font-kerning is a CSS property only, not a presentation attribute.
+		n.del("font-kerning")
 		var cands []*cssRule
 		if len(sh.rules) > 0 {
 			cands = append(cands, sh.any...)

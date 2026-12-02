@@ -17,16 +17,33 @@ type textStyle struct {
 	anchor     int // 0 start, 1 middle, 2 end
 	letterSp   float64
 	wordSp     float64
+	letterPct  float64 // percent of the viewport width
+	wordPct    float64
 	rtl        bool
 	vertical   bool
 	dominant   string
 	noKerning  bool
 	upright    bool // glyph-orientation / text-orientation: upright
 	xmlPreserv bool
+	noAA       bool    // text-rendering: optimizeSpeed draws without anti-aliasing
+	stretch    float64 // font-stretch as a percentage of normal width
+	oblique    float64 // slant of an oblique font-style in degrees; 0 for none
+	noOptical  bool    // font-optical-sizing: none
+	variations []text.Variation
+	// features are the OpenType features asked for by font-variant,
+	// font-feature-settings and font-kerning, in the order they apply.
+	features []text.Feature
+	// the per-property parts, so a later declaration replaces only its own
+	capsFeats, ligaFeats, numFeats, posFeats, setFeats []text.Feature
 }
 
+// letterSpacing and wordSpacing are the spacing in user units, a percentage
+// being of the viewport width.
+func (t *textStyle) letterSpacing(vp [2]float64) float64 { return t.letterSp + t.letterPct/100*vp[0] }
+func (t *textStyle) wordSpacing(vp [2]float64) float64   { return t.wordSp + t.wordPct/100*vp[0] }
+
 func defaultTextStyle() textStyle {
-	return textStyle{families: []string{"serif"}, weight: 400}
+	return textStyle{families: []string{"serif"}, weight: 400, stretch: 100}
 }
 
 // splitFamilies reads a font-family list: comma separated names, optionally quoted.
@@ -57,9 +74,25 @@ func (r *renderer) resolveTextStyle(n *node, parent *style, s *style) {
 		case "bold":
 			t.weight = 700
 		case "bolder":
-			t.weight = min(900, t.weight+300)
+			// CSS Fonts 4 section 2.2: relative to the inherited weight.
+			switch w := t.weight; {
+			case w < 350:
+				t.weight = 400
+			case w < 550:
+				t.weight = 700
+			default:
+				t.weight = 900
+			}
 		case "lighter":
-			t.weight = max(100, t.weight-300)
+			switch w := t.weight; {
+			case w < 100:
+			case w < 550:
+				t.weight = 100
+			case w < 750:
+				t.weight = 400
+			default:
+				t.weight = 700
+			}
 		case "normal":
 			t.weight = 400
 		default:
@@ -69,13 +102,22 @@ func (r *renderer) resolveTextStyle(n *node, parent *style, s *style) {
 		}
 	}
 	if v, ok := n.get("font-style"); ok {
-		switch keyword(v) {
-		case "italic", "oblique":
-			t.italic = true
-		case "normal":
-			t.italic = false
+		switch k := keyword(v); {
+		case k == "italic":
+			t.italic, t.oblique = true, 0
+		case k == "normal":
+			t.italic, t.oblique = false, 0
+		case k == "oblique" || strings.HasPrefix(k, "oblique "):
+			// CSS Fonts 4 section 2.3: oblique takes an optional angle, 14deg by default.
+			t.italic, t.oblique = true, 14
+			if f := strings.Fields(k); len(f) == 2 {
+				if a, ok := parseAngle(f[1]); ok && a >= -90 && a <= 90 {
+					t.oblique = a
+				}
+			}
 		}
 	}
+	r.resolveTextVariations(n, t)
 	if v, ok := n.get("text-anchor"); ok {
 		switch keyword(v) {
 		case "start":
@@ -86,12 +128,16 @@ func (r *renderer) resolveTextStyle(n *node, parent *style, s *style) {
 			t.anchor = 2
 		}
 	}
-	spacing := func(name string, dst *float64) {
+	spacing := func(name string, dst, pct *float64) {
 		if v, ok := n.get(name); ok {
 			if keyword(v) == "normal" {
-				*dst = 0
-			} else if l, ok := parseLength(v); ok && l.unit != unitPct {
+				*dst, *pct = 0, 0
+			} else if l, ok := parseLength(v); ok {
+				// A percentage is of the viewport width, resolved at layout.
+				*dst, *pct = 0, 0
 				switch l.unit {
+				case unitPct:
+					*pct = l.v
 				case unitEm:
 					*dst = l.v * s.fontSize
 				case unitEx:
@@ -102,12 +148,25 @@ func (r *renderer) resolveTextStyle(n *node, parent *style, s *style) {
 			}
 		}
 	}
-	spacing("letter-spacing", &t.letterSp)
-	spacing("word-spacing", &t.wordSp)
+	spacing("letter-spacing", &t.letterSp, &t.letterPct)
+	spacing("word-spacing", &t.wordSp, &t.wordPct)
+	if v, ok := n.get("kerning"); ok {
+		// SVG 1.1 section 10.7: kerning="0" turns pair kerning off.
+		if l, ok := parseLength(v); ok && l.v == 0 {
+			t.noKerning = true
+		}
+	}
 	if v, ok := n.get("direction"); ok {
 		t.rtl = keyword(v) == "rtl"
 	}
-	if v, ok := n.get("writing-mode"); ok {
+	// writing-mode applies to the text element only (SVG 1.1 section 10.7.2).
+	wmv, wmok := "", false
+	if n.name == "text" {
+		for e := n; e != nil && !wmok; e = e.parent {
+			wmv, wmok = e.get("writing-mode")
+		}
+	}
+	if v, ok := wmv, wmok; ok {
 		switch keyword(v) {
 		case "tb", "tb-rl", "vertical-rl", "vertical-lr":
 			t.vertical = true
@@ -117,11 +176,19 @@ func (r *renderer) resolveTextStyle(n *node, parent *style, s *style) {
 		}
 	}
 	if v, ok := n.get("dominant-baseline"); ok {
-		t.dominant = keyword(v)
+		// inherit and no-change keep the parent's baseline.
+		if k := keyword(v); k != "inherit" && k != "no-change" {
+			t.dominant = k
+		}
 	}
 	if v, ok := n.get("font-kerning"); ok {
 		t.noKerning = keyword(v) == "none"
 	}
+	// text-rendering on a tspan is ignored: it is the text element's property.
+	if v, ok := n.get("text-rendering"); ok && keyword(v) != "inherit" && n.name != "tspan" {
+		t.noAA = keyword(v) == "optimizespeed"
+	}
+	r.resolveTextFeatures(n, t)
 	if v, ok := n.get("text-orientation"); ok {
 		t.upright = keyword(v) == "upright"
 	}
@@ -141,16 +208,20 @@ type faceEnt struct {
 // fontSet is the fonts of a document, loaded once on first use.
 type fontSet struct {
 	byName map[string][]faceEnt
+	names  []string // family names in load order
 	first  []faceEnt
 }
 
 type fontHolder struct {
-	once sync.Once
-	fs   *fontSet
+	once    sync.Once
+	fs      *fontSet
+	mu      sync.Mutex
+	designs map[fontKey]*text.Font
 }
 
 func (c *config) fontSet() *fontSet {
 	c.fh.once.Do(func() {
+		c.fh.designs = map[fontKey]*text.Font{}
 		fs := &fontSet{byName: map[string][]faceEnt{}}
 		// Every font file gets a collection of its own: faces of one family
 		// that differ only in weight would otherwise share a style slot.
@@ -168,6 +239,9 @@ func (c *config) fontSet() *fontSet {
 					}
 					e := faceEnt{fam: f, style: st, weight: fo.Weight(), italic: fo.IsItalic()}
 					k := asciiLower(f.Name())
+					if len(fs.byName[k]) == 0 {
+						fs.names = append(fs.names, k)
+					}
 					fs.byName[k] = append(fs.byName[k], e)
 					fs.first = append(fs.first, e)
 				}
@@ -206,6 +280,38 @@ func pickFace(faces []faceEnt, weight int, italic bool) faceEnt {
 	return best
 }
 
+// variableFont sets a variable font to the design the style asks for. The
+// designs are kept: a document uses a handful, and every glyph asks again.
+func (r *renderer) variableFont(fo *text.Font, ts *textStyle, size float64) *text.Font {
+	axes := fo.Axes()
+	if len(axes) == 0 {
+		return fo
+	}
+	vars := ts.designFor(axes, size)
+	key := fontKey{fo.Family(), fo.Style(), size, variationKey(vars)}
+	r.cfg.fh.mu.Lock()
+	defer r.cfg.fh.mu.Unlock()
+	if v, ok := r.cfg.fh.designs[key]; ok {
+		return v
+	}
+	vf, err := fo.WithVariations(vars...)
+	if err != nil {
+		vf = fo
+	}
+	if len(r.cfg.fh.designs) >= 256 {
+		clear(r.cfg.fh.designs)
+	}
+	r.cfg.fh.designs[key] = vf
+	return vf
+}
+
+type fontKey struct {
+	fam  *text.FontFamily
+	st   text.FontStyle
+	size float64
+	vars string
+}
+
 // faceList returns the faces to try for a style at a size, in order: the
 // document's families, then the fallback families, then any loaded font.
 func (r *renderer) faceList(ts *textStyle, size float64) []*text.Font {
@@ -228,14 +334,24 @@ func (r *renderer) faceList(ts *textStyle, size float64) []*text.Font {
 		seen[k] = true
 		e := pickFace(faces, ts.weight, ts.italic)
 		if fo, err := e.fam.Font(size, e.style); err == nil {
-			out = append(out, fo)
+			out = append(out, r.variableFont(fo, ts, size))
 		}
 	}
 	for _, name := range ts.families {
 		addName(name, 0)
 	}
+	// A list none of whose families exists falls back to the default family,
+	// serif (CSS Fonts 3 section 3.1), before the configured fallbacks.
+	if len(out) == 0 {
+		addName("serif", 0)
+	}
 	for _, name := range r.cfg.fallback {
 		addName(name, 0)
+	}
+	// Last resort for characters no listed family has: every other loaded
+	// family in load order.
+	for _, k := range fs.names {
+		addName(k, 3)
 	}
 	if len(out) == 0 && len(fs.first) > 0 {
 		e := fs.first[0]
@@ -248,15 +364,14 @@ func (r *renderer) faceList(ts *textStyle, size float64) []*text.Font {
 
 // tchar is one character of a text element with the style it is drawn in.
 type tchar struct {
-	r        rune
-	st       *style
-	el       *node
-	x, y     float64 // absolute position, NaN when none
-	dx, dy   float64
-	rot      float64 // degrees; NaN when unset
-	path     *node   // textPath element it sits in
-	hidden   bool
-	startRun bool // begins a new text chunk
+	r      rune
+	st     *style
+	el     *node
+	x, y   float64 // absolute position, NaN when none
+	dx, dy float64
+	rot    float64 // degrees; NaN when unset
+	path   *node   // textPath element it sits in
+	hidden bool
 }
 
 // glyphGroup is the outline of consecutive glyphs sharing a style.
@@ -270,6 +385,11 @@ type textLayout struct {
 	groups []glyphGroup
 	bbox   rect
 	has    bool
+	// cells are the em boxes of the clusters: the text's own bounding box
+	// runs over the whole line height, not just the ink.
+	cells geom.Path
+	// colour are the clusters drawn from colour glyph data.
+	colour []colourGlyph
 }
 
 func (g *glyphGroup) add(p geom.Path) {
@@ -284,7 +404,6 @@ type textCollector struct {
 	vp     [2]float64
 	lastSp bool // the last collected character was a collapsible space
 	err    error
-	depth  int
 }
 
 type listSpec struct {
@@ -292,8 +411,9 @@ type listSpec struct {
 	start, end int
 }
 
-func (r *renderer) collectText(n *node, st *style, vp [2]float64) ([]tchar, error) {
+func (r *renderer) collectText(n *node, st *style, vp [2]float64) ([]tchar, map[*node]*style, error) {
 	tc := &textCollector{r: r, vp: vp, lastSp: true}
+	styles := map[*node]*style{n: st}
 	var specs []listSpec
 	type frame struct {
 		n     *node
@@ -332,9 +452,10 @@ func (r *renderer) collectText(n *node, st *style, vp [2]float64) ([]tchar, erro
 			if k.name == "textPath" {
 				p = k
 			}
+			styles[k] = ks
 			stack = append(stack, frame{n: k, st: ks, path: p})
 		case "tref":
-			if t := r.lookupHref(k); t != nil && t.ns == nsSVG {
+			if t := r.lookupHref(k); t != nil && t.ns == nsSVG && svgElementNames[t.name] {
 				ks := r.resolveStyle(k, f.st)
 				start := len(tc.chars)
 				tc.addText(t.textContent(), ks, k, f.path)
@@ -342,7 +463,7 @@ func (r *renderer) collectText(n *node, st *style, vp [2]float64) ([]tchar, erro
 			}
 		}
 		if tc.err != nil {
-			return nil, tc.err
+			return nil, nil, tc.err
 		}
 	}
 	// A trailing collapsible space is removed.
@@ -350,10 +471,11 @@ func (r *renderer) collectText(n *node, st *style, vp [2]float64) ([]tchar, erro
 		tc.chars = tc.chars[:len(tc.chars)-1]
 	}
 	// Position lists: outer elements first, inner ones override.
-	for _, sp := range specs {
-		r.applyLists(tc.chars, sp, st, vp)
+	// (specs close inner elements first, so walk them backwards).
+	for i := len(specs) - 1; i >= 0; i-- {
+		r.applyLists(tc.chars, specs[i], st, vp)
 	}
-	return tc.chars, tc.err
+	return tc.chars, styles, tc.err
 }
 
 func (tc *textCollector) addText(s string, st *style, el *node, path *node) {
@@ -371,7 +493,9 @@ func (tc *textCollector) addText(s string, st *style, el *node, path *node) {
 			}
 			tc.lastSp = true
 		} else {
-			tc.lastSp = false
+			// A preserved space still counts as the previous space for the
+			// collapsing of the default-space text that follows.
+			tc.lastSp = ch == ' '
 		}
 		tc.r.cfg.budget.textChars++
 		if tc.r.cfg.budget.textChars > int64(tc.r.lim.MaxTextCharacters) {
@@ -458,30 +582,59 @@ type placed struct {
 	hasOut   bool
 	x, y     float64 // pen position, filled by layout
 	rot      float64
-	skip     bool
 	vertical bool
 	sideways bool
 	xs       float64 // horizontal glyph scale from textLength; 0 means 1
 	extra    float64 // advance added by textLength with lengthAdjust=spacing
+	frame    mat     // the glyph's own frame in user space, set when it is emitted
+	font     *text.Font
+	upX, upY float64 // origin of an upright glyph in its column
+	gids     []uint32
+	str      string // the cluster's characters
+}
+
+// sameFont reports whether two fonts are the same face at the same size, so
+// text in both shapes as one run (ligatures and kerning reach across the
+// boundary of two tspans).
+func sameFont(a, b *text.Font) bool {
+	if a == b {
+		return true
+	}
+	return a != nil && b != nil && a.Family() == b.Family() && a.Style() == b.Style() && a.Size() == b.Size()
+}
+
+// sameShaping reports whether two styles ask for the same shaping.
+func sameShaping(a, b *textStyle) bool {
+	if a.noKerning != b.noKerning || variationKey(a.variations) != variationKey(b.variations) || a.weight != b.weight || a.stretch != b.stretch || a.italic != b.italic || a.oblique != b.oblique || a.letterSp != b.letterSp || a.letterPct != b.letterPct || len(a.features) != len(b.features) {
+		return false
+	}
+	for i := range a.features {
+		if a.features[i] != b.features[i] {
+			return false
+		}
+	}
+	return true
+}
+
+// uprightChar reports whether a character of vertical text stands upright.
+func uprightChar(c *tchar) bool {
+	return c.st.textProps.upright || text.IsUpright(c.r)
 }
 
 func isSpaceRune(r rune) bool { return r == ' ' || r == 0xA0 }
 
 // layoutText lays the characters out in the user space of the text element.
 func (r *renderer) layoutText(n *node, st *style, vp [2]float64) (*textLayout, error) {
-	chars, err := r.collectText(n, st, vp)
+	chars, styles, err := r.collectText(n, st, vp)
 	if err != nil || len(chars) == 0 {
 		return nil, err
 	}
-	// Chunks start at characters with an absolute position along the writing axis.
+	// A chunk starts at every character with an absolute x or y position
+	// (SVG 1.1 section 10.5) and wherever the text path changes.
 	var chunks [][2]int
 	startI := 0
 	for i := range chars {
-		vert := chars[i].st.textProps.vertical
-		abs := !math.IsNaN(chars[i].x)
-		if vert {
-			abs = !math.IsNaN(chars[i].y)
-		}
+		abs := !math.IsNaN(chars[i].x) || !math.IsNaN(chars[i].y)
 		if i > startI && (abs || chars[i].path != chars[i-1].path) {
 			chunks = append(chunks, [2]int{startI, i})
 			startI = i
@@ -504,57 +657,63 @@ func (r *renderer) layoutText(n *node, st *style, vp [2]float64) (*textLayout, e
 		if err != nil {
 			return nil, err
 		}
-		r.adjustTextLength(items, cs, vert)
-		// The current text position moves with every cluster; dx and dy shift it
-		// for good (SVG 1.1 section 10.5).
-		cx, cy := curX, curY
-		pen0 := cx
+		r.adjustTextLength(items, cs, vert, vp)
+		// The current text position moves with every cluster; dx and dy shift
+		// it for good (SVG 1.1 section 10.5). The first character's offset
+		// moves the chunk's origin, so it stays with the chunk when
+		// reordering puts another character first.
+		cx, cy := curX+cs[0].dx, curY+cs[0].dy
+		o0 := cx
 		if vert {
-			pen0 = cy
+			o0 = cy
 		}
+		lo, hi := math.Inf(1), math.Inf(-1)
 		for i := range items {
 			it := &items[i]
 			c := &cs[it.ch]
 			ts := &c.st.textProps
-			if !math.IsNaN(c.x) {
-				cx = c.x
+			if it.ch != 0 {
+				cx += c.dx
+				cy += c.dy
 			}
-			if !math.IsNaN(c.y) {
-				cy = c.y
-			}
-			cx += c.dx
-			cy += c.dy
 			it.x, it.y = cx, cy
 			it.rot = c.rot
-			a := it.adv + ts.letterSp + it.extra
+			a := it.adv + ts.letterSpacing(vp) + it.extra
 			if isSpaceRune(c.r) {
-				a += ts.wordSp
+				a += ts.wordSpacing(vp)
 			}
+			p := cx
+			if vert {
+				p = cy
+			}
+			lo, hi = math.Min(lo, p), math.Max(hi, p+it.adv+it.extra)
 			if vert {
 				cy += a
 			} else {
 				cx += a
 			}
 		}
-		pen := cx - pen0
-		if vert {
-			pen = cy - pen0
-		}
-		curX, curY = cx, cy
-		// text-anchor on the chunk
+		// text-anchor moves the chunk by its extent: from the leftmost glyph
+		// start to the rightmost glyph end, the spacing after the last
+		// cluster not counted. So a chunk whose later characters reach back
+		// past its origin starts at the anchor with its leftmost glyph, as the
+		// reference renders show.
 		shift := 0.0
-		switch cs[0].st.textProps.anchor {
-		case 1:
-			shift = -pen / 2
-		case 2:
-			shift = -pen
-		}
-		if cs[0].st.textProps.rtl && !vert {
-			// start and end swap for right to left text
+		if len(items) > 0 {
 			switch cs[0].st.textProps.anchor {
 			case 0:
-				shift = 0
+				shift = o0 - lo
+			case 1:
+				shift = o0 - (lo+hi)/2
+			case 2:
+				shift = o0 - hi
 			}
+		}
+		pen := hi - o0
+		if vert {
+			curX, curY = cx, cy+shift
+		} else {
+			curX, curY = cx+shift, cy
 		}
 		if cs[0].path != nil {
 			ps := r.pathSampler(cs[0].path, pathCache)
@@ -570,7 +729,10 @@ func (r *renderer) layoutText(n *node, st *style, vp [2]float64) (*textLayout, e
 				r.emitGlyph(lay, it, cs, geom.Matrix{1, 0, 0, 1, it.x, it.y})
 			}
 		}
-		r.emitDecorations(lay, items, cs, shift, vert)
+		r.emitDecorations(lay, items, cs, styles, vert)
+	}
+	if x0, y0, x1, y1, ok := lay.cells.Bounds(); ok {
+		lay.bbox, lay.has = rect{x0, y0, x1, y1}, true
 	}
 	return lay, nil
 }
@@ -599,9 +761,13 @@ func (r *renderer) shapeChunk(cs []tchar) ([]placed, error) {
 		if levels == nil {
 			return 0
 		}
-		off := offs[i]
-		if off < len(levels) {
-			return levels[off]
+		// BidiLevels gives one level per character, not per byte. A
+		// character that rule X9 removes (0xFF) takes its neighbour's level,
+		// so a joiner stays in the run it joins.
+		for ; i >= 0; i-- {
+			if i < len(levels) && levels[i] != 0xFF {
+				return levels[i]
+			}
 		}
 		return 0
 	}
@@ -611,6 +777,10 @@ func (r *renderer) shapeChunk(cs []tchar) ([]placed, error) {
 		font  *text.Font
 		level uint8
 		items []placed
+		// upright marks a run of vertical text whose characters stand
+		// upright in the column; the others lie sideways and shape as
+		// horizontal text, kerning included (CSS Writing Modes 3, 5.1).
+		upright bool
 	}
 	var runs []*run
 	faceCache := map[*style][]*text.Font{}
@@ -640,10 +810,11 @@ func (r *renderer) shapeChunk(cs []tchar) ([]placed, error) {
 		f := fontOf(i)
 		j := i + 1
 		lv := charLevel(i)
-		for j < len(cs) && fontOf(j) == f && cs[j].st == cs[i].st && charLevel(j) == lv {
+		up := vert && uprightChar(&cs[i])
+		for j < len(cs) && sameFont(fontOf(j), f) && sameShaping(&cs[j].st.textProps, &cs[i].st.textProps) && charLevel(j) == lv && (!vert || uprightChar(&cs[j]) == up) {
 			j++
 		}
-		runs = append(runs, &run{a: i, b: j, font: f, level: lv})
+		runs = append(runs, &run{a: i, b: j, font: f, level: lv, upright: up})
 		i = j
 	}
 	for _, rn := range runs {
@@ -652,7 +823,7 @@ func (r *renderer) shapeChunk(cs []tchar) ([]placed, error) {
 			continue
 		}
 		ts := &cs[rn.a].st.textProps
-		so := text.ShapeOptions{Vertical: vert}
+		so := text.ShapeOptions{Vertical: vert && rn.upright, Features: ts.features}
 		if ts.noKerning {
 			so.Kerning = text.KerningNone
 		}
@@ -668,11 +839,12 @@ func (r *renderer) shapeChunk(cs []tchar) ([]placed, error) {
 			for ci < rn.b && offs[ci+1] <= byteOff {
 				ci++
 			}
-			p := placed{ch: ci, adv: c.Advance, vertical: vert}
+			p := placed{ch: ci, adv: c.Advance, vertical: vert, font: rn.font, gids: c.GlyphIDs(), str: sub[c.Start : c.Start+c.Length]}
 			if vert {
 				p.adv = c.Advance
-				if ts.upright || text.IsUpright(cs[ci].r) {
+				if rn.upright {
 					p.adv = c.VerticalAdvance
+					p.upX, p.upY = c.UprightOrigin()
 					if o, err := c.UprightOutline(); err == nil {
 						p.outline, p.hasOut = glyphPath(o)
 					}
@@ -684,6 +856,32 @@ func (r *renderer) shapeChunk(cs []tchar) ([]placed, error) {
 				p.outline, p.hasOut = glyphPath(o)
 			}
 			rn.items = append(rn.items, p)
+		}
+	}
+	// Pair kerning reaches across the boundary of two runs in different
+	// fonts: the last cluster of the earlier run takes the pair's adjustment
+	// as its own font gives it.
+	if !vert {
+		for k := 0; k+1 < len(runs); k++ {
+			a, b := runs[k], runs[k+1]
+			if a.font == nil || b.font == nil || len(a.items) == 0 || a.level != b.level || a.level%2 == 1 {
+				continue
+			}
+			ts := &cs[a.a].st.textProps
+			if ts.noKerning || cs[a.b-1].r == ' ' || cs[b.a].r == ' ' {
+				continue
+			}
+			last := &a.items[len(a.items)-1]
+			if last.ch != a.b-1 {
+				continue
+			}
+			pair := string(cs[a.b-1].r) + string(cs[b.a].r)
+			two, err1 := text.ShapeRun(pair, a.font, false, text.ShapeOptions{Features: ts.features})
+			one, err2 := text.ShapeRun(string(cs[a.b-1].r), a.font, false, text.ShapeOptions{Features: ts.features})
+			if err1 != nil || err2 != nil || len(two) != 2 || len(one) != 1 {
+				continue
+			}
+			last.adv += two[0].Advance - one[0].Advance
 		}
 	}
 	// visual order of the runs by level (reverse odd-level sequences)
@@ -753,8 +951,16 @@ func (r *renderer) baselineShift(c *tchar, f *text.Font) float64 {
 		asc, desc := float64(m.Ascender)/u*size, float64(m.Descender)/u*size
 		base := ""
 		if c.el != nil {
-			if v, ok := c.el.get("alignment-baseline"); ok {
-				base = keyword(v)
+			// alignment-baseline is not inherited, except by an explicit inherit.
+			for e := c.el; e != nil; e = e.parent {
+				v, ok := e.get("alignment-baseline")
+				if !ok {
+					break
+				}
+				if base = keyword(v); base != "inherit" {
+					break
+				}
+				base = ""
 			}
 		}
 		if base == "" || base == "auto" || base == "baseline" {
@@ -778,46 +984,89 @@ func (r *renderer) baselineShift(c *tchar, f *text.Font) float64 {
 	return shift
 }
 
+// vertMid is how far the middle of a font's line box lies above the baseline.
+func vertMid(f *text.Font, size float64) float64 {
+	if f == nil {
+		return 0
+	}
+	fm := f.Metrics()
+	return float64(fm.Ascender+fm.Descender) / float64(max(fm.UnitsPerEm, 1)) * size / 2
+}
+
 func (r *renderer) emitGlyph(lay *textLayout, it *placed, cs []tchar, m geom.Matrix) {
 	c := &cs[it.ch]
-	if !it.hasOut || len(it.outline.Verbs) == 0 {
-		return
-	}
-	fl := r.faceList(&c.st.textProps, math.Max(c.st.fontSize, 0.001))
-	var f *text.Font
-	if len(fl) > 0 {
-		f = fl[0]
+	f := it.font
+	if f == nil {
+		if fl := r.faceList(&c.st.textProps, math.Max(c.st.fontSize, 0.001)); len(fl) > 0 {
+			f = fl[0]
+		}
 	}
 	vert := it.vertical
+	// plain is the glyph's frame without the textLength stretch: decorations
+	// follow it, and their length is the (already stretched) advance.
+	plain := mat(m)
+	mm := plain
 	if it.xs != 0 && it.xs != 1 {
-		m = geom.Matrix(mat(m).mul(scaleM(it.xs, 1)))
+		mm = mm.mul(scaleM(it.xs, 1))
 	}
-	// the glyph's own transform: rotation about the pen, then the move
-	mm := mat(m)
 	shiftY := r.baselineShift(c, f)
 	if vert {
-		// upright glyphs hang from the pen with their centre on the line
 		if it.sideways {
 			// Sideways glyphs turn clockwise; the line box is centred on the pen's x.
-			mid := 0.0
-			if f != nil {
-				fm := f.Metrics()
-				mid = float64(fm.Ascender+fm.Descender) / float64(max(fm.UnitsPerEm, 1)) * c.st.fontSize / 2
-			}
-			mm = mm.mul(mat{0, 1, -1, 0, 0, 0}).mul(translate(0, mid))
-			_ = shiftY
-		} else {
-			mm = mm.mul(translate(-it.adv/2*0, 0))
+			mm = mm.mul(mat{0, 1, -1, 0, 0, 0}).mul(translate(0, vertMid(f, c.st.fontSize)))
 		}
 	} else {
 		mm = mm.mul(translate(0, -shiftY))
+		plain = plain.mul(translate(0, -shiftY))
 	}
 	if !math.IsNaN(c.rot) && c.rot != 0 {
 		a := c.rot * math.Pi / 180
-		mm = translate(mm[4], mm[5]).mul(mat{math.Cos(a), math.Sin(a), -math.Sin(a), math.Cos(a), 0, 0}).mul(mat{mm[0], mm[1], mm[2], mm[3], 0, 0})
+		rot := mat{math.Cos(a), math.Sin(a), -math.Sin(a), math.Cos(a), 0, 0}
+		mm = translate(mm[4], mm[5]).mul(rot).mul(mat{mm[0], mm[1], mm[2], mm[3], 0, 0})
+		plain = translate(plain[4], plain[5]).mul(rot).mul(mat{plain[0], plain[1], plain[2], plain[3], 0, 0})
 	}
-	p := it.outline.Transform(geom.Matrix(mm))
-	r.addGlyph(lay, c, p)
+	it.frame = plain
+	if it.font != nil {
+		if kind, ok := r.colourOf(it.font, it.str, it.gids, c.st.fontSize); ok {
+			// The frame of a colour glyph: the plain one on a line; in a
+			// column the upright origin, or the quarter turn of a sideways glyph.
+			cf := plain
+			if vert {
+				cf = mat(m)
+				if it.sideways {
+					cf = cf.mul(mat{0, 1, -1, 0, 0, 0}).mul(translate(0, vertMid(f, c.st.fontSize)))
+				} else {
+					cf = cf.mul(translate(it.upX, it.upY))
+				}
+			}
+			adv := it.adv
+			if vert && !it.sideways {
+				adv = it.font.Advance([]rune(it.str)[0])
+			}
+			lay.colour = append(lay.colour, colourGlyph{kind: kind, frame: cf, font: it.font, gids: it.gids, str: it.str, c: c, adv: adv})
+			it.hasOut = false
+		}
+	}
+	if !vert && f != nil && it.adv > 0 {
+		fm := f.Metrics()
+		u := float64(max(fm.UnitsPerEm, 1))
+		top, bot := -float64(fm.Ascender)/u*c.st.fontSize, -float64(fm.Descender)/u*c.st.fontSize
+		var b geom.Builder
+		b.MoveTo(0, top)
+		b.LineTo(it.adv, top)
+		b.LineTo(it.adv, bot)
+		b.LineTo(0, bot)
+		b.Close()
+		if gp, err := b.Path(); err == nil {
+			cell := gp.Transform(geom.Matrix(plain))
+			lay.cells.Verbs = append(lay.cells.Verbs, cell.Verbs...)
+			lay.cells.Pts = append(lay.cells.Pts, cell.Pts...)
+		}
+	}
+	if !it.hasOut || len(it.outline.Verbs) == 0 {
+		return
+	}
+	r.addGlyph(lay, c, it.outline.Transform(geom.Matrix(mm)))
 }
 
 func (r *renderer) addGlyph(lay *textLayout, c *tchar, p geom.Path) {
@@ -837,7 +1086,10 @@ func (r *renderer) addGlyph(lay *textLayout, c *tchar, p geom.Path) {
 
 // emitDecorations draws underline, overline and line-through for the
 // characters whose element or ancestors ask for them (CSS Text Decoration 3).
-func (r *renderer) emitDecorations(lay *textLayout, items []placed, cs []tchar, shift float64, vert bool) {
+// A run of clusters on one straight baseline gets one bar; a cluster that was
+// moved off the line by dy or rotated gets a bar of its own, drawn in its own
+// frame.
+func (r *renderer) emitDecorations(lay *textLayout, items []placed, cs []tchar, styles map[*node]*style, vert bool) {
 	if vert || len(items) == 0 {
 		return
 	}
@@ -845,9 +1097,7 @@ func (r *renderer) emitDecorations(lay *textLayout, items []placed, cs []tchar, 
 		kind byte
 		el   *node
 	}
-	i := 0
-	for i < len(items) {
-		c := &cs[items[i].ch]
+	decosOf := func(c *tchar) []deco {
 		var kinds []deco
 		for e := c.el; e != nil && e.name != "svg"; e = e.parent {
 			if v, ok := e.get("text-decoration"); ok {
@@ -864,8 +1114,29 @@ func (r *renderer) emitDecorations(lay *textLayout, items []placed, cs []tchar, 
 				break
 			}
 		}
+		return kinds
+	}
+	// onLine reports whether b continues the straight baseline of a.
+	onLine := func(a, b *placed) bool {
+		fa, fb := a.frame, b.frame
+		for k := 0; k < 4; k++ {
+			if math.Abs(fa[k]-fb[k]) > 1e-9 {
+				return false
+			}
+		}
+		inv, ok := fa.invert()
+		if !ok {
+			return false
+		}
+		_, y := inv.apply(fb[4], fb[5])
+		return math.Abs(y) < 1e-6
+	}
+	i := 0
+	for i < len(items) {
+		c := &cs[items[i].ch]
+		kinds := decosOf(c)
 		j := i + 1
-		for j < len(items) && cs[items[j].ch].st == c.st && cs[items[j].ch].el == c.el {
+		for j < len(items) && cs[items[j].ch].st == c.st && cs[items[j].ch].el == c.el && onLine(&items[i], &items[j]) {
 			j++
 		}
 		if len(kinds) > 0 {
@@ -873,8 +1144,10 @@ func (r *renderer) emitDecorations(lay *textLayout, items []placed, cs []tchar, 
 			if len(fl) > 0 {
 				m := fl[0].Metrics()
 				u := float64(max(m.UnitsPerEm, 1))
-				x0 := items[i].x + shift
-				x1 := items[j-1].x + shift + items[j-1].adv
+				fr := items[i].frame
+				inv, _ := fr.invert()
+				lx, _ := inv.apply(items[j-1].frame[4], items[j-1].frame[5])
+				x0, x1 := 0.0, lx+items[j-1].adv
 				for _, d := range kinds {
 					var pos, th float64
 					th = float64(m.UnderlineThickness) / u * c.st.fontSize
@@ -890,15 +1163,21 @@ func (r *renderer) emitDecorations(lay *textLayout, items []placed, cs []tchar, 
 						pos = -float64(m.StrikeoutPosition) / u * c.st.fontSize
 						th = float64(m.StrikeoutSize) / u * c.st.fontSize
 					}
-					y := items[i].y + pos
 					b := geom.Builder{}
-					b.MoveTo(x0, y-th/2)
-					b.LineTo(x1, y-th/2)
-					b.LineTo(x1, y+th/2)
-					b.LineTo(x0, y+th/2)
+					b.MoveTo(x0, pos-th/2)
+					b.LineTo(x1, pos-th/2)
+					b.LineTo(x1, pos+th/2)
+					b.LineTo(x0, pos+th/2)
 					b.Close()
 					if gp, err := b.Path(); err == nil {
-						r.addGlyph(lay, c, gp)
+						// The bar is painted as the element that declares the
+						// decoration paints its text (CSS Text Decoration 3).
+						dc := *c
+						if ds := styles[d.el]; ds != nil {
+							dc.st = ds
+							dc.hidden = ds.hidden
+						}
+						r.addGlyph(lay, &dc, gp.Transform(geom.Matrix(fr)))
 					}
 				}
 			}
@@ -909,12 +1188,16 @@ func (r *renderer) emitDecorations(lay *textLayout, items []placed, cs []tchar, 
 
 // ---- text on a path ----
 
+// pathSampler walks a flattened path by arc length. The subpaths are
+// joined end to end, a closing segment included (SVG 1.1 section 10.13: the
+// path is the whole of the `d` data).
 type pathSampler struct {
-	pts []float64
-	cum []float64
-	ok  bool
-	len float64
+	segs []pathSeg
+	ok   bool
+	len  float64
 }
+
+type pathSeg struct{ x0, y0, x1, y1, start, length float64 }
 
 func (r *renderer) pathSampler(tp *node, cache map[*node]*pathSampler) *pathSampler {
 	if ps, ok := cache[tp]; ok {
@@ -941,43 +1224,54 @@ func (r *renderer) pathSampler(tp *node, cache map[*node]*pathSampler) *pathSamp
 			path = path.Transform(geom.Matrix(m))
 		}
 	}
-	fl, err := path.Flatten(0.05, nil)
-	if err != nil || len(fl.Figs) == 0 {
+	fl, err := path.Flatten(0.002, nil)
+	if err != nil {
 		return ps
 	}
-	pts := fl.Points(fl.Figs[0])
-	ps.pts = append([]float64(nil), pts...)
-	ps.cum = make([]float64, len(pts)/2)
-	for i := 1; i < len(pts)/2; i++ {
-		ps.cum[i] = ps.cum[i-1] + math.Hypot(pts[2*i]-pts[2*i-2], pts[2*i+1]-pts[2*i-1])
+	total := 0.0
+	add := func(x0, y0, x1, y1 float64) {
+		l := math.Hypot(x1-x0, y1-y0)
+		if l > 0 {
+			ps.segs = append(ps.segs, pathSeg{x0, y0, x1, y1, total, l})
+			total += l
+		}
 	}
-	if len(ps.cum) > 1 {
-		ps.len = ps.cum[len(ps.cum)-1]
-		ps.ok = ps.len > 0
+	for _, fg := range fl.Figs {
+		pts := fl.Points(fg)
+		n := len(pts) / 2
+		for i := 1; i < n; i++ {
+			add(pts[2*i-2], pts[2*i-1], pts[2*i], pts[2*i+1])
+		}
+		if fg.Closed && n > 1 {
+			add(pts[2*n-2], pts[2*n-1], pts[0], pts[1])
+		}
+		if len(ps.segs) > 4_000_000 {
+			break
+		}
 	}
+	ps.len = total
+	ps.ok = total > 0
 	return ps
 }
 
+// at returns the point and tangent angle s units along the path.
 func (ps *pathSampler) at(s float64) (x, y, ang float64, ok bool) {
 	if !ps.ok || s < 0 || s > ps.len {
 		return 0, 0, 0, false
 	}
-	lo, hi := 0, len(ps.cum)-1
-	for hi-lo > 1 {
-		mid := (lo + hi) / 2
-		if ps.cum[mid] <= s {
+	lo, hi := 0, len(ps.segs)-1
+	for lo < hi {
+		mid := (lo + hi + 1) / 2
+		if ps.segs[mid].start <= s {
 			lo = mid
 		} else {
-			hi = mid
+			hi = mid - 1
 		}
 	}
-	seg := ps.cum[hi] - ps.cum[lo]
-	f := 0.0
-	if seg > 0 {
-		f = (s - ps.cum[lo]) / seg
-	}
-	x0, y0, x1, y1 := ps.pts[2*lo], ps.pts[2*lo+1], ps.pts[2*hi], ps.pts[2*hi+1]
-	return x0 + (x1-x0)*f, y0 + (y1-y0)*f, math.Atan2(y1-y0, x1-x0), true
+	g := ps.segs[lo]
+	f := (s - g.start) / g.length
+	f = math.Min(math.Max(f, 0), 1)
+	return g.x0 + (g.x1-g.x0)*f, g.y0 + (g.y1-g.y0)*f, math.Atan2(g.y1-g.y0, g.x1-g.x0), true
 }
 
 func (r *renderer) placeOnPath(lay *textLayout, items []placed, cs []tchar, ps *pathSampler, shift, total float64) {
@@ -1030,6 +1324,11 @@ func (r *renderer) drawText(n *node, c *rctx) error {
 		}
 		gc := *c
 		gc.st = g.st
+		if g.st.textProps.noAA && !g.st.crisp {
+			gs := *g.st
+			gs.crisp = true
+			gc.st = &gs
+		}
 		for _, step := range g.st.order {
 			var err error
 			switch step {
@@ -1043,13 +1342,18 @@ func (r *renderer) drawText(n *node, c *rctx) error {
 			}
 		}
 	}
-	return nil
+	return r.drawColourGlyphs(c, lay.colour)
 }
 
 func (r *renderer) textBBox(n *node, st *style, vp [2]float64, m mat) (rect, bool) {
 	lay, err := r.layoutText(n, st, vp)
 	if err != nil || lay == nil || !lay.has {
 		return rect{}, false
+	}
+	if len(lay.cells.Verbs) > 0 {
+		if x0, y0, x1, y1, ok := lay.cells.Transform(geom.Matrix(m)).Bounds(); ok {
+			return rect{x0, y0, x1, y1}, true
+		}
 	}
 	var acc rect
 	has := false
@@ -1070,7 +1374,7 @@ func (r *renderer) textBBox(n *node, st *style, vp [2]float64, m mat) (rect, boo
 // adjustTextLength stretches the clusters of every element with a textLength
 // attribute to that length: by spacing (the default) or by scaling the
 // glyphs (SVG 1.1 section 10.4).
-func (r *renderer) adjustTextLength(items []placed, cs []tchar, vert bool) {
+func (r *renderer) adjustTextLength(items []placed, cs []tchar, vert bool, vp [2]float64) {
 	groups := map[*node][]int{}
 	var order []*node
 	for i := range items {
@@ -1091,17 +1395,17 @@ func (r *renderer) adjustTextLength(items []placed, cs []tchar, vert bool) {
 		idx := groups[e]
 		v, _ := e.get("textLength")
 		l, ok := parseLength(v)
-		if !ok || l.v <= 0 {
+		if !ok || l.v < 0 {
 			continue
 		}
 		target := l.v
 		if l.unit == unitPct {
-			target = l.v / 100 * r.cfg.fontSize
+			target = l.v / 100 * vp[0]
 		}
 		natural := 0.0
 		for _, i := range idx {
 			ts := &cs[items[i].ch].st.textProps
-			natural += items[i].adv + ts.letterSp
+			natural += items[i].adv + ts.letterSpacing(vp)
 		}
 		if !(natural > 0) {
 			continue

@@ -216,7 +216,12 @@ func (r *renderer) itemRegion(it *filterItem, c *rctx, bb func() (rect, bool)) (
 	return rect{x, y, x + w, y + h}, true
 }
 
-func (r *renderer) devRect(m mat, b rect) image.Rectangle {
+func (r *renderer) devRect(m mat, b rect) image.Rectangle { return r.devRectMode(m, b, false) }
+
+// devRectMode maps a user rectangle to device pixels, rounding out. With snap an
+// axis-aligned region keeps its origin rounded down and its size rounded up
+// on their own, so a filter region never grows by the origin's fraction.
+func (r *renderer) devRectMode(m mat, b rect, snap bool) image.Rectangle {
 	xs := [4]float64{b.x0, b.x1, b.x0, b.x1}
 	ys := [4]float64{b.y0, b.y0, b.y1, b.y1}
 	minX, minY, maxX, maxY := math.Inf(1), math.Inf(1), math.Inf(-1), math.Inf(-1)
@@ -226,6 +231,10 @@ func (r *renderer) devRect(m mat, b rect) image.Rectangle {
 		minY, maxY = math.Min(minY, y), math.Max(maxY, y)
 	}
 	clampI := func(v float64) int { return int(math.Max(-1e9, math.Min(1e9, v))) }
+	if snap && m[1] == 0 && m[2] == 0 {
+		x0, y0 := math.Floor(minX+1e-6), math.Floor(minY+1e-6)
+		return image.Rect(clampI(x0), clampI(y0), clampI(x0+math.Ceil(maxX-minX-1e-6)), clampI(y0+math.Ceil(maxY-minY-1e-6)))
+	}
 	return image.Rect(clampI(math.Floor(minX+1e-6)), clampI(math.Floor(minY+1e-6)), clampI(math.Ceil(maxX-1e-6)), clampI(math.Ceil(maxY-1e-6)))
 }
 
@@ -248,7 +257,7 @@ func (r *renderer) filterRegionFor(f *filterSpec, c *rctx, bb func() (rect, bool
 		if !ok {
 			return nil, nil // the element is not rendered
 		}
-		d := r.devRect(c.ctm, ur)
+		d := r.devRectMode(c.ctm, ur, true)
 		if d.Empty() {
 			return nil, nil
 		}
@@ -392,7 +401,7 @@ func (r *renderer) runFilterItem(it *filterItem, c *rctx, l *layer, bb func() (r
 		if !ok {
 			return newLayer(l.r), nil
 		}
-		reg = r.devRect(c.ctm, ur).Intersect(l.r)
+		reg = r.devRectMode(c.ctm, ur, true).Intersect(l.r)
 	}
 	if reg.Empty() {
 		return newLayer(l.r), nil

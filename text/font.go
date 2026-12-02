@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"sync"
 
 	"recursiveai.org/go/onefont"
@@ -91,6 +92,7 @@ type FontMetrics struct {
 // face is one parsed font face with the data layout needs derived once.
 type face struct {
 	f       *onefont.Face
+	inst    *onefont.Instance // the design of a variable face; nil for the default design
 	family  string
 	style   FontStyle
 	full    string
@@ -135,20 +137,7 @@ func newFace(f *onefont.Face) *face {
 			fc.weight = 700
 		}
 	}
-	asc, desc, gap := m.Ascender, m.Descender, m.LineGap
-	if m.UseTypoMetrics {
-		asc, desc, gap = m.TypoAscent, m.TypoDescent, m.TypoLineGap
-	}
-	fc.metrics = FontMetrics{
-		UnitsPerEm: int(m.UnitsPerEm), Ascender: int(asc), Descender: int(desc), LineGap: int(gap),
-		LineHeight:         int(asc - desc + gap),
-		UnderlinePosition:  int(m.UnderlinePosition),
-		UnderlineThickness: int(m.UnderlineThickness),
-		StrikeoutPosition:  int(m.StrikeoutPosition),
-		StrikeoutSize:      int(m.StrikeoutSize),
-		XHeight:            int(m.XHeight), CapHeight: int(m.CapHeight),
-		GlyphCount: m.NumGlyphs,
-	}
+	fc.metrics = faceMetrics(m)
 	// OS/2: ySubscriptXSize at 10, ySubscriptYSize 12, ySubscriptYOffset 16,
 	// ySuperscriptXSize 18, ySuperscriptYSize 20, ySuperscriptYOffset 24.
 	em := int(m.UnitsPerEm)
@@ -161,6 +150,34 @@ func newFace(f *onefont.Face) *face {
 	}
 	fc.outlines = map[onefont.GlyphID]*outline{}
 	return fc
+}
+
+// faceMetrics converts onefont's metrics to the package's, choosing the typo
+// or the hhea set as the font asks.
+func faceMetrics(m onefont.Metrics) FontMetrics {
+	asc, desc, gap := m.Ascender, m.Descender, m.LineGap
+	if m.UseTypoMetrics {
+		asc, desc, gap = m.TypoAscent, m.TypoDescent, m.TypoLineGap
+	}
+	return FontMetrics{
+		UnitsPerEm: int(m.UnitsPerEm), Ascender: int(asc), Descender: int(desc), LineGap: int(gap),
+		LineHeight:         int(asc - desc + gap),
+		UnderlinePosition:  int(m.UnderlinePosition),
+		UnderlineThickness: int(m.UnderlineThickness),
+		StrikeoutPosition:  int(m.StrikeoutPosition),
+		StrikeoutSize:      int(m.StrikeoutSize),
+		XHeight:            int(m.XHeight), CapHeight: int(m.CapHeight),
+		GlyphCount: m.NumGlyphs,
+	}
+}
+
+// font is the source of glyphs, advances and outlines: the instance when the
+// face is set to a variable design, the face otherwise.
+func (fc *face) font() onefont.Font {
+	if fc.inst != nil {
+		return fc.inst
+	}
+	return fc.f
 }
 
 // glyph returns the glyph for r, or 0 (the missing-glyph box) when the font
@@ -403,7 +420,9 @@ func parseFaces(data []byte, all bool) ([]*face, error) {
 		if err != nil {
 			return nil, fmt.Errorf("%w: %v", ErrFormat, err)
 		}
-		if f.OutlineFormat() == onefont.OutlineNone {
+		// A bitmap-only colour font (CBDT or sbix) has no outlines; the caller
+		// can still lay it out and take its bitmaps from Table.
+		if f.OutlineFormat() == onefont.OutlineNone && !f.HasTable(onefont.MakeTag("CBDT")) && !f.HasTable(onefont.MakeTag("sbix")) {
 			return nil, fmt.Errorf("%w: no outlines", ErrFormat)
 		}
 		faces = append(faces, newFace(f))
@@ -465,7 +484,7 @@ func (f *Font) HasGlyph(r rune) bool { return f.face.glyph(r) != 0 }
 // kerning. A character the font lacks has the advance of the missing-glyph box.
 func (f *Font) Advance(r rune) float64 {
 	g := f.face.glyph(r)
-	return float64(f.face.f.Advance(g)) * f.size / f.face.upem
+	return float64(f.face.font().Advance(g)) * f.size / f.face.upem
 }
 
 // GlyphOutline returns the outline of r as a path in pixels at the font's size
@@ -477,6 +496,15 @@ func (f *Font) GlyphOutline(r rune) (oneimage.Path, error) {
 	sc := f.size / f.face.upem
 	g.addGlyph(f.face.glyphOutline(gid).segs, affine64{a: sc, d: -sc})
 	return g.toPath()
+}
+
+// Table returns the bytes of the font's sfnt table with the four-letter tag,
+// or nil when it has none. The slice is shared with the font: do not change it.
+func (f *Font) Table(tag string) []byte {
+	if len(tag) != 4 {
+		return nil
+	}
+	return f.face.f.Table(onefont.MakeTag(tag))
 }
 
 // HasColorGlyph reports whether r has COLR layers (version 0) or a paint graph
@@ -493,4 +521,66 @@ func (f *Font) ColorPaletteCount() int {
 		return t.numPalettes
 	}
 	return 0
+}
+
+// Axis is one design axis of a variable font (OpenType fvar). Values are on
+// the scale the font's designer chose, such as 100 to 900 for weight.
+type Axis struct {
+	// Tag is the four-letter axis tag: "wght", "wdth", "slnt", "opsz", "ital"
+	// or a custom one.
+	Tag string
+	// Min, Default and Max bound the axis; Default lies within them.
+	Min, Default, Max float64
+}
+
+// Variation sets one axis to a value on the axis's own scale.
+type Variation struct {
+	Tag   string
+	Value float64
+}
+
+// Axes lists the variation axes of the font in fvar order. A font that is not
+// variable has none.
+func (f *Font) Axes() []Axis {
+	ax := f.face.f.Axes()
+	if len(ax) == 0 {
+		return nil
+	}
+	out := make([]Axis, len(ax))
+	for i, a := range ax {
+		out[i] = Axis{Tag: a.Tag.String(), Min: float64(a.Min), Default: float64(a.Default), Max: float64(a.Max)}
+	}
+	return out
+}
+
+// WithVariations returns the font at the design the variations name: each
+// value is clamped to its axis, axes not named keep their default, and a tag
+// the font has no axis for is ignored. A font that is not variable is returned
+// as it is. Glyphs, advances, metrics and shaping follow the design; hinting
+// does not (a variable design is never hinted). The result has the same
+// family, style and size as f.
+func (f *Font) WithVariations(vars ...Variation) (*Font, error) {
+	if len(f.face.f.Axes()) == 0 {
+		return f, nil
+	}
+	ov := make([]onefont.Variation, 0, len(vars))
+	for _, v := range vars {
+		if len(v.Tag) != 4 || math.IsNaN(v.Value) || math.IsInf(v.Value, 0) {
+			continue
+		}
+		ov = append(ov, onefont.Variation{Tag: onefont.MakeTag(v.Tag), Value: float32(v.Value)})
+	}
+	inst, err := f.face.f.Instance(ov...)
+	if err != nil {
+		return nil, fmt.Errorf("%w: variation: %v", ErrFormat, err)
+	}
+	nf := &face{
+		f: f.face.f, inst: inst, family: f.face.family, style: f.face.style, full: f.face.full, upem: f.face.upem,
+		weight: f.face.weight, italic: f.face.italic,
+		supX: f.face.supX, supY: f.face.supY, supOff: f.face.supOff,
+		subX: f.face.subX, subY: f.face.subY, subOff: f.face.subOff,
+		outlines: map[onefont.GlyphID]*outline{},
+	}
+	nf.metrics = faceMetrics(inst.Metrics())
+	return &Font{family: f.family, face: nf, size: f.size}, nil
 }

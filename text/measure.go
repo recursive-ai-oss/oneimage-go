@@ -23,7 +23,7 @@ func (fc *face) glyphBounds(g onefont.GlyphID) (onefont.Rect, error) {
 	if b, ok := fc.boxes[g]; ok {
 		return b.tight, b.err
 	}
-	tight, _, err := fc.f.GlyphBounds(g)
+	tight, _, err := fc.font().GlyphBounds(g)
 	if fc.boxes == nil {
 		fc.boxes = map[onefont.GlyphID]glyphBox{}
 	}
@@ -42,7 +42,7 @@ func (fc *face) glyphOutline(g onefont.GlyphID) *outline {
 		return o
 	}
 	var o outline
-	if p, err := fc.f.GlyphPath(g); err == nil {
+	if p, err := fc.font().GlyphPath(g); err == nil {
 		o.segs = p.Segments
 	}
 	if len(fc.outlines) < 1<<16 {

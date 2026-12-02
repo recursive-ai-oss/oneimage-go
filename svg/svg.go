@@ -21,10 +21,33 @@
 // filter primitive set with the CSS filter functions, and style sheets.
 // Animation, scripting and foreignObject are ignored.
 //
-// Anti-aliasing uses exact area coverage, so edges differ from renderers
-// that sample (by a few levels on the pixels they touch). A marker is never
-// drawn inside itself, directly or through a use element, and a loop of
-// masks is cut at the element that closes it, in document order.
+// # Deliberate behaviour
+//
+// These follow the specifications or browsers where renderers that
+// sample or snap differ:
+//
+//   - Anti-aliasing uses exact area coverage, so edges, decoration bars and
+//     one-unit frames at the border differ from renderers that sample (by a
+//     few levels on the pixels they touch). With anti-aliasing off a pixel
+//     is drawn when its centre is inside the shape, an edge exactly through
+//     the centre counting as outside.
+//   - A pattern tile keeps its exact period; the tile is not rounded up to
+//     whole pixels, and a tile whose transforms cancel is snapped to the
+//     pixel grid.
+//   - Under a rotation or skew a filter runs on the element's own axes and
+//     is drawn back through the transform, as browsers do. The region of a
+//     filter on an axis-aligned element takes its origin rounded down and its
+//     size rounded up separately.
+//   - A filter reference that cannot be resolved removes the element
+//     (Filter Effects 1), and feConvolveMatrix cases the specification leaves
+//     undefined (a bias other than 0 on premultiplied input, edgeMode wrap
+//     with a kernel larger than the region) follow the formulas literally.
+//   - Text: font-weight is any number from 1 to 1000 (CSS Fonts 4), and a
+//     weight of 600 or more takes the bold face when no face lies between.
+//
+// A marker is never drawn inside itself, directly or through a use element,
+// and a loop of masks is cut at the element that closes it, in document
+// order.
 package svg
 
 import (
@@ -167,6 +190,7 @@ type config struct {
 	imageDepth int
 	budget     *sharedBudget
 	fh         *fontHolder
+	colour     *colourHolder
 }
 
 // sharedBudget is what nested image documents share with their parent.
@@ -238,6 +262,7 @@ func newConfig(opts []Option) *config {
 	c.limits = c.limits.resolved()
 	c.imgLimits = c.imgLimits.Resolved()
 	c.fh = &fontHolder{}
+	c.colour = &colourHolder{}
 	if c.budget == nil {
 		c.budget = &sharedBudget{}
 	}
