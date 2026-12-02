@@ -9,6 +9,7 @@
 !/*.go
 !/internal
 !/text
+!/metafile
 !/web
 !/psd
 !/testdata
