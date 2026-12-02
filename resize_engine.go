@@ -498,10 +498,10 @@ func resizeSeparable(src *Pixmap, nw, nh int, hf, vf resample.Filter, s resizeSp
 	w2, h2 := (sw+rx-1)/rx, (sh+ry-1)/ry
 	var ht, vt *resample.Table
 	if w2 != nw {
-		ht = resample.New(w2, nw, hf)
+		ht = resample.NewSpan(w2, float64(sw)/float64(rx), nw, hf)
 	}
 	if h2 != nh {
-		vt = resample.New(h2, nh, vf)
+		vt = resample.NewSpan(h2, float64(sh)/float64(ry), nh, vf)
 	}
 	out := NewPixmap(image.Rect(0, 0, nw, nh), src.Format)
 	ringN := 1

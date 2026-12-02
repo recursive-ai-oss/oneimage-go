@@ -2,7 +2,6 @@ package oneimage
 
 import (
 	"fmt"
-	"image"
 	"image/color"
 	"math"
 	"strconv"
@@ -499,5 +498,3 @@ func opFinite(vs ...float64) bool {
 	}
 	return true
 }
-
-func opRect(r image.Rectangle) []int { return []int{r.Min.X, r.Min.Y, r.Dx(), r.Dy()} }

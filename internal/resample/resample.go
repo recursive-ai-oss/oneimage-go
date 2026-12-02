@@ -156,8 +156,14 @@ func Identity(n int) *Table {
 
 // New builds the table that resamples nIn samples to nOut with filter f.
 // Both must be positive; the caller bounds them.
-func New(nIn, nOut int, f Filter) *Table {
-	scale := float64(nIn) / float64(nOut)
+func New(nIn, nOut int, f Filter) *Table { return NewSpan(nIn, float64(nIn), nOut, f) }
+
+// NewSpan is New for input samples that together cover span units rather
+// than nIn: the last sample of a box-reduced row can be a partial block, so
+// the span is a little less than the sample count and the scale stays true to
+// the source geometry. Taps beyond the last sample fold onto it.
+func NewSpan(nIn int, span float64, nOut int, f Filter) *Table {
+	scale := span / float64(nOut)
 	t := &Table{Start: make([]int32, nOut), Count: make([]int32, nOut), Off: make([]int32, nOut)}
 	switch f {
 	case Nearest:
