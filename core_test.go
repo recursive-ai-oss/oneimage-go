@@ -4,10 +4,10 @@ import (
 	"bytes"
 	"encoding/binary"
 	"errors"
-	"fmt"
 	"hash/crc32"
 	"image"
 	"io"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -15,11 +15,16 @@ import (
 // exifBuilder writes small TIFF streams for the tests: a first IFD, an Exif
 // sub-IFD and a GPS sub-IFD, in either byte order.
 type exifBuilder struct {
-	order  binary.ByteOrder
+	order  testOrder
 	ifd0   []exifTestEntry
 	exif   []exifTestEntry
 	gps    []exifTestEntry
 	prefix bool
+}
+
+type testOrder interface {
+	binary.ByteOrder
+	binary.AppendByteOrder
 }
 
 type exifTestEntry struct {
@@ -125,7 +130,7 @@ func (b *exifBuilder) build() []byte {
 	return out
 }
 
-func testExif(o binary.ByteOrder) []byte {
+func testExif(o testOrder) []byte {
 	b := &exifBuilder{order: o,
 		ifd0: []exifTestEntry{
 			ascii(0x010F, "OneCam"), ascii(0x0110, "K-1"), short(0x0112, 6), ascii(0x0131, "kit-1.0"),
@@ -142,7 +147,7 @@ func testExif(o binary.ByteOrder) []byte {
 }
 
 func TestParseExif(t *testing.T) {
-	for _, o := range []binary.ByteOrder{binary.LittleEndian, binary.BigEndian} {
+	for _, o := range []testOrder{binary.LittleEndian, binary.BigEndian} {
 		f, err := ParseExif(testExif(o))
 		if err != nil {
 			t.Fatalf("%v: %v", o, err)
@@ -250,7 +255,7 @@ func TestExifForOutput(t *testing.T) {
 }
 
 func FuzzParseExif(f *testing.F) {
-	for _, o := range []binary.ByteOrder{binary.LittleEndian, binary.BigEndian} {
+	for _, o := range []testOrder{binary.LittleEndian, binary.BigEndian} {
 		f.Add(testExif(o))
 	}
 	f.Add((&exifBuilder{ifd0: []exifTestEntry{short(0x0112, 3)}, prefix: true}).build())
@@ -258,7 +263,7 @@ func FuzzParseExif(f *testing.F) {
 	f.Fuzz(func(t *testing.T, data []byte) {
 		a, err := ParseExif(data)
 		b, err2 := ParseExif(data)
-		if (err == nil) != (err2 == nil) || (err == nil && fmt.Sprint(a) != fmt.Sprint(b)) {
+		if (err == nil) != (err2 == nil) || (err == nil && !reflect.DeepEqual(a, b)) {
 			t.Fatal("ParseExif is not deterministic")
 		}
 		if err != nil {
