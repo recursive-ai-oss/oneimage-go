@@ -417,6 +417,9 @@ func (webpDecoder) Decode(data []byte, req *DecodeRequest) (*Image, error) {
 		return img, nil
 	}
 	img.LoopCount = f.loops
+	if err := lim.CheckFrameBytes(webpName, f.cw, f.ch, 4); err != nil {
+		return nil, err
+	}
 	canvas := NewPixmap(image.Rect(0, 0, f.cw, f.ch), RGBA8)
 	for i := range f.frames {
 		fr := &f.frames[i]
@@ -496,9 +499,13 @@ func decodeWebPFrame(fr *webpFrame, lim Limits) (*Pixmap, error) {
 	if err := lim.CheckFrame(webpName, fr.w, fr.h); err != nil {
 		return nil, err
 	}
+	// The lossless decoder's ARGB buffer and an RGBA output are four bytes a pixel.
+	if err := lim.CheckFrameBytes(webpName, fr.w, fr.h, 4); err != nil {
+		return nil, err
+	}
 	rect := image.Rect(0, 0, fr.w, fr.h)
 	if fr.lossless {
-		_, pix, err := vp8l.Decode(fr.data, webpBudget(len(fr.data), lim))
+		_, pix, err := vp8l.Decode(fr.data, webpBudget(len(fr.data), lim), lim.Parallelism)
 		if err != nil {
 			return nil, wrapWebP(err)
 		}
@@ -522,7 +529,7 @@ func decodeWebPFrame(fr *webpFrame, lim Limits) (*Pixmap, error) {
 		}
 		return pm, nil
 	}
-	frame, err := vp8.Decode(fr.data)
+	frame, err := vp8.Decode(fr.data, lim.Parallelism)
 	if err != nil {
 		return nil, wrapWebP(err)
 	}
@@ -559,7 +566,7 @@ func decodeAlphaPlane(p []byte, w, h int, lim Limits) ([]byte, error) {
 		plane = append([]byte(nil), p[1:1+w*h]...)
 	case 1:
 		var err error
-		plane, err = vp8l.DecodeAlpha(p[1:], w, h, webpBudget(len(p), lim))
+		plane, err = vp8l.DecodeAlpha(p[1:], w, h, webpBudget(len(p), lim), lim.Parallelism)
 		if err != nil {
 			return nil, wrapWebP(err)
 		}

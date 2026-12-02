@@ -56,7 +56,9 @@ type transform struct {
 }
 
 type decoder struct {
-	br *bitReader
+	// workers caps the goroutines the inverse transforms use (0 means GOMAXPROCS).
+	workers int
+	br      *bitReader
 	// budget bounds the pixels of the main image. A stream whose prefix codes
 	// cost no bits can declare any size, so an image larger than the budget
 	// fails with ErrBudget once it has decoded that many pixels, which keeps a
@@ -72,20 +74,20 @@ var ErrBudget = errors.New("VP8L pixel budget exceeded")
 // pixels, one uint32 per pixel (alpha in the top byte). The pixel buffer
 // grows with the data actually decoded, so a small file that declares a huge
 // image fails before it allocates much.
-func Decode(data []byte, budget int64) (Header, []uint32, error) {
+func Decode(data []byte, budget int64, workers int) (Header, []uint32, error) {
 	h, err := ReadHeader(data)
 	if err != nil {
 		return h, nil, err
 	}
-	d := &decoder{br: newBitReader(data[5:]), budget: budget}
+	d := &decoder{br: newBitReader(data[5:]), budget: budget, workers: workers}
 	pix, err := d.decodeStream(h.Width, h.Height)
 	return h, pix, err
 }
 
 // DecodeAlpha decodes the lossless stream of an ALPH chunk (no header; the
 // size comes from the image) and returns the green channel of each pixel.
-func DecodeAlpha(data []byte, w, h int, budget int64) ([]byte, error) {
-	d := &decoder{br: newBitReader(data), budget: budget}
+func DecodeAlpha(data []byte, w, h int, budget int64, workers int) ([]byte, error) {
+	d := &decoder{br: newBitReader(data), budget: budget, workers: workers}
 	pix, err := d.decodeStream(w, h)
 	if err != nil {
 		return nil, err
@@ -162,9 +164,9 @@ func (d *decoder) decodeStream(w, h int) ([]uint32, error) {
 		case predictorTransform:
 			inversePredictor(pix, t.xsize, h, t.bits, t.data)
 		case crossColorTransform:
-			inverseCrossColor(pix, t.xsize, h, t.bits, t.data)
+			inverseCrossColor(d.workers, pix, t.xsize, h, t.bits, t.data)
 		case subtractGreenTransform:
-			par.Rows(len(pix), int64(len(pix)), func(lo, hi int) {
+			par.Rows(d.workers, len(pix), int64(len(pix)), func(lo, hi int) {
 				for i, p := range pix[lo:hi] {
 					g := p >> 8 & 0xff
 					rb := (p&0xff00ff + (g<<16 | g)) & 0xff00ff
@@ -172,7 +174,7 @@ func (d *decoder) decodeStream(w, h int) ([]uint32, error) {
 				}
 			})
 		case colorIndexingTransform:
-			pix = inversePalette(pix, t.xsize, h, t.bits, t.data)
+			pix = inversePalette(d.workers, pix, t.xsize, h, t.bits, t.data)
 		}
 	}
 	return pix, nil
@@ -627,9 +629,9 @@ func inversePredictor(pix []uint32, w, h int, bits uint, data []uint32) {
 	}
 }
 
-func inverseCrossColor(pix []uint32, w, h int, bits uint, data []uint32) {
+func inverseCrossColor(workers int, pix []uint32, w, h int, bits uint, data []uint32) {
 	tw := subSize(w, bits)
-	par.Rows(h, int64(w)*int64(h), func(y0, y1 int) {
+	par.Rows(workers, h, int64(w)*int64(h), func(y0, y1 int) {
 		for y := y0; y < y1; y++ {
 			row := pix[y*w : (y+1)*w]
 			for tx := 0; tx*(1<<bits) < w; tx++ {
@@ -656,10 +658,10 @@ func inverseCrossColor(pix []uint32, w, h int, bits uint, data []uint32) {
 // inversePalette expands palette indices (bundled 1<<wbits to a pixel) to
 // colours; an index outside the table gives transparent black because the
 // palette was padded with zeros to the full index range.
-func inversePalette(pix []uint32, w, h int, wbits uint, pal []uint32) []uint32 {
+func inversePalette(workers int, pix []uint32, w, h int, wbits uint, pal []uint32) []uint32 {
 	out := make([]uint32, w*h)
 	if wbits == 0 {
-		par.Rows(w*h, int64(w*h), func(lo, hi int) {
+		par.Rows(workers, w*h, int64(w*h), func(lo, hi int) {
 			for i, p := range pix[lo:hi] {
 				out[lo+i] = pal[p>>8&0xff]
 			}
@@ -670,7 +672,7 @@ func inversePalette(pix []uint32, w, h int, wbits uint, pal []uint32) []uint32 {
 	per := 1 << wbits
 	bpp := uint(8) >> wbits
 	mask := uint32(1)<<bpp - 1
-	par.Rows(h, int64(w)*int64(h), func(y0, y1 int) {
+	par.Rows(workers, h, int64(w)*int64(h), func(y0, y1 int) {
 		for y := y0; y < y1; y++ {
 			src := pix[y*pw : (y+1)*pw]
 			dst := out[y*w : (y+1)*w]

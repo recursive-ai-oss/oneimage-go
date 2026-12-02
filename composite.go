@@ -73,13 +73,13 @@ func (o *compositeOp) Apply(img *Image) (*Image, error) {
 		if w.Format.Model == Gray && mode >= BlendHue {
 			return nil, fmt.Errorf("%w: the colour blend modes need an RGB image", ErrUnsupported)
 		}
-		out := compositeRegion(w, ow, o.x, o.y, mode, comp, op, lin)
+		out := compositeRegion(o.cfg.par, w, ow, o.x, o.y, mode, comp, op, lin)
 		return restore(out)
 	})
 }
 
 // compositeRegion blends src, placed at (x, y), onto a copy of dst.
-func compositeRegion(dst, src *Pixmap, x, y int, mode BlendMode, comp AlphaComposition, opacity float64, lin bool) *Pixmap {
+func compositeRegion(par int, dst, src *Pixmap, x, y int, mode BlendMode, comp AlphaComposition, opacity float64, lin bool) *Pixmap {
 	out := dst.Clone()
 	dw, dh := dst.Rect.Dx(), dst.Rect.Dy()
 	sw, sh := src.Rect.Dx(), src.Rect.Dy()
@@ -88,11 +88,11 @@ func compositeRegion(dst, src *Pixmap, x, y int, mode BlendMode, comp AlphaCompo
 	if x1 <= x0 || y1 <= y0 {
 		return out
 	}
-	if compositeFast8(out, src, x, y, x0, y0, x1, y1, mode, comp, opacity, lin) {
+	if compositeFast8(par, out, src, x, y, x0, y0, x1, y1, mode, comp, opacity, lin) {
 		return out
 	}
 	n := x1 - x0
-	resizeParallel(y1-y0, resizeWorkers(y1-y0, int64(n)*int64(y1-y0)*16), func(lo, hi int) {
+	resizeParallel(y1-y0, resizeWorkers(par, y1-y0, int64(n)*int64(y1-y0)*16), func(lo, hi int) {
 		db, sb := make([][4]float64, dw), make([][4]float64, sw)
 		for yy := y0 + lo; yy < y0+hi; yy++ {
 			toneLoad(out, yy, db)
@@ -120,7 +120,7 @@ func compositeRegion(dst, src *Pixmap, x, y int, mode BlendMode, comp AlphaCompo
 // compositeFast8 handles the common case, normal source-over of 8-bit RGBA or
 // RGB onto 8-bit RGBA or RGB in the stored space, without per-pixel interface
 // or float64 work. It reports whether it ran.
-func compositeFast8(dst, src *Pixmap, x, y, x0, y0, x1, y1 int, mode BlendMode, comp AlphaComposition, opacity float64, lin bool) bool {
+func compositeFast8(par int, dst, src *Pixmap, x, y, x0, y0, x1, y1 int, mode BlendMode, comp AlphaComposition, opacity float64, lin bool) bool {
 	df, sf := dst.Format, src.Format
 	if mode != BlendNormal || comp != CompSrcOver || lin || df.Sample != Uint8 || sf.Sample != Uint8 || df.Model != RGB || sf.Model != RGB {
 		return false
@@ -128,7 +128,7 @@ func compositeFast8(dst, src *Pixmap, x, y, x0, y0, x1, y1 int, mode BlendMode, 
 	dn, sn := df.Channels(), sf.Channels()
 	dAlpha, sAlpha := df.HasAlpha(), sf.HasAlpha()
 	op := float32(opacity)
-	resizeParallel(y1-y0, resizeWorkers(y1-y0, int64(x1-x0)*int64(y1-y0)), func(lo, hi int) {
+	resizeParallel(y1-y0, resizeWorkers(par, y1-y0, int64(x1-x0)*int64(y1-y0)), func(lo, hi int) {
 		for yy := y0 + lo; yy < y0+hi; yy++ {
 			d := dst.Pix8[yy*dst.Stride+x0*dn : yy*dst.Stride+x1*dn]
 			s := src.Pix8[(yy-y)*src.Stride+(x0-x)*sn : (yy-y)*src.Stride+(x1-x)*sn]
@@ -217,7 +217,7 @@ func (o *fillOp) Apply(img *Image) (*Image, error) {
 				src[c] = toneS2L(src[c])
 			}
 		}
-		out := toneMapPixels(w, w.Format, func(d *[4]float64) {
+		out := toneMapPixels(o.cfg.par, w, w.Format, func(d *[4]float64) {
 			if lin {
 				for c := 0; c < 3; c++ {
 					d[c] = toneS2L(d[c])
@@ -262,7 +262,7 @@ func (o *clearOp) Apply(img *Image) (*Image, error) {
 		}
 		al := float64(a) / 255
 		hasA := w.Format.HasAlpha()
-		return restore(toneMapPixels(w, w.Format, func(d *[4]float64) {
+		return restore(toneMapPixels(0, w, w.Format, func(d *[4]float64) {
 			if hasA {
 				d[0], d[1], d[2], d[3] = col[0], col[1], col[2], al
 				return

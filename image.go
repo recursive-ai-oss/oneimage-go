@@ -47,6 +47,10 @@ type Image struct {
 	// ctx is set only while ApplyContext runs an operation, so frame loops
 	// can stop between frames.
 	ctx context.Context
+
+	// par is the goroutine cap of the encode this copy was prepared for (see
+	// [WithEncodeParallelism]); 0 means the process-wide setting.
+	par int
 }
 
 // NewImage returns a single-frame Image around img. If img is already an

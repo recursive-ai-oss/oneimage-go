@@ -266,7 +266,7 @@ func (p *parsed) mergedSamples(lim Limits, ilim oneimage.Limits) (*samples, erro
 			}
 			starts[c+1] = pos
 		}
-		planes, err = decodePlanes(need, big, func(c int) ([]byte, error) {
+		planes, err = decodePlanes(ilim.Parallelism, need, big, func(c int) ([]byte, error) {
 			out := make([]byte, plane)
 			cp := starts[c]
 			for y := 0; y < h.h; y++ {

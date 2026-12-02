@@ -19,7 +19,7 @@ func (f *Frame) ToRGB(dst []byte, stride, channels int) {
 	w, h := f.Width, f.Height
 	cw, ch := (w+1)>>1, (h+1)>>1
 	// Rows read the planes and write their own output, so bands run side by side.
-	parallelRows(h, w*h, func(y0, y1 int) {
+	parallelRows(f.workers, h, w*h, func(y0, y1 int) {
 		ur := make([]byte, w)
 		vr := make([]byte, w)
 		for y := y0; y < y1; y++ {

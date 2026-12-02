@@ -70,6 +70,9 @@ func (d *jpegDec) output() (*Pixmap, error) {
 		pf = CMYK8
 	}
 	rw, rh := d.region.Dx(), d.region.Dy()
+	if err := d.lim.CheckFrameBytes(jpegName, rw, rh, pf.BytesPerPixel()); err != nil {
+		return nil, err
+	}
 	pm := NewPixmap(image.Rect(0, 0, rw, rh), pf)
 	if d.prec > 8 {
 		var planes [4][]uint16
@@ -97,7 +100,7 @@ func jpegOutput[T jpegSample](d *jpegDec, cs jpegColor, planes [4][]T, dst []T, 
 	inverted := d.adobe
 	// Output rows only read the planes, so bands of rows run side by side.
 	rh := d.region.Dy()
-	parallelRows(rh, int64(rh)*int64(rw)*int64(n), func(lo, hi int) {
+	parallelRows(d.lim.Parallelism, rh, int64(rh)*int64(rw)*int64(n), func(lo, hi int) {
 		var rows [4][]T
 		for i := 0; i < n; i++ {
 			rows[i] = make([]T, rw, rw+1) // one spare: upsampling writes whole pairs

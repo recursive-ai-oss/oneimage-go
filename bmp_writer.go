@@ -1,0 +1,144 @@
+package oneimage
+
+import (
+	"fmt"
+	"image"
+	"io"
+	"iter"
+	"math"
+)
+
+// BMPWriter writes one BMP image a band of rows at a time, holding only the
+// band being converted, so an image taller than memory allows can be written as
+// it is produced.
+//
+// A BMP normally stores its bottom row first, which a writer that receives
+// rows from the top could only follow by seeking backwards. BMPWriter instead
+// writes the top-down form (a negative height in the header), which the format
+// defines and every common reader accepts, and so works with any [io.Writer].
+// The bytes are those [EncodeBMP] writes with [BMPOptions.TopDown] set, for the
+// same pixels, bit depth and metadata; for the usual bottom-up file call
+// [EncodeBMP] on the whole image. The file size and pixel data size fields are
+// written correctly in the header, which is possible because the size is
+// declared up front.
+type BMPWriter struct {
+	w      io.Writer
+	width  int
+	height int
+	bpp    int
+	stride int
+	pad    int
+	icc    []byte
+	rows   int
+	band   []byte
+	closed bool
+}
+
+// NewBMPWriter starts a BMP of width x height pixels and writes the headers.
+// opts may be nil. BitsPerPixel 0 means 24 here (an opaque image), since the
+// writer cannot look ahead at the pixels for alpha as [EncodeBMP] does: ask for
+// 32 to keep alpha, which is then written as straight alpha with the version 4
+// header. TopDown is implied. meta supplies the ICC profile (embedded after
+// the pixels, with the version 5 header) unless opts.StripMetadata. Files of
+// 4 GiB or more are a [LimitError]. Bands are converted to straight 8-bit
+// RGBA first (premultiplied alpha is divided out).
+func NewBMPWriter(w io.Writer, width, height int, opts *BMPOptions, meta Metadata) (*BMPWriter, error) {
+	var o BMPOptions
+	if opts != nil {
+		o = *opts
+	}
+	if o.BitsPerPixel != 0 && o.BitsPerPixel != 24 && o.BitsPerPixel != 32 {
+		return nil, fmt.Errorf("%w: BMP BitsPerPixel %d is not 0, 24 or 32", ErrOperation, o.BitsPerPixel)
+	}
+	if width < 1 || height < 1 || width > math.MaxInt32 || height > math.MaxInt32 {
+		return nil, fmt.Errorf("%w: BMP size %dx%d is out of range", ErrOperation, width, height)
+	}
+	bpp := o.BitsPerPixel
+	if bpp == 0 {
+		bpp = 24
+	}
+	var icc []byte
+	if !o.StripMetadata {
+		icc = meta.ICC
+	}
+	hdr, stride, _, err := bmpHeader(width, height, bpp, icc, true)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := w.Write(hdr); err != nil {
+		return nil, err
+	}
+	return &BMPWriter{w: w, width: width, height: height, bpp: bpp, stride: int(stride),
+		pad: int(stride) - width*bpp/8, icc: icc}, nil
+}
+
+// WriteRows appends the rows of img, which must be exactly the writer's width
+// wide. It is an error to write more rows than the height given to
+// [NewBMPWriter].
+func (b *BMPWriter) WriteRows(img image.Image) error {
+	if b.closed {
+		return fmt.Errorf("%w: BMPWriter is closed", ErrOperation)
+	}
+	pix, w, h, err := straightRGBA(img)
+	if err != nil {
+		return err
+	}
+	if w != b.width {
+		return fmt.Errorf("%w: band is %d pixels wide, the BMP is %d", ErrOperation, w, b.width)
+	}
+	if b.rows+h > b.height {
+		return fmt.Errorf("%w: more rows than the declared height %d", ErrOperation, b.height)
+	}
+	// A band is written in pieces of about a megabyte, so one tall band does
+	// not double its own size.
+	piece := max(1, min(h, (1<<20)/b.stride))
+	if len(b.band) < piece*b.stride {
+		b.band = make([]byte, piece*b.stride)
+	}
+	for y0 := 0; y0 < h; y0 += piece {
+		n := min(piece, h-y0)
+		parallelRows(0, n, int64(n)*int64(w), func(lo, hi int) {
+			for k := lo; k < hi; k++ {
+				y := y0 + k
+				bmpPackRow(b.band[k*b.stride:][:b.stride], pix[4*w*y:4*w*(y+1)], w, b.bpp, b.pad)
+			}
+		})
+		if _, err := b.w.Write(b.band[:n*b.stride]); err != nil {
+			return err
+		}
+	}
+	b.rows += h
+	return nil
+}
+
+// WriteBands writes every band of seq with [BMPWriter.WriteRows] and closes the
+// writer. It stops at the first error, which is returned (a band error from the
+// sequence included).
+func (b *BMPWriter) WriteBands(seq iter.Seq2[*Pixmap, error]) error {
+	for band, err := range seq {
+		if err != nil {
+			return err
+		}
+		if err := b.WriteRows(band); err != nil {
+			return err
+		}
+	}
+	return b.Close()
+}
+
+// Close finishes the image: fewer rows than the declared height is an error;
+// otherwise the ICC profile, if any, is written after the pixels.
+func (b *BMPWriter) Close() error {
+	if b.closed {
+		return nil
+	}
+	b.closed = true
+	if b.rows != b.height {
+		return fmt.Errorf("%w: wrote %d of %d rows", ErrOperation, b.rows, b.height)
+	}
+	if len(b.icc) > 0 {
+		_, err := b.w.Write(b.icc)
+		return err
+	}
+	return nil
+}

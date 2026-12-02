@@ -647,7 +647,7 @@ func geomSample(p *Pixmap, inv Matrix, ow, oh int, ox, oy float64, c *opConfig) 
 	bgw := make([]float32, nc)
 	resizeUnpackRow(px, 0, s, bgw)
 	wk := make([]float32, sw*sh*nc)
-	resizeParallel(sh, resizeWorkers(sh, int64(sw)*int64(sh)), func(lo, hi int) {
+	resizeParallel(sh, resizeWorkers(c.par, sh, int64(sw)*int64(sh)), func(lo, hi int) {
 		for y := lo; y < hi; y++ {
 			resizeUnpackRow(src, src.Rect.Min.Y+y, s, wk[y*sw*nc:(y+1)*sw*nc])
 		}
@@ -685,7 +685,7 @@ func geomSample(p *Pixmap, inv Matrix, ow, oh int, ox, oy float64, c *opConfig) 
 	}
 	edge := c.edge
 	out := NewPixmap(image.Rect(0, 0, ow, oh), src.Format)
-	resizeParallel(oh, resizeWorkers(oh, int64(ow)*int64(oh)*int64(taps*taps+1)), func(lo, hi int) {
+	resizeParallel(oh, resizeWorkers(c.par, oh, int64(ow)*int64(oh)*int64(taps*taps+1)), func(lo, hi int) {
 		row := make([]float32, ow*nc)
 		wx := make([]float32, taps)
 		wy := make([]float32, taps)

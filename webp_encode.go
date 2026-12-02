@@ -132,7 +132,7 @@ func (webpEncoder) Encode(w io.Writer, img *Image, opts any) error {
 	case o.FilterStrength > 0:
 		fstrength = o.FilterStrength
 	}
-	enc := &webpEnc{o: o, quality: quality, effort: effort, exact: exact, fstrength: fstrength}
+	enc := &webpEnc{par: img.par, o: o, quality: quality, effort: effort, exact: exact, fstrength: fstrength}
 
 	// Frames as straight RGBA.
 	var frames []*Pixmap
@@ -316,6 +316,7 @@ func webpChangedRect(a, b *Pixmap, exact bool) (x0, y0, x1, y1 int, ok bool) {
 }
 
 type webpEnc struct {
+	par       int // goroutine cap for this encode
 	o         WebPOptions
 	quality   int
 	effort    int
@@ -480,12 +481,12 @@ func (e *webpEnc) encodeLossy(src *vp8.Source, rgba []byte, w, h int) ([]byte, e
 	for {
 		data, err := vp8.Encode(src, vp8.EncodeOptions{
 			Quality: q, Effort: e.effort, FilterStrength: e.fstrength, Sharpness: e.o.FilterSharpness,
-			Segments: segs, SNS: sns,
+			Segments: segs, SNS: sns, Workers: e.par,
 		})
 		if err != nil || w*h > 16 || q >= 100 || e.effort == 0 {
 			return data, err
 		}
-		fr, err := vp8.Decode(data)
+		fr, err := vp8.Decode(data, e.par)
 		if err != nil {
 			return data, nil
 		}

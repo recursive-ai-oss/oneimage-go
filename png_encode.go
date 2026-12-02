@@ -126,7 +126,7 @@ func (pngEncoder) Encode(w io.Writer, img *Image, opts any) error {
 	if len(img.Frames) == 0 {
 		return fmt.Errorf("%w: image has no frames", ErrOperation)
 	}
-	e := &pngEnc{opts: o, img: img}
+	e := &pngEnc{opts: o, img: img, par: img.par}
 	if err := e.prepare(); err != nil {
 		return err
 	}
@@ -140,6 +140,7 @@ type pngRaster struct {
 }
 
 type pngEnc struct {
+	par    int // goroutine cap for this encode
 	opts   PNGOptions
 	img    *Image
 	w, h   int
@@ -513,7 +514,7 @@ func (e *pngEnc) write(w io.Writer) error {
 			e.writeRows(zw, e.rasters[i].pix, rect)
 			err = zw.Close()
 		} else {
-			pw := flate.NewParallel(sink, level, true)
+			pw := flate.NewParallel(sink, level, true, e.par)
 			e.writeRowBands(pw, e.rasters[i].pix, rect)
 			err = pw.Close()
 		}

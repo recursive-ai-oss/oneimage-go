@@ -35,6 +35,9 @@ type EncodeOptions struct {
 	// SNS is the strength 0..100 of that spread: the quantizer index of the
 	// busiest segment is raised, and the flattest lowered, by up to SNS*16/100.
 	SNS int
+	// Workers caps the goroutines the encoder uses (0 means GOMAXPROCS); the
+	// output does not depend on it.
+	Workers int
 }
 
 // NewSource converts RGBA pixels (straight alpha, rows stride bytes apart) to

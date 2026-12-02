@@ -402,13 +402,14 @@ func resizeBoxRow(dst, src []float32, f, nc int) {
 	}
 }
 
-// resizeWorkers returns how many goroutines to use for a job of the given
+// resizeWorkers returns how many goroutines (at most par; 0 means the process-wide
+// setting) to use for a job of the given
 // number of units; results never depend on it.
-func resizeWorkers(units int, cost int64) int {
+func resizeWorkers(par int, units int, cost int64) int {
 	if cost < 1<<16 {
 		return 1
 	}
-	n := Parallelism()
+	n := workersFor(par)
 	if n > units {
 		n = units
 	}
@@ -476,7 +477,7 @@ func resizeKernelFilter(f Filter, shrink bool) resample.Filter {
 }
 
 // resizePixmap scales p to nw x nh. The caller has checked the sizes.
-func resizePixmap(p *Pixmap, nw, nh int, filter Filter, linear bool) (*Pixmap, error) {
+func resizePixmap(par int, p *Pixmap, nw, nh int, filter Filter, linear bool) (*Pixmap, error) {
 	sw, sh := p.Rect.Dx(), p.Rect.Dy()
 	if sw == nw && sh == nh {
 		return p, nil
@@ -492,7 +493,7 @@ func resizePixmap(p *Pixmap, nw, nh int, filter Filter, linear bool) (*Pixmap, e
 	if filter == FilterNearest {
 		out = resizeNearest(src, nw, nh)
 	} else {
-		out = resizeSeparable(src, nw, nh, hf, vf, newResizeSpec(src.Format, linear))
+		out = resizeSeparable(par, src, nw, nh, hf, vf, newResizeSpec(src.Format, linear))
 	}
 	if converted {
 		return out.Convert(p.Format)
@@ -527,7 +528,7 @@ func resizeNearestRows[T uint8 | uint16 | float32](out *Pixmap, nh, ch int, xt, 
 	}
 }
 
-func resizeSeparable(src *Pixmap, nw, nh int, hf, vf resample.Filter, s resizeSpec) *Pixmap {
+func resizeSeparable(par int, src *Pixmap, nw, nh int, hf, vf resample.Filter, s resizeSpec) *Pixmap {
 	sw, sh := src.Rect.Dx(), src.Rect.Dy()
 	nc := s.nc
 	// Large reductions first average whole blocks of floor(ratio/2) samples
@@ -553,7 +554,7 @@ func resizeSeparable(src *Pixmap, nw, nh int, hf, vf resample.Filter, s resizeSp
 		ringN = vt.MaxCount
 	}
 	cost := int64(sw) * int64(sh) * int64(nc)
-	workers := resizeWorkers(nh, cost)
+	workers := resizeWorkers(par, nh, cost)
 	resizeParallel(nh, workers, func(lo, hi int) {
 		srcRow := make([]float32, sw*nc)
 		mid := make([]float32, w2*nc)

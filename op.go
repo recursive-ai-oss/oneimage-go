@@ -418,6 +418,7 @@ type opConfig struct {
 	linearSet, edgeSet bool
 	x                  opExtra
 	keepMeta           bool
+	par                int
 }
 
 // OpOption adjusts an operation built by a constructor such as [Resize] or
@@ -429,6 +430,9 @@ func newOpConfig(opts []OpOption) *opConfig {
 	c := &opConfig{}
 	for _, o := range opts {
 		o(c)
+	}
+	if c.par == 0 {
+		c.par = c.limits.Parallelism
 	}
 	c.limits = c.limits.Resolved()
 	return c
@@ -474,6 +478,13 @@ func WithEdge(e Edge) OpOption { return func(c *opConfig) { c.edge, c.edgeSet = 
 // WithExpand chooses whether a transform grows the canvas to hold the whole
 // transformed image (the default) or keeps the source size.
 func WithExpand(on bool) OpOption { return func(c *opConfig) { c.noExpand = !on } }
+
+// WithOpParallelism caps the goroutines the operation uses at n (0 keeps the
+// process-wide setting, see [SetParallelism]). It overrides
+// [Limits.Parallelism] and changes speed only: the pixels are identical for
+// every n. Operations built from the options (resize, colour conversion,
+// layer flattening, ...) read it; the others run on one goroutine anyway.
+func WithOpParallelism(n int) OpOption { return func(c *opConfig) { c.par = n } }
 
 // WithOpLimits bounds the size of the images an operation may create
 // (default [DefaultLimits]). An operation that would exceed them fails with

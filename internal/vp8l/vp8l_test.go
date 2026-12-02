@@ -43,7 +43,7 @@ func TestRoundTrip(t *testing.T) {
 			pix := testImage(kind, sz[0], sz[1], 1)
 			for effort := 0; effort <= 6; effort++ {
 				enc := Encode(pix, sz[0], sz[1], Options{Effort: effort})
-				h, got, err := Decode(enc, 1<<40)
+				h, got, err := Decode(enc, 1<<40, 0)
 				if err != nil {
 					t.Fatalf("%s %v effort %d: %v", kind, sz, effort, err)
 				}
@@ -68,7 +68,7 @@ func FuzzDecode(f *testing.F) {
 	f.Add(Encode(testImage("few", 20, 20, 1), 20, 20, Options{Effort: 2}))
 	f.Add([]byte{0x2f, 0, 0, 0, 0})
 	f.Fuzz(func(t *testing.T, data []byte) {
-		h, pix, err := Decode(data, 1<<20)
+		h, pix, err := Decode(data, 1<<20, 0)
 		if err == nil && len(pix) != h.Width*h.Height {
 			t.Fatalf("got %d pixels for %dx%d", len(pix), h.Width, h.Height)
 		}

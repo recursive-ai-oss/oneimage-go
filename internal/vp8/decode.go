@@ -51,6 +51,8 @@ type Frame struct {
 	Y, U, V       []byte
 	YStride       int
 	UVStride      int
+
+	workers int // goroutine cap for ToRGB (0 means GOMAXPROCS)
 }
 
 // Header holds what the first ten bytes of a frame say.
@@ -147,7 +149,7 @@ type decoder struct {
 // Decode decodes one key frame. The planes grow with the macroblock rows
 // actually decoded, so a short stream that declares a huge frame fails before
 // it allocates in proportion to the declaration.
-func Decode(data []byte) (*Frame, error) {
+func Decode(data []byte, workers int) (*Frame, error) {
 	hdr, err := ParseHeader(data)
 	if err != nil {
 		return nil, err
@@ -166,7 +168,7 @@ func Decode(data []byte) (*Frame, error) {
 	if err := d.setupPartitions(data[pos:]); err != nil {
 		return nil, err
 	}
-	d.f = &Frame{Width: d.w, Height: d.h, YStride: d.mbw * 16, UVStride: d.mbw * 8}
+	d.f = &Frame{Width: d.w, Height: d.h, YStride: d.mbw * 16, UVStride: d.mbw * 8, workers: workers}
 	d.work.mbw = d.mbw
 	d.aboveNz = make([][9]uint8, d.mbw)
 	d.aboveModes = make([][4]uint8, d.mbw)
@@ -180,7 +182,7 @@ func Decode(data []byte) (*Frame, error) {
 		}
 	}
 	if d.filtOK {
-		applyLoopFilter(d.f, d.mbw, d.mbh, d.filters, d.simpleFilter)
+		applyLoopFilter(workers, d.f, d.mbw, d.mbh, d.filters, d.simpleFilter)
 	}
 	return d.f, nil
 }

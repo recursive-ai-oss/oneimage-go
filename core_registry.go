@@ -287,6 +287,7 @@ func (e *SourceChangedError) Is(target error) bool {
 type EncodeOption func(*encodeConfig)
 
 type encodeConfig struct {
+	par    int
 	ctx    context.Context
 	limits Limits
 	reg    *Registry
@@ -297,6 +298,22 @@ type encodeConfig struct {
 // that implements [LimitedEncoder], hands them to it. The default is
 // [DefaultLimits].
 func WithEncodeLimits(l Limits) EncodeOption { return func(c *encodeConfig) { c.limits = l } }
+
+// resolvedLimits is the call's limits with defaults filled in and the
+// parallelism option applied.
+func (c *encodeConfig) resolvedLimits() Limits {
+	l := c.limits
+	if c.par != 0 {
+		l.Parallelism = c.par
+	}
+	return l.Resolved()
+}
+
+// WithEncodeParallelism caps the goroutines this one encode uses at n (0 keeps
+// the process-wide setting, see [SetParallelism]). It overrides
+// [Limits.Parallelism] and changes speed only: the bytes written are identical
+// for every n.
+func WithEncodeParallelism(n int) EncodeOption { return func(c *encodeConfig) { c.par = n } }
 
 // WithEncodeRegistry looks the format up in r instead of the process-wide
 // registry.
@@ -366,7 +383,7 @@ func prepareEncode(img *Image, enc Encoder, c *encodeConfig) (*Image, error) {
 	if len(img.Frames) == 0 {
 		return nil, fmt.Errorf("%w: image has no frames", ErrOperation)
 	}
-	lim := c.limits.Resolved()
+	lim := c.resolvedLimits()
 	sizes := make([]image.Point, len(img.Frames))
 	for i, f := range img.Frames {
 		if f.Image == nil {
@@ -382,6 +399,7 @@ func prepareEncode(img *Image, enc Encoder, c *encodeConfig) (*Image, error) {
 		return nil, err
 	}
 	out := *img
+	out.par = lim.Parallelism
 	if se, ok := enc.(SingleFrameEncoder); ok && se.SingleFrame() && len(out.Frames) > 1 {
 		out.Frames, out.LoopCount = out.Frames[:1], 0
 	}

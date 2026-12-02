@@ -170,7 +170,7 @@ func (e *encoder) chooseFilter() (int, bool) {
 		f.U = append([]byte(nil), e.f.U...)
 		f.V = append([]byte(nil), e.f.V...)
 		if level > 0 {
-			applyLoopFilter(&f, e.mbw, e.mbh, e.filters, false)
+			applyLoopFilter(e.opt.Workers, &f, e.mbw, e.mbh, e.filters, false)
 		}
 		return e.errorOf(&f)
 	}

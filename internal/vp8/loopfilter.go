@@ -5,9 +5,9 @@ package vp8
 // vertical edges, top edge, inner horizontal edges.
 
 // applyLoopFilter filters a reconstructed frame in place.
-func applyLoopFilter(f *Frame, mbw, mbh int, filters []mbFilter, simple bool) {
+func applyLoopFilter(workers int, f *Frame, mbw, mbh int, filters []mbFilter, simple bool) {
 	ys, cs := f.YStride, f.UVStride
-	wavefront(mbw, mbh, func(mx, my int) {
+	wavefront(workers, mbw, mbh, func(mx, my int) {
 		flt := filters[my*mbw+mx]
 		if flt.limit == 0 {
 			return

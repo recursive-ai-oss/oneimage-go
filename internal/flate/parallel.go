@@ -51,12 +51,17 @@ type pres struct {
 }
 
 // NewParallel returns a writer of zlib (zlib true) or raw DEFLATE data at the
-// given level (1 to 9; other values use [DefaultCompression]).
-func NewParallel(dst io.Writer, level int, zlib bool) *Parallel {
+// given level (1 to 9; other values use [DefaultCompression]). At most workers
+// chunks compress at a time (0 means runtime.GOMAXPROCS); the output does not
+// depend on it.
+func NewParallel(dst io.Writer, level int, zlib bool, workers int) *Parallel {
 	if level < 1 || level > 9 {
 		level = DefaultCompression
 	}
-	n := runtime.GOMAXPROCS(0)
+	n := workers
+	if n < 1 {
+		n = runtime.GOMAXPROCS(0)
+	}
 	return &Parallel{dst: dst, level: level, zlib: zlib, sem: make(chan struct{}, n)}
 }
 
