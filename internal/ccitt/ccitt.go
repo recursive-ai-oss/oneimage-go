@@ -207,9 +207,29 @@ func (d *decoder) row2D(ref, cur []int) ([]int, error) {
 // rows*RowBytes(width) bytes and is overwritten. A damaged stream, or one that
 // ends early, returns an error; dst then holds the rows decoded so far.
 func Decode(dst, src []byte, width, rows int, m Mode) error {
+	_, err := decode(dst, src, width, rows, m)
+	return err
+}
+
+// DecodeG4Used decodes Group 4 data as Decode does and also reports how many
+// bytes it consumed: the rows, an end-of-facsimile-block code if one follows
+// (T.6 section 2.4.1.1), and the padding up to the next byte boundary. JBIG2's
+// MMR bitmaps need this to find where the next one starts.
+func DecodeG4Used(dst, src []byte, width, rows int) (int, error) {
+	d, err := decode(dst, src, width, rows, Group4)
+	if err != nil {
+		return 0, err
+	}
+	if d.pos+24 <= d.nbits && d.peek(24) == 0x001001 {
+		d.pos += 24
+	}
+	return (d.pos + 7) >> 3, nil
+}
+
+func decode(dst, src []byte, width, rows int, m Mode) (*decoder, error) {
 	rb := RowBytes(width)
 	if width <= 0 || rows < 0 || len(dst) < rows*rb {
-		return ErrData
+		return nil, ErrData
 	}
 	for i := range dst[:rows*rb] {
 		dst[i] = 0
@@ -231,12 +251,12 @@ func Decode(dst, src []byte, width, rows int, m Mode) error {
 		case Group3TwoD:
 			if !d.skipEOL() {
 				if d.pos >= d.nbits {
-					return ErrShort
+					return d, ErrShort
 				}
-				return ErrData
+				return d, ErrData
 			}
 			if d.pos >= d.nbits {
-				return ErrShort
+				return d, ErrShort
 			}
 			tag := d.bitAt(d.pos)
 			d.pos++
@@ -249,7 +269,7 @@ func Decode(dst, src []byte, width, rows int, m Mode) error {
 			cur, err = d.row2D(ref, cur)
 		}
 		if err != nil {
-			return err
+			return d, err
 		}
 		paintRow(dst[y*rb:(y+1)*rb], cur, width)
 		ref = padRef(ref[:0], width)[:0]
@@ -260,7 +280,7 @@ func Decode(dst, src []byte, width, rows int, m Mode) error {
 		}
 		ref = append(ref, width, width, width, width)
 	}
-	return nil
+	return d, nil
 }
 
 func padRef(ref []int, w int) []int { return append(ref, w, w, w, w) }
