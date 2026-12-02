@@ -501,41 +501,42 @@ func (r *renderer) layoutText(n *node, st *style, vp [2]float64) (*textLayout, e
 		if err != nil {
 			return nil, err
 		}
-		// pen positions along the writing axis
-		pen := 0.0
-		var adv float64
+		// The current text position moves with every cluster; dx and dy shift it
+		// for good (SVG 1.1 section 10.5).
+		cx, cy := curX, curY
+		pen0 := cx
+		if vert {
+			pen0 = cy
+		}
 		for i := range items {
 			it := &items[i]
 			c := &cs[it.ch]
 			ts := &c.st.textProps
-			if vert {
-				pen += c.dy
-			} else {
-				pen += c.dx
+			if !math.IsNaN(c.x) {
+				cx = c.x
 			}
-			it.x, it.y = curX, curY
-			if vert {
-				it.y += pen
-				it.x += c.dx
-				if !math.IsNaN(c.x) {
-					it.x = c.x + c.dx
-				}
-			} else {
-				it.x += pen
-				it.y += c.dy
-				if !math.IsNaN(c.y) {
-					it.y = c.y + c.dy
-				}
+			if !math.IsNaN(c.y) {
+				cy = c.y
 			}
+			cx += c.dx
+			cy += c.dy
+			it.x, it.y = cx, cy
 			it.rot = c.rot
 			a := it.adv + ts.letterSp
 			if isSpaceRune(c.r) {
 				a += ts.wordSp
 			}
-			pen += a
-			adv = pen
+			if vert {
+				cy += a
+			} else {
+				cx += a
+			}
 		}
-		_ = adv
+		pen := cx - pen0
+		if vert {
+			pen = cy - pen0
+		}
+		curX, curY = cx, cy
 		// text-anchor on the chunk
 		shift := 0.0
 		switch cs[0].st.textProps.anchor {
@@ -564,11 +565,6 @@ func (r *renderer) layoutText(n *node, st *style, vp [2]float64) (*textLayout, e
 				}
 				r.emitGlyph(lay, it, cs, geom.Matrix{1, 0, 0, 1, it.x, it.y})
 			}
-		}
-		if vert {
-			curY += pen
-		} else {
-			curX += pen
 		}
 		r.emitDecorations(lay, items, cs, shift, vert)
 	}
