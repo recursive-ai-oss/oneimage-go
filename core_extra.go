@@ -91,6 +91,19 @@ func Parallelism() int {
 	return runtime.GOMAXPROCS(0)
 }
 
+// workersFor turns a per-call cap into a goroutine count: positive values are
+// used as given, 0 means the process-wide setting and a negative value means
+// runtime.GOMAXPROCS.
+func workersFor(par int) int {
+	switch {
+	case par > 0:
+		return par
+	case par < 0:
+		return runtime.GOMAXPROCS(0)
+	}
+	return Parallelism()
+}
+
 // ResizePixmap scales src into dst, which fixes the output size and format:
 // the source is stretched to dst's bounds (use [ResizeSize] to find the size
 // that keeps an aspect ratio) and converted to dst's pixel format. Options

@@ -365,6 +365,18 @@ func decodeDIB(hdr []byte, d *dibHeader, pixOff int, lim Limits, ico, keepIndexe
 	} else if stride*int64(h) > int64(len(px)) {
 		return nil, bmpFormatErr("data ends inside the pixel data")
 	}
+	// The output frame is the biggest buffer: one byte a pixel when kept
+	// indexed, four with alpha (or the icon's mask), else three.
+	frameBPP := 3
+	switch {
+	case d.bpp <= 8 && keepIndexed && !ico:
+		frameBPP = 1
+	case d.hasAlpha || ico:
+		frameBPP = 4
+	}
+	if err := lim.CheckFrameBytes(bmpName, w, h, frameBPP); err != nil {
+		return nil, err
+	}
 	// Colour table.
 	var pal [256][3]uint8
 	for i := range d.entries {

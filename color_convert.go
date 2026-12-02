@@ -21,6 +21,7 @@ type ColorOption func(*colorConfig)
 type colorConfig struct {
 	intent RenderingIntent
 	bpc    bool
+	par    int
 }
 
 // WithIntent selects the rendering intent (default [RelativeColorimetric]).
@@ -29,6 +30,11 @@ func WithIntent(i RenderingIntent) ColorOption { return func(c *colorConfig) { c
 // WithBlackPointCompensation turns black point compensation on or off
 // (default on). It has no effect for [AbsoluteColorimetric].
 func WithBlackPointCompensation(on bool) ColorOption { return func(c *colorConfig) { c.bpc = on } }
+
+// WithColorParallelism caps the goroutines the pixel conversions of the
+// transform use at n (0 keeps the process-wide setting, see
+// [SetParallelism]). The converted pixels are identical for every n.
+func WithColorParallelism(n int) ColorOption { return func(c *colorConfig) { c.par = n } }
 
 func newColorConfig(opts []ColorOption) colorConfig {
 	c := colorConfig{intent: RelativeColorimetric, bpc: true}
@@ -45,6 +51,7 @@ func newColorConfig(opts []ColorOption) colorConfig {
 type ColorTransform struct {
 	t        *icc.Transform
 	src, dst *Profile
+	par      int
 }
 
 // NewColorTransform returns the conversion from src to dst for the given
@@ -62,7 +69,7 @@ func NewColorTransform(src, dst *Profile, opts ...ColorOption) (*ColorTransform,
 	if err != nil {
 		return nil, err
 	}
-	return &ColorTransform{t: t, src: src, dst: dst}, nil
+	return &ColorTransform{t: t, src: src, dst: dst, par: c.par}, nil
 }
 
 // Source and Destination return the profiles the transform converts between.
@@ -204,7 +211,7 @@ func (t *ColorTransform) convertInto(p, q *Pixmap) {
 	direct := sf.Alpha != AlphaPremultiplied && sf.Sample == df.Sample && sf.Sample != Float16 && df.Model != Lab && sf.Model != Lab
 	if direct || (sf.Sample == Float32 && sf.Alpha != AlphaPremultiplied) {
 		grid := t.t.UseGrid(w * h)
-		colorParallelRows(h, w*h, func(y0, y1 int) {
+		colorParallelRows(t.par, h, w*h, func(y0, y1 int) {
 			for y := y0; y < y1; y++ {
 				so, do := y*p.Stride, y*q.Stride
 				switch sf.Sample {
@@ -413,8 +420,8 @@ func (m *Image) ConvertPixels(f PixelFormat) (*Image, error) {
 // colorParallelRows runs fn over the row range [0, h) split into bands on several
 // goroutines when the image has at least 65,536 pixels. Rows are independent,
 // so the result never depends on how the work was split.
-func colorParallelRows(h, pixels int, fn func(y0, y1 int)) {
-	workers := Parallelism()
+func colorParallelRows(par, h, pixels int, fn func(y0, y1 int)) {
+	workers := workersFor(par)
 	if workers > 8 {
 		workers = 8
 	}

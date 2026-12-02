@@ -51,6 +51,8 @@ type Frame struct {
 	Y, U, V       []byte
 	YStride       int
 	UVStride      int
+
+	workers int // goroutine cap for ToRGB (0 means GOMAXPROCS)
 }
 
 // Header holds what the first ten bytes of a frame say.
@@ -111,6 +113,7 @@ type mbFilter struct {
 }
 
 type decoder struct {
+	maxBytes       int64 // cap on the planes, 0 for none
 	w, h, mbw, mbh int
 	br             boolReader
 	parts          []boolReader
@@ -145,14 +148,15 @@ type decoder struct {
 }
 
 // Decode decodes one key frame. The planes grow with the macroblock rows
-// actually decoded, so a short stream that declares a huge frame fails before
+// actually decoded (and stop with [ErrOverLimit] when they would pass maxBytes,
+// if that is positive), so a short stream that declares a huge frame fails before
 // it allocates in proportion to the declaration.
-func Decode(data []byte) (*Frame, error) {
+func Decode(data []byte, workers int, maxBytes int64) (*Frame, error) {
 	hdr, err := ParseHeader(data)
 	if err != nil {
 		return nil, err
 	}
-	d := &decoder{w: hdr.Width, h: hdr.Height}
+	d := &decoder{w: hdr.Width, h: hdr.Height, maxBytes: maxBytes}
 	d.mbw, d.mbh = (d.w+15)>>4, (d.h+15)>>4
 	pos := 10
 	if hdr.FirstPartition > len(data)-pos {
@@ -166,7 +170,7 @@ func Decode(data []byte) (*Frame, error) {
 	if err := d.setupPartitions(data[pos:]); err != nil {
 		return nil, err
 	}
-	d.f = &Frame{Width: d.w, Height: d.h, YStride: d.mbw * 16, UVStride: d.mbw * 8}
+	d.f = &Frame{Width: d.w, Height: d.h, YStride: d.mbw * 16, UVStride: d.mbw * 8, workers: workers}
 	d.work.mbw = d.mbw
 	d.aboveNz = make([][9]uint8, d.mbw)
 	d.aboveModes = make([][4]uint8, d.mbw)
@@ -180,7 +184,7 @@ func Decode(data []byte) (*Frame, error) {
 		}
 	}
 	if d.filtOK {
-		applyLoopFilter(d.f, d.mbw, d.mbh, d.filters, d.simpleFilter)
+		applyLoopFilter(workers, d.f, d.mbw, d.mbh, d.filters, d.simpleFilter)
 	}
 	return d.f, nil
 }
@@ -340,6 +344,9 @@ func (d *decoder) setupPartitions(rest []byte) error {
 
 func (d *decoder) decodeRow(my int) error {
 	f := d.f
+	if d.maxBytes > 0 && int64(len(f.Y)+len(f.U)+len(f.V))+int64(16*f.YStride+16*f.UVStride) > d.maxBytes {
+		return ErrOverLimit
+	}
 	f.Y = append(f.Y, make([]byte, 16*f.YStride)...)
 	f.U = append(f.U, make([]byte, 8*f.UVStride)...)
 	f.V = append(f.V, make([]byte, 8*f.UVStride)...)

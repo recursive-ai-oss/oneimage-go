@@ -57,6 +57,10 @@ type DocumentOptions struct {
 	// Spill, when set, lets sealed layer pixels move out of memory; see
 	// [SpillOptions].
 	Spill *SpillOptions
+	// Parallelism caps the goroutines one render uses (0 means the
+	// process-wide setting, see [SetParallelism]). The pixels are identical
+	// for every value.
+	Parallelism int
 }
 
 // Limits of the layer model.

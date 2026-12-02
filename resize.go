@@ -80,7 +80,7 @@ func (o *resizeOp) Apply(img *Image) (*Image, error) {
 			return nil, err
 		}
 		return opMapFrames(img, func(p *Pixmap) (*Pixmap, error) {
-			s, err := resizePixmap(p, o.w, o.h, c.filter, !c.stored)
+			s, err := resizePixmap(c.par, p, o.w, o.h, c.filter, !c.stored)
 			if err != nil {
 				return nil, err
 			}
@@ -99,7 +99,7 @@ func (o *resizeOp) Apply(img *Image) (*Image, error) {
 		return nil, err
 	}
 	return opMapFrames(img, func(p *Pixmap) (*Pixmap, error) {
-		s, err := resizePixmap(p, pl.w, pl.h, c.filter, !c.stored)
+		s, err := resizePixmap(c.par, p, pl.w, pl.h, c.filter, !c.stored)
 		if err != nil {
 			return nil, err
 		}

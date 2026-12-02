@@ -440,7 +440,7 @@ func (f *File) layerSamples(rec *rawLayer, p *parsed, c *readConfig, prof *oneim
 		ids = append(ids, i)
 	}
 	ids = append(ids, -1)
-	planes, err := decodePlanes(len(ids), big, func(i int) ([]byte, error) { return dec(ids[i]) })
+	planes, err := decodePlanes(c.ilim.Parallelism, len(ids), big, func(i int) ([]byte, error) { return dec(ids[i]) })
 	if err != nil {
 		return nil, err
 	}

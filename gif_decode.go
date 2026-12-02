@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"errors"
 	"image"
-	"runtime"
 	"time"
 
 	"recursiveai.org/go/oneimage/internal/lzw"
@@ -368,7 +367,7 @@ func (gifDecoder) Decode(data []byte, req *DecodeRequest) (*Image, error) {
 		lzwErr   error
 	}
 	// Batches bound how many decoded frames wait to be drawn.
-	batch := max(4, 4*runtime.GOMAXPROCS(0))
+	batch := max(4, 4*lim.Parallelism)
 	for base := 0; base < nf; base += batch {
 		end := min(base+batch, nf)
 		fd := make([]gifFrameData, end-base)
@@ -404,7 +403,7 @@ func (gifDecoder) Decode(data []byte, req *DecodeRequest) (*Image, error) {
 			fd[i-base].pal = pal
 			pending += int64(pixels)
 		}
-		parallelRows(end-base, pending, func(lo, hi int) {
+		parallelRows(lim.Parallelism, end-base, pending, func(lo, hi int) {
 			var lz lzw.Decoder
 			var packed []byte
 			for i := lo; i < hi; i++ {

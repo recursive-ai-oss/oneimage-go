@@ -4,7 +4,6 @@ import (
 	"image"
 	"image/color"
 	"math"
-	"runtime"
 	"sync"
 	"sync/atomic"
 )
@@ -535,8 +534,11 @@ func (p *tiffPage) decode(region image.Rectangle) (image.Image, error) {
 	if err := p.precheck(jobs); err != nil {
 		return nil, err
 	}
+	if err := p.lim.CheckFrameBytes(tiffName, region.Dx(), region.Dy(), p.fmt.BytesPerPixel()); err != nil {
+		return nil, err
+	}
 	pm := NewPixmap(image.Rect(0, 0, region.Dx(), region.Dy()), p.fmt)
-	workers := min(len(jobs), min(runtime.GOMAXPROCS(0), 8))
+	workers := min(len(jobs), min(p.lim.Parallelism, 8))
 	if int64(region.Dx())*int64(region.Dy()) < 1<<16 {
 		workers = min(workers, 1)
 	}
@@ -574,7 +576,7 @@ func (p *tiffPage) decode(region image.Rectangle) (image.Image, error) {
 		}
 	}
 	if p.assoc {
-		tiffUnassociate(pm)
+		tiffUnassociate(p.lim.Parallelism, pm)
 	}
 	if p.keepIndexed {
 		pal := make(color.Palette, len(p.pal))
@@ -661,12 +663,12 @@ func (p *tiffPage) decodeChunk(w *tiffWork, pm *Pixmap, region image.Rectangle, 
 // tiffUnassociate divides premultiplied colour out of a pixmap whose alpha was
 // stored associated (TIFF 6.0 section 18: ExtraSamples 1), rounding to
 // nearest; fully transparent pixels become colour 0.
-func tiffUnassociate(pm *Pixmap) {
+func tiffUnassociate(par int, pm *Pixmap) {
 	f := pm.Format
 	oc := f.Channels()
 	nc := oc - 1
 	w := pm.Rect.Dx()
-	parallelRows(pm.Rect.Dy(), int64(pm.Rect.Dy())*int64(w)*4, func(y0, y1 int) {
+	parallelRows(par, pm.Rect.Dy(), int64(pm.Rect.Dy())*int64(w)*4, func(y0, y1 int) {
 		for y := y0; y < y1; y++ {
 			switch f.Sample {
 			case Uint8:

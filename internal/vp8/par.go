@@ -9,8 +9,11 @@ import (
 // parallelRows runs fn over [0, n) in contiguous ranges on several goroutines
 // when the job is big enough to pay for them. The ranges never overlap, so
 // the result is the same whatever the number of goroutines.
-func parallelRows(n int, cost int, fn func(lo, hi int)) {
-	workers := min(runtime.GOMAXPROCS(0), n)
+func parallelRows(workers, n int, cost int, fn func(lo, hi int)) {
+	if workers < 1 {
+		workers = runtime.GOMAXPROCS(0)
+	}
+	workers = min(workers, n)
 	if workers < 2 || cost < 1<<16 {
 		fn(0, n)
 		return
@@ -33,8 +36,11 @@ func parallelRows(n int, cost int, fn func(lo, hi int)) {
 // rows of the one above, which its right neighbour has already edited.
 // Rows go to workers round-robin and a row waits on the progress of the row
 // above. It falls back to raster order for small frames or one processor.
-func wavefront(mbw, mbh int, fn func(mx, my int)) {
-	workers := min(runtime.GOMAXPROCS(0), mbh)
+func wavefront(workers, mbw, mbh int, fn func(mx, my int)) {
+	if workers < 1 {
+		workers = runtime.GOMAXPROCS(0)
+	}
+	workers = min(workers, mbh)
 	if workers < 2 || mbw*mbh < 256 {
 		for my := 0; my < mbh; my++ {
 			for mx := 0; mx < mbw; mx++ {

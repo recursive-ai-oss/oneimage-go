@@ -40,7 +40,7 @@ func parallelInput(n int, seed uint64) []byte {
 func compressParallel(t *testing.T, data []byte, level int, zl bool, writeSize int) []byte {
 	t.Helper()
 	var out bytes.Buffer
-	p := flate.NewParallel(&out, level, zl)
+	p := flate.NewParallel(&out, level, zl, 0)
 	for d := data; len(d) > 0; {
 		n := min(len(d), writeSize)
 		if _, err := p.Write(d[:n]); err != nil {

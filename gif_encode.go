@@ -96,7 +96,7 @@ func (gifEncoder) Encode(w io.Writer, img *Image, opts any) error {
 	if len(img.Frames) == 0 {
 		return fmt.Errorf("%w: image has no frames", ErrOperation)
 	}
-	e := &gifEnc{opts: o, img: img}
+	e := &gifEnc{opts: o, img: img, par: img.par}
 	if err := e.load(); err != nil {
 		return err
 	}
@@ -150,6 +150,7 @@ type gifOutFrame struct {
 }
 
 type gifEnc struct {
+	par    int // goroutine cap for this encode
 	opts   GIFOptions
 	img    *Image
 	w, h   int
@@ -176,7 +177,7 @@ func (e *gifEnc) load() error {
 	if b := e.img.Frames[0].Image.Bounds(); b.Dx() > 0 && b.Dy() > 0 {
 		size = int64(b.Dx()) * int64(b.Dy())
 	}
-	parallelRows(n, int64(n)*size*4, func(lo, hi int) {
+	parallelRows(e.par, n, int64(n)*size*4, func(lo, hi int) {
 		for i := lo; i < hi; i++ {
 			r := &res[i]
 			r.pix, r.w, r.h, r.err = straightRGBA(e.img.Frames[i].Image)
@@ -347,7 +348,7 @@ func (e *gifEnc) plan() {
 	// The first frame fixes the global palette; the others only read it, so
 	// they plan side by side.
 	doFrame(0)
-	parallelRows(n-1, int64(n)*int64(e.w)*int64(e.h)*4, func(lo, hi int) {
+	parallelRows(e.par, n-1, int64(n)*int64(e.w)*int64(e.h)*4, func(lo, hi int) {
 		for i := lo + 1; i < hi+1; i++ {
 			doFrame(i)
 		}
@@ -539,7 +540,7 @@ func (e *gifEnc) assemble() []byte {
 	}
 	// Frames compress independently; the bytes are joined in frame order.
 	lzwData := make([][]byte, n)
-	parallelRows(n, int64(n)*int64(e.w)*int64(e.h)*8, func(lo, hi int) {
+	parallelRows(e.par, n, int64(n)*int64(e.w)*int64(e.h)*8, func(lo, hi int) {
 		for i := lo; i < hi; i++ {
 			f := &e.frames[i]
 			minCode := max(2, tableBits(len(f.pal.colors)))

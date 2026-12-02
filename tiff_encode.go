@@ -90,8 +90,16 @@ expand:
 		}
 		pm, f = q, q.Format
 	}
-	o := &tiffOut{w: pm.Rect.Dx(), h: pm.Rect.Dy(), spp: f.Channels(), sampleFmt: 1,
-		pix8: pm.Pix8, pix16: pm.Pix16, pixF: pm.PixF, stride: pm.Stride}
+	o := &tiffOut{w: pm.Rect.Dx(), h: pm.Rect.Dy(), pix8: pm.Pix8, pix16: pm.Pix16, pixF: pm.PixF, stride: pm.Stride}
+	tiffFormatFields(o, f)
+	return o, nil
+}
+
+// tiffFormatFields sets the sample layout of a page (TIFF 6.0 section 8:
+// BitsPerSample, PhotometricInterpretation, SampleFormat, ExtraSamples) from
+// a pixel format.
+func tiffFormatFields(o *tiffOut, f PixelFormat) {
+	o.spp, o.sampleFmt = f.Channels(), 1
 	switch f.Sample {
 	case Uint8:
 		o.bps = 8
@@ -114,7 +122,6 @@ expand:
 	case AlphaPremultiplied:
 		o.extra = 1
 	}
-	return o, nil
 }
 
 func (tiffEncoder) Encode(w io.Writer, img *Image, opts any) error {
@@ -133,24 +140,10 @@ func (tiffEncoder) Encode(w io.Writer, img *Image, opts any) error {
 	if img == nil || len(img.Frames) == 0 {
 		return fmt.Errorf("%w: no image to encode", ErrOperation)
 	}
-	switch o.Compression {
-	case 0, TIFFCompressionNone, TIFFCompressionLZW, TIFFCompressionDeflate, TIFFCompressionPackBits:
-	default:
-		return tiffUnsupported("writing " + o.Compression.String() + " compression")
+	if err := tiffCheckOptions(&o); err != nil {
+		return err
 	}
-	if o.Compression == 0 {
-		o.Compression = TIFFCompressionNone
-	}
-	if o.DeflateLevel < 0 || o.DeflateLevel > 9 {
-		return fmt.Errorf("%w: Deflate level %d is outside 1..9", ErrOperation, o.DeflateLevel)
-	}
-	if o.DeflateLevel == 0 {
-		o.DeflateLevel = 6
-	}
-	if o.RowsPerStrip < 0 {
-		return fmt.Errorf("%w: rows per strip %d", ErrOperation, o.RowsPerStrip)
-	}
-	e := &tiffWriter{o: o}
+	e := &tiffWriter{o: o, par: img.par}
 	if o.Compression == TIFFCompressionNone || o.Compression == TIFFCompressionPackBits {
 		// Room for the samples, so the buffer is not regrown while strips are appended.
 		var n int64
@@ -245,6 +238,28 @@ func (tiffEncoder) Encode(w io.Writer, img *Image, opts any) error {
 	return err
 }
 
+// tiffCheckOptions validates the encoder options and fills in the defaults.
+func tiffCheckOptions(o *TIFFOptions) error {
+	switch o.Compression {
+	case 0, TIFFCompressionNone, TIFFCompressionLZW, TIFFCompressionDeflate, TIFFCompressionPackBits:
+	default:
+		return tiffUnsupported("writing " + o.Compression.String() + " compression")
+	}
+	if o.Compression == 0 {
+		o.Compression = TIFFCompressionNone
+	}
+	if o.DeflateLevel < 0 || o.DeflateLevel > 9 {
+		return fmt.Errorf("%w: Deflate level %d is outside 1..9", ErrOperation, o.DeflateLevel)
+	}
+	if o.DeflateLevel == 0 {
+		o.DeflateLevel = 6
+	}
+	if o.RowsPerStrip < 0 {
+		return fmt.Errorf("%w: rows per strip %d", ErrOperation, o.RowsPerStrip)
+	}
+	return nil
+}
+
 // tiffOrder is a byte order that can also append.
 type tiffOrder interface {
 	binary.ByteOrder
@@ -252,6 +267,7 @@ type tiffOrder interface {
 }
 
 type tiffWriter struct {
+	par int // goroutine cap for this encode
 	o   TIFFOptions
 	bo  tiffOrder
 	buf []byte
@@ -260,6 +276,10 @@ type tiffWriter struct {
 	// total length, so a file offset is len(buf)+ext.
 	segs []tiffSeg
 	ext  int
+	// base is the file offset of buf[0]: zero when buf holds the whole file, and
+	// the position of the first buffered byte when a streaming writer keeps only
+	// the directory it is building.
+	base int
 }
 
 type tiffSeg struct {
@@ -268,7 +288,7 @@ type tiffSeg struct {
 }
 
 // pos is the file offset of the next byte to be written.
-func (e *tiffWriter) pos() int { return len(e.buf) + e.ext }
+func (e *tiffWriter) pos() int { return e.base + len(e.buf) + e.ext }
 
 func (e *tiffWriter) hdr(version int) []byte {
 	b := make([]byte, 4)
@@ -383,40 +403,11 @@ func (e *tiffWriter) page(p *tiffOut, first bool, md *Metadata) (ifdOff, nextAt 
 		// side and are laid out in strip order afterwards.
 		datas := make([][]byte, nStrips)
 		errs := make([]error, nStrips)
-		parallelRows(nStrips, int64(p.h)*int64(bytesPerRow)*8, func(lo, hi int) {
-			raw := make([]byte, 0, bytesPerRow*rps)
-			var tmp []byte
-			var zw *flate.Writer
-			var bb bytes.Buffer
+		parallelRows(e.par, nStrips, int64(p.h)*int64(bytesPerRow)*8, func(lo, hi int) {
+			var sc tiffStripCoder
 			for s := lo; s < hi; s++ {
 				y0 := s * rps
-				rows := min(rps, p.h-y0)
-				raw = raw[:0]
-				for y := y0; y < y0+rows; y++ {
-					raw = e.appendRow(raw, p, y, pred)
-				}
-				switch o.Compression {
-				case TIFFCompressionPackBits:
-					tmp = tmp[:0]
-					for y := 0; y < rows; y++ {
-						tmp = tiffPackBitsRow(tmp, raw[y*bytesPerRow:(y+1)*bytesPerRow])
-					}
-					datas[s] = append([]byte(nil), tmp...)
-				case TIFFCompressionLZW:
-					tmp, errs[s] = lzw.Append(tmp[:0], raw, lzw.Config{LitWidth: 8, Order: lzw.MSB, EarlyChange: true})
-					datas[s] = append([]byte(nil), tmp...)
-				case TIFFCompressionDeflate:
-					bb.Reset()
-					if zw == nil {
-						zw = flate.NewZlibWriter(&bb, o.DeflateLevel)
-					} else {
-						zw.Reset(&bb, o.DeflateLevel, true)
-					}
-					if _, errs[s] = zw.Write(raw); errs[s] == nil {
-						errs[s] = zw.Close()
-					}
-					datas[s] = append([]byte(nil), bb.Bytes()...)
-				}
+				datas[s], errs[s] = sc.code(e, p, y0, min(rps, p.h-y0), pred)
 			}
 		})
 		for s, data := range datas {
@@ -431,6 +422,15 @@ func (e *tiffWriter) page(p *tiffOut, first bool, md *Metadata) (ifdOff, nextAt 
 		}
 	}
 
+	tags := e.pageTags(p, rps, pred, offs, cnts, first, md)
+	return e.writeIFD(tags)
+}
+
+// pageTags builds the sorted directory entries of a page whose strips are
+// laid out at offs with byte counts cnts. For the first page it also writes
+// the Exif and GPS directories (into e.buf) that the entries point at.
+func (e *tiffWriter) pageTags(p *tiffOut, rps, pred int, offs, cnts []int, first bool, md *Metadata) []tiffTag {
+	o := e.o
 	var tags []tiffTag
 	tags = append(tags,
 		e.long(tagImageWidth, p.w), e.long(tagImageLength, p.h),
@@ -470,7 +470,53 @@ func (e *tiffWriter) page(p *tiffOut, first bool, md *Metadata) (ifdOff, nextAt 
 		tags = append(tags, e.exifTags(md.Exif)...)
 	}
 	sort.SliceStable(tags, func(i, j int) bool { return tags[i].tag < tags[j].tag })
-	return e.writeIFD(tags)
+	return tags
+}
+
+// tiffStripCoder holds the scratch buffers one goroutine reuses to compress
+// strips.
+type tiffStripCoder struct {
+	raw, tmp []byte
+	zw       *flate.Writer
+	bb       bytes.Buffer
+}
+
+// code returns the file bytes of the strip made of rows y0..y0+rows of p:
+// the rows with the predictor applied, then compressed as e.o chooses. The
+// result is a fresh slice.
+func (sc *tiffStripCoder) code(e *tiffWriter, p *tiffOut, y0, rows, pred int) ([]byte, error) {
+	bytesPerRow := (p.w*p.spp*p.bps + 7) / 8
+	sc.raw = sc.raw[:0]
+	for y := y0; y < y0+rows; y++ {
+		sc.raw = e.appendRow(sc.raw, p, y, pred)
+	}
+	switch e.o.Compression {
+	case TIFFCompressionPackBits:
+		sc.tmp = sc.tmp[:0]
+		for y := 0; y < rows; y++ {
+			sc.tmp = tiffPackBitsRow(sc.tmp, sc.raw[y*bytesPerRow:(y+1)*bytesPerRow])
+		}
+		return append([]byte(nil), sc.tmp...), nil
+	case TIFFCompressionLZW:
+		var err error
+		sc.tmp, err = lzw.Append(sc.tmp[:0], sc.raw, lzw.Config{LitWidth: 8, Order: lzw.MSB, EarlyChange: true})
+		return append([]byte(nil), sc.tmp...), err
+	case TIFFCompressionDeflate:
+		sc.bb.Reset()
+		if sc.zw == nil {
+			sc.zw = flate.NewZlibWriter(&sc.bb, e.o.DeflateLevel)
+		} else {
+			sc.zw.Reset(&sc.bb, e.o.DeflateLevel, true)
+		}
+		if _, err := sc.zw.Write(sc.raw); err != nil {
+			return nil, err
+		}
+		if err := sc.zw.Close(); err != nil {
+			return nil, err
+		}
+		return append([]byte(nil), sc.bb.Bytes()...), nil
+	}
+	return append([]byte(nil), sc.raw...), nil
 }
 
 func repeatInt(v, n int) []int {

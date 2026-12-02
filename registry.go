@@ -190,6 +190,7 @@ func Detect(head []byte) (Format, bool) {
 type DecodeOption func(*decodeConfig)
 
 type decodeConfig struct {
+	par       int
 	req       DecodeRequest
 	format    string
 	reg       *Registry
@@ -233,9 +234,18 @@ func newDecodeConfig(opts []DecodeOption) *decodeConfig {
 	if !c.limitsSet && c.reg != nil && c.reg.hasLimits {
 		c.req.Limits = c.reg.limits
 	}
+	if c.par != 0 {
+		c.req.Limits.Parallelism = c.par
+	}
 	c.req.Limits = c.req.Limits.Resolved()
 	return c
 }
+
+// WithDecodeParallelism caps the goroutines this one decode uses at n (1 runs
+// it on the calling goroutine's own work alone; 0 keeps the process-wide
+// setting, see [SetParallelism]). It overrides [Limits.Parallelism] and changes
+// speed only: the decoded pixels are identical for every n.
+func WithDecodeParallelism(n int) DecodeOption { return func(c *decodeConfig) { c.par = n } }
 
 // readAll drains r up to max bytes and fails with a LimitError beyond that.
 func readAll(r io.Reader, max int64) ([]byte, error) {
@@ -485,7 +495,7 @@ func Encode(w io.Writer, img image.Image, format string, opts any, eopts ...Enco
 		return err
 	}
 	if le, ok := f.Encoder.(LimitedEncoder); ok {
-		return le.EncodeLimited(w, prepared, opts, c.limits.Resolved())
+		return le.EncodeLimited(w, prepared, opts, c.resolvedLimits())
 	}
 	return f.Encoder.Encode(w, prepared, opts)
 }

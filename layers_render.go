@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"image"
 	"math"
-	"runtime"
 	"sync"
 	"sync/atomic"
 
@@ -179,7 +178,7 @@ func (sn *DocumentSnapshot) RenderRegion(r image.Rectangle) (*Pixmap, error) {
 			tiles = append(tiles, [2]int{tx, ty})
 		}
 	}
-	workers := min(runtime.GOMAXPROCS(0), 8, len(tiles))
+	workers := min(workersFor(sn.doc.opts.Parallelism), 8, len(tiles))
 	var next int64 = -1
 	var firstErr atomic.Value
 	var wg sync.WaitGroup

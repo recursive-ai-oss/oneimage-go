@@ -365,11 +365,12 @@ func unmatteWhite(pm *oneimage.Pixmap, colors int) {
 	}
 }
 
-// decodePlanes decodes several channels, in parallel when they are large.
-func decodePlanes(n int, big bool, fn func(i int) ([]byte, error)) ([][]byte, error) {
+// decodePlanes decodes several channels, in parallel (on at most par
+// goroutines) when they are large.
+func decodePlanes(par, n int, big bool, fn func(i int) ([]byte, error)) ([][]byte, error) {
 	out := make([][]byte, n)
 	errs := make([]error, n)
-	if !big || n < 2 {
+	if !big || n < 2 || par == 1 {
 		for i := range out {
 			if out[i], errs[i] = fn(i); errs[i] != nil {
 				return nil, errs[i]
@@ -378,10 +379,15 @@ func decodePlanes(n int, big bool, fn func(i int) ([]byte, error)) ([][]byte, er
 		return out, nil
 	}
 	var wg sync.WaitGroup
+	sem := make(chan struct{}, max(par, n))
+	if par > 0 {
+		sem = make(chan struct{}, par)
+	}
 	for i := range out {
 		wg.Add(1)
+		sem <- struct{}{}
 		go func() {
-			defer wg.Done()
+			defer func() { <-sem; wg.Done() }()
 			out[i], errs[i] = fn(i)
 		}()
 	}

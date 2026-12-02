@@ -3,7 +3,6 @@ package oneimage
 import (
 	"fmt"
 	"image"
-	"runtime"
 	"sync"
 )
 
@@ -72,6 +71,10 @@ func (d *jpegDec) setup() error {
 		if d.prog {
 			work += int64(c.pbw) * int64(c.pbh) * 128
 		}
+	}
+	// The planes (and progressive coefficients) are one frame's memory.
+	if work > d.lim.MaxFrameBytes {
+		return &LimitError{Format: jpegName, Limit: "frame bytes", Value: work, Max: d.lim.MaxFrameBytes}
 	}
 	// A hostile header can declare far more data than the file could hold;
 	// check the working memory against the input size before allocating.
@@ -229,10 +232,10 @@ func (d *jpegDec) scan(b []byte) error {
 	ri := d.restart
 	rst := 0
 	total := mcuW * mcuH
-	if !d.prog && !d.arith && ri > 0 && runtime.GOMAXPROCS(0) > 1 && d.scanRestartParallel(sc, mcuW, mcuH, single) {
+	if !d.prog && !d.arith && ri > 0 && d.lim.Parallelism > 1 && d.scanRestartParallel(sc, mcuW, mcuH, single) {
 		return nil
 	}
-	if !d.prog && total >= 1024 && runtime.GOMAXPROCS(0) > 1 {
+	if !d.prog && total >= 1024 && d.lim.Parallelism > 1 {
 		d.def = newJPEGDefer(d)
 		// Every transform queued below must finish before the planes are
 		// read, also when the scan stops on an error.
@@ -329,7 +332,7 @@ func (d *jpegDec) finishScans() error {
 		}
 		// Block rows are independent: each writes its own rows of the plane.
 		rows := c.nby1 - c.nby0
-		parallelRows(rows, int64(rows)*int64(c.nbx1-c.nbx0)*64, func(lo, hi int) {
+		parallelRows(d.lim.Parallelism, rows, int64(rows)*int64(c.nbx1-c.nbx0)*64, func(lo, hi int) {
 			var blk [64]int16
 			for by := c.nby0 + lo; by < c.nby0+hi; by++ {
 				for bx := c.nbx0; bx < c.nbx1; bx++ {
@@ -706,7 +709,7 @@ type jpegDefer struct {
 var jpegBlockPool sync.Pool
 
 func newJPEGDefer(d *jpegDec) *jpegDefer {
-	return &jpegDefer{d: d, sem: make(chan struct{}, runtime.GOMAXPROCS(0))}
+	return &jpegDefer{d: d, sem: make(chan struct{}, max(1, d.lim.Parallelism))}
 }
 
 func (q *jpegDefer) add(c *jpegComp, bx, by int, blk *[64]int16, last int) {
@@ -746,8 +749,8 @@ func (q *jpegDefer) finish() {
 
 // parallelRows runs fn over [0, n) split into contiguous ranges on several
 // goroutines; cost estimates the work so small jobs stay on one.
-func parallelRows(n int, cost int64, fn func(lo, hi int)) {
-	workers := resizeWorkers(n, cost)
+func parallelRows(par int, n int, cost int64, fn func(lo, hi int)) {
+	workers := resizeWorkers(par, n, cost)
 	if workers <= 1 {
 		fn(0, n)
 		return

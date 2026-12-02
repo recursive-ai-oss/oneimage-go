@@ -40,6 +40,9 @@ func thumbnailData(data []byte, width, height int, c *opConfig) (*Image, error) 
 	}
 	dec := &decodeConfig{}
 	dec.req.Limits = c.limits
+	if c.par != 0 {
+		dec.req.Limits.Parallelism = c.par
+	}
 	scale := 1
 	var srcW, srcH int
 	if f, ok := Detect(data); ok && f.Decoder != nil && f.Decoder.Capabilities()&CapScale != 0 && c.fit == FitContain {
@@ -74,7 +77,7 @@ func thumbnailData(data []byte, width, height int, c *opConfig) (*Image, error) 
 		if err != nil {
 			return nil, err
 		}
-		op = Resize(tw, th, WithFit(FitStretch), WithFilter(c.filter), WithLinear(!c.stored), WithOpLimits(c.limits))
+		op = Resize(tw, th, WithFit(FitStretch), WithFilter(c.filter), WithLinear(!c.stored), WithOpLimits(c.limits), WithOpParallelism(c.par))
 	} else {
 		op = &resizeOp{name: "thumbnail", w: width, h: height, cfg: c}
 	}

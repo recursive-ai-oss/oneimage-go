@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"io"
 	"math"
-	"runtime"
 )
 
 // The JPEG encoder: baseline and progressive Huffman coding of T.81 Annex F
@@ -134,6 +133,7 @@ type jpegEncComp struct {
 }
 
 type jpegEnc struct {
+	par    int // goroutine cap for this encode
 	opts   JPEGOptions
 	width  int
 	height int
@@ -194,7 +194,7 @@ func (jpegEncoder) Encode(w io.Writer, img *Image, opts any) error {
 	if pm.Rect.Dx() > 65535 || pm.Rect.Dy() > 65535 {
 		return fmt.Errorf("%w: JPEG holds at most 65535 pixels per side", ErrOperation)
 	}
-	e := &jpegEnc{opts: o, width: pm.Rect.Dx(), height: pm.Rect.Dy(), restart: o.RestartInterval}
+	e := &jpegEnc{par: img.par, opts: o, width: pm.Rect.Dx(), height: pm.Rect.Dy(), restart: o.RestartInterval}
 	planes, err := e.samples(pm)
 	if err != nil {
 		return err
@@ -236,7 +236,7 @@ func (e *jpegEnc) samples(pm *Pixmap) ([][]uint8, error) {
 	for i := range planes {
 		planes[i] = make([]uint8, w*h)
 	}
-	parallelRows(h, int64(w)*int64(h)*int64(nc), func(y0, y1 int) {
+	parallelRows(e.par, h, int64(w)*int64(h)*int64(nc), func(y0, y1 int) {
 		for y := y0; y < y1; y++ {
 			o := y * pm.Stride
 			if pm.Pix8 != nil {
@@ -332,7 +332,7 @@ func (e *jpegEnc) transform(planes [][]uint8) {
 	w, h := e.width, e.height
 	if e.n == 3 {
 		r, g, b := planes[0], planes[1], planes[2]
-		parallelRows(len(r), int64(len(r))*3, func(lo, hi int) {
+		parallelRows(e.par, len(r), int64(len(r))*3, func(lo, hi int) {
 			r, g, b := r[lo:hi], g[lo:hi:hi], b[lo:hi:hi]
 			g, b = g[:len(r)], b[:len(r)]
 			for i := range r {
@@ -355,7 +355,7 @@ func (e *jpegEnc) transform(planes [][]uint8) {
 		c := &e.comps[ci]
 		pw, ph := c.pbw*8, c.pbh*8
 		plane := make([]uint8, pw*ph)
-		downsample(plane, pw, ph, planes[ci], w, h, c)
+		downsample(e.par, plane, pw, ph, planes[ci], w, h, c)
 		q := &e.qt[c.tq]
 		if e.n == 4 {
 			q = &e.qt[0]
@@ -369,7 +369,7 @@ func (e *jpegEnc) transform(planes [][]uint8) {
 			recip[i] = (1<<40 + d - 1) / d
 			half[i] = int32(d / 2)
 		}
-		parallelRows(c.pbh, int64(c.pbh)*int64(c.pbw)*64, func(lo, hi int) {
+		parallelRows(e.par, c.pbh, int64(c.pbh)*int64(c.pbw)*64, func(lo, hi int) {
 			var blk [64]int32
 			for by := lo; by < hi; by++ {
 				for bx := 0; bx < c.pbw; bx++ {
@@ -399,8 +399,8 @@ func (e *jpegEnc) transform(planes [][]uint8) {
 // box filter with an alternating rounding bias, since T.81 leaves the filter
 // open) and writes it, padded to pw by ph by replicating the last column and
 // row, into dst.
-func downsample(dst []uint8, pw, ph int, src []uint8, w, h int, c *jpegEncComp) {
-	parallelRows(c.ch, int64(c.ch)*int64(pw), func(y0, y1 int) {
+func downsample(par int, dst []uint8, pw, ph int, src []uint8, w, h int, c *jpegEncComp) {
+	parallelRows(par, c.ch, int64(c.ch)*int64(pw), func(y0, y1 int) {
 		downsampleRows(dst, pw, src, w, h, c, y0, y1)
 	})
 	for y := c.ch; y < ph; y++ {
@@ -947,7 +947,7 @@ func (e *jpegEnc) scanDataParallel(s jpegScanSpec, single bool, mcuW, mcuH int) 
 	if e.opts.Progressive || e.restart > 0 || single || mcuH < 8 {
 		return false
 	}
-	workers := min(runtime.GOMAXPROCS(0), mcuH/4)
+	workers := min(workersFor(e.par), mcuH/4)
 	if workers < 2 || mcuW*mcuH < 1024 {
 		return false
 	}

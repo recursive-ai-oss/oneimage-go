@@ -13,6 +13,7 @@ import (
 // [EdgeClamp]; a constant edge counts as zeros.
 func Median(radius int, opts ...OpOption) Op {
 	c := newOpConfig(opts)
+	par := c.par
 	e, eerr := filterEdgeParam(c, EdgeClamp)
 	params := opParams(Param{"radius", radius}, Param{"edge", e.String()})
 	if radius < 1 || radius > 127 {
@@ -51,7 +52,7 @@ func Median(radius int, opts ...OpOption) Op {
 		}
 		out := NewPixmap(image.Rect(0, 0, w, h), wk.Format)
 		for c := 0; c < nc; c++ {
-			m := effectMedianPlane(planes[c], w, h, radius, e)
+			m := effectMedianPlane(par, planes[c], w, h, radius, e)
 			for y := 0; y < h; y++ {
 				for x := 0; x < w; x++ {
 					o := y*out.Stride + x*nc + c
@@ -71,12 +72,12 @@ func Median(radius int, opts ...OpOption) Op {
 	}}
 }
 
-func effectMedianPlane(a []uint16, w, h, r int, e Edge) []uint16 {
+func effectMedianPlane(par int, a []uint16, w, h, r int, e Edge) []uint16 {
 	out := make([]uint16, w*h)
 	span := 2*r + 1
 	total := int32(span * span)
 	k := total / 2
-	resizeParallel(h, resizeWorkers(h, int64(w)*int64(h)*int64(span)*2), func(lo, hi int) {
+	resizeParallel(h, resizeWorkers(par, h, int64(w)*int64(h)*int64(span)*2), func(lo, hi int) {
 		fine := make([]int32, 65536)
 		coarse := make([]int32, 256)
 		rows := make([]int, span)
@@ -194,7 +195,7 @@ func OilPaint(levels, brushSize int) Op {
 		}
 		res := [3][]float64{make([]float64, w*h), make([]float64, w*h), make([]float64, w*h)}
 		r0 := brushSize / 2
-		resizeParallel(h, resizeWorkers(h, int64(w)*int64(h)*int64(brushSize)), func(lo, hi int) {
+		resizeParallel(h, resizeWorkers(0, h, int64(w)*int64(h)*int64(brushSize)), func(lo, hi int) {
 			cnt := make([]int32, levels)
 			sum := make([][3]int32, levels)
 			rows := make([]int, brushSize)
@@ -243,7 +244,7 @@ func OilPaint(levels, brushSize int) Op {
 // effectBlendOver blends colour c over every pixel with per-pixel strength
 // amt(x, y) in 0..1, source-over on stored straight values. A gray image takes
 // the colour's luma.
-func effectBlendOver(p *Pixmap, c color.Color, amt func(x, y int) float64) (*Pixmap, error) {
+func effectBlendOver(par int, p *Pixmap, c color.Color, amt func(x, y int) float64) (*Pixmap, error) {
 	wk, restore, err := toneWorking(p)
 	if err != nil {
 		return nil, err
@@ -256,7 +257,7 @@ func effectBlendOver(p *Pixmap, c color.Color, amt func(x, y int) float64) (*Pix
 	}
 	w, h := wk.Rect.Dx(), wk.Rect.Dy()
 	out := NewPixmap(image.Rect(0, 0, w, h), wk.Format)
-	resizeParallel(h, resizeWorkers(h, int64(w)*int64(h)*8), func(lo, hi int) {
+	resizeParallel(h, resizeWorkers(par, h, int64(w)*int64(h)*8), func(lo, hi int) {
 		buf := make([][4]float64, w)
 		for y := lo; y < hi; y++ {
 			toneLoad(wk, y, buf)
@@ -294,6 +295,7 @@ func effectArea(c *opConfig, w, h int) image.Rectangle {
 // set with [WithArea] (default the whole image); nothing changes outside it.
 func Vignette(c color.Color, radiusX, radiusY float64, opts ...OpOption) Op {
 	cfg := newOpConfig(opts)
+	par := cfg.par
 	if c == nil {
 		c = color.NRGBA{A: 255}
 	}
@@ -314,7 +316,7 @@ func Vignette(c color.Color, radiusX, radiusY float64, opts ...OpOption) Op {
 			ry = float64(a.Dy()) / 2
 		}
 		norm := math.Hypot(rx, ry)
-		return effectBlendOver(p, c, func(x, y int) float64 {
+		return effectBlendOver(par, p, c, func(x, y int) float64 {
 			if !(image.Point{x, y}.In(a)) {
 				return 0
 			}
@@ -329,6 +331,7 @@ func Vignette(c color.Color, radiusX, radiusY float64, opts ...OpOption) Op {
 // changes outside it.
 func Glow(c color.Color, radius float64, opts ...OpOption) Op {
 	cfg := newOpConfig(opts)
+	par := cfg.par
 	if c == nil {
 		c = color.NRGBA{A: 255}
 	}
@@ -346,7 +349,7 @@ func Glow(c color.Color, radius float64, opts ...OpOption) Op {
 			rad = float64(a.Dx()) / 2
 		}
 		rad = math.Min(rad, float64(a.Dx())/2)
-		return effectBlendOver(p, c, func(x, y int) float64 {
+		return effectBlendOver(par, p, c, func(x, y int) float64 {
 			if !(image.Point{x, y}.In(a)) || rad <= 0 {
 				return 0
 			}

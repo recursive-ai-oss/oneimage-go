@@ -40,6 +40,7 @@ func filterEdgeParam(c *opConfig, def Edge) (Edge, error) {
 // whose tables would exceed about 64 million weights fails with [ErrLimit].
 func GaussianBlur(sigma float64, opts ...OpOption) Op {
 	c := newOpConfig(opts)
+	par := c.par
 	lin := c.linearOr(true)
 	sy := sigma
 	if c.x.sigmaYSet {
@@ -64,12 +65,12 @@ func GaussianBlur(sigma float64, opts ...OpOption) Op {
 		if sy > 0 {
 			ky = filtGaussKernel(sy)
 		}
-		return filterRun(p, lin, func(pl *filtPlane) (*filtPlane, error) { return filtSeparable(pl, kx, ky, e) })
+		return filterRun(par, p, lin, func(pl *filtPlane) (*filtPlane, error) { return filtSeparable(par, pl, kx, ky, e) })
 	}}
 }
 
-func filterRun(p *Pixmap, lin bool, fn func(*filtPlane) (*filtPlane, error)) (*Pixmap, error) {
-	pl, back, err := filtLoad(p, lin)
+func filterRun(par int, p *Pixmap, lin bool, fn func(*filtPlane) (*filtPlane, error)) (*Pixmap, error) {
+	pl, back, err := filtLoad(par, p, lin)
 	if err != nil {
 		return nil, err
 	}
@@ -84,6 +85,7 @@ func filterRun(p *Pixmap, lin bool, fn func(*filtPlane) (*filtPlane, error)) (*P
 // 4096. Space and edge options are those of [GaussianBlur].
 func BoxBlur(radius int, opts ...OpOption) Op {
 	c := newOpConfig(opts)
+	par := c.par
 	lin := c.linearOr(true)
 	e, eerr := filterEdgeParam(c, EdgeClamp)
 	params := opParams(Param{"radius", radius}, Param{"linear", lin}, Param{"edge", e.String()})
@@ -98,7 +100,7 @@ func BoxBlur(radius int, opts ...OpOption) Op {
 		k[i] = 1 / float64(len(k))
 	}
 	return &filterOp{name: "box_blur", params: params, run: func(p *Pixmap) (*Pixmap, error) {
-		return filterRun(p, lin, func(pl *filtPlane) (*filtPlane, error) { return filtSeparable(pl, k, k, e) })
+		return filterRun(par, p, lin, func(pl *filtPlane) (*filtPlane, error) { return filtSeparable(par, pl, k, k, e) })
 	}}
 }
 
@@ -109,6 +111,7 @@ func BoxBlur(radius int, opts ...OpOption) Op {
 // (default space linear light).
 func Sharpen(amount, radius, threshold float64, opts ...OpOption) Op {
 	c := newOpConfig(opts)
+	par := c.par
 	lin := c.linearOr(true)
 	e, eerr := filterEdgeParam(c, EdgeClamp)
 	params := opParams(Param{"amount", amount}, Param{"radius", radius}, Param{"threshold", threshold}, Param{"linear", lin}, Param{"edge", e.String()})
@@ -119,19 +122,19 @@ func Sharpen(amount, radius, threshold float64, opts ...OpOption) Op {
 		return filterFail("sharpen", params, eerr)
 	}
 	return &filterOp{name: "sharpen", params: params, run: func(p *Pixmap) (*Pixmap, error) {
-		return filterRun(p, lin, func(pl *filtPlane) (*filtPlane, error) {
+		return filterRun(par, p, lin, func(pl *filtPlane) (*filtPlane, error) {
 			var k []float64
 			if radius > 0 {
 				k = filtGaussKernel(radius)
 			}
-			bl, err := filtSeparable(pl, k, k, e)
+			bl, err := filtSeparable(par, pl, k, k, e)
 			if err != nil {
 				return nil, err
 			}
 			nc, cc := pl.spec.nc, pl.spec.cc
 			out := newFiltPlane(pl.w, pl.h, pl.spec)
 			amt, thr := float32(amount), float32(threshold)
-			resizeParallel(pl.h, resizeWorkers(pl.h, int64(pl.w)*int64(pl.h)), func(lo, hi int) {
+			resizeParallel(pl.h, resizeWorkers(par, pl.h, int64(pl.w)*int64(pl.h)), func(lo, hi int) {
 				for y := lo; y < hi; y++ {
 					s, b, d := pl.row(y), bl.row(y), out.row(y)
 					for i := 0; i < pl.w; i++ {
@@ -171,6 +174,7 @@ func Sharpen(amount, radius, threshold float64, opts ...OpOption) Op {
 // [EdgeClamp].
 func GaussianSharpen(sigma float64, opts ...OpOption) Op {
 	c := newOpConfig(opts)
+	par := c.par
 	lin := c.linearOr(false)
 	e, eerr := filterEdgeParam(c, EdgeClamp)
 	params := opParams(Param{"sigma", sigma}, Param{"linear", lin}, Param{"edge", e.String()})
@@ -189,15 +193,15 @@ func GaussianSharpen(sigma float64, opts ...OpOption) Op {
 			k[i] = -k[i]
 		}
 		k[len(k)/2] += 2
-		return filterRun(p, lin, func(pl *filtPlane) (*filtPlane, error) {
-			a, err := filtSeparable(pl, k, nil, e)
+		return filterRun(par, p, lin, func(pl *filtPlane) (*filtPlane, error) {
+			a, err := filtSeparable(par, pl, k, nil, e)
 			if err != nil {
 				return nil, err
 			}
 			for i, v := range a.pix {
 				a.pix[i] = resizeClamp01(v)
 			}
-			return filtSeparable(a, nil, k, e)
+			return filtSeparable(par, a, nil, k, e)
 		})
 	}}
 }
@@ -209,6 +213,7 @@ func GaussianSharpen(sigma float64, opts ...OpOption) Op {
 // Defaults: linear light, [EdgeClamp].
 func Convolve(kernel [][]float64, divisor, offset float64, opts ...OpOption) Op {
 	c := newOpConfig(opts)
+	par := c.par
 	lin := c.linearOr(true)
 	e, eerr := filterEdgeParam(c, EdgeClamp)
 	flat := []float64{}
@@ -250,8 +255,8 @@ func Convolve(kernel [][]float64, divisor, offset float64, opts ...OpOption) Op 
 		}
 	}
 	return &filterOp{name: "convolve", params: params, run: func(p *Pixmap) (*Pixmap, error) {
-		return filterRun(p, lin, func(pl *filtPlane) (*filtPlane, error) {
-			out := filtCorrelate(pl, kern, e)
+		return filterRun(par, p, lin, func(pl *filtPlane) (*filtPlane, error) {
+			out := filtCorrelate(par, pl, kern, e)
 			if offset != 0 {
 				nc, cc := pl.spec.nc, pl.spec.cc
 				for i := 0; i < len(out.pix); i += nc {
@@ -274,6 +279,7 @@ func Convolve(kernel [][]float64, divisor, offset float64, opts ...OpOption) Op 
 // default edge is [EdgeClamp] and the work is on stored values.
 func BokehBlur(radius, components int, gamma float64, opts ...OpOption) Op {
 	c := newOpConfig(opts)
+	par := c.par
 	e, eerr := filterEdgeParam(c, EdgeClamp)
 	params := opParams(Param{"radius", radius}, Param{"components", components}, Param{"gamma", gamma}, Param{"edge", e.String()})
 	if radius < 1 || radius > 255 || components < 1 || components > 6 || !(gamma > 0 && gamma <= 8) {
@@ -283,13 +289,13 @@ func BokehBlur(radius, components int, gamma float64, opts ...OpOption) Op {
 		return filterFail("bokeh_blur", params, eerr)
 	}
 	return &filterOp{name: "bokeh_blur", params: params, run: func(p *Pixmap) (*Pixmap, error) {
-		return filterRun(p, false, func(pl *filtPlane) (*filtPlane, error) { return filtBokeh(pl, radius, gamma, e), nil })
+		return filterRun(par, p, false, func(pl *filtPlane) (*filtPlane, error) { return filtBokeh(par, pl, radius, gamma, e), nil })
 	}}
 }
 
 // filtBokeh averages a disc with horizontal prefix sums: every row of the disc
 // is one chord.
-func filtBokeh(pl *filtPlane, r int, gamma float64, e Edge) *filtPlane {
+func filtBokeh(par int, pl *filtPlane, r int, gamma float64, e Edge) *filtPlane {
 	nc := pl.spec.nc
 	w, h := pl.w, pl.h
 	cc := pl.spec.cc
@@ -304,7 +310,7 @@ func filtBokeh(pl *filtPlane, r int, gamma float64, e Edge) *filtPlane {
 	// gamma-raised premultiplied values.
 	pw := w + 2*r
 	pre := make([][]float64, h)
-	resizeParallel(h, resizeWorkers(h, int64(w)*int64(h)*2), func(lo, hi int) {
+	resizeParallel(h, resizeWorkers(par, h, int64(w)*int64(h)*2), func(lo, hi int) {
 		for y := lo; y < hi; y++ {
 			s := pl.row(y)
 			p := make([]float64, (pw+1)*nc)
@@ -326,7 +332,7 @@ func filtBokeh(pl *filtPlane, r int, gamma float64, e Edge) *filtPlane {
 	})
 	dst := newFiltPlane(w, h, pl.spec)
 	inv := 1 / total
-	resizeParallel(h, resizeWorkers(h, int64(w)*int64(h)*int64(2*r+1)), func(lo, hi int) {
+	resizeParallel(h, resizeWorkers(par, h, int64(w)*int64(h)*int64(2*r+1)), func(lo, hi int) {
 		acc := make([]float64, nc)
 		for y := lo; y < hi; y++ {
 			d := dst.row(y)
@@ -459,11 +465,11 @@ func filterEdgeKernels(d EdgeDetector) (string, [][][]float64) {
 }
 
 // filterCorrelate1 correlates a single float64 plane with a kernel.
-func filterCorrelate1(a []float64, w, h int, k [][]float64, e Edge) []float64 {
+func filterCorrelate1(par int, a []float64, w, h int, k [][]float64, e Edge) []float64 {
 	kh, kw := len(k), len(k[0])
 	cy, cx := kh/2, kw/2
 	out := make([]float64, w*h)
-	resizeParallel(h, resizeWorkers(h, int64(w)*int64(h)*int64(kh*kw)), func(lo, hi int) {
+	resizeParallel(h, resizeWorkers(par, h, int64(w)*int64(h)*int64(kh*kw)), func(lo, hi int) {
 		for y := lo; y < hi; y++ {
 			for x := 0; x < w; x++ {
 				var s float64
@@ -488,11 +494,11 @@ func filterCorrelate1(a []float64, w, h int, k [][]float64, e Edge) []float64 {
 	return out
 }
 
-func filterEdgePlane(a []float64, w, h int, d EdgeDetector, e Edge) []float64 {
+func filterEdgePlane(par int, a []float64, w, h int, d EdgeDetector, e Edge) []float64 {
 	kind, ks := filterEdgeKernels(d)
 	rs := make([][]float64, len(ks))
 	for i, k := range ks {
-		rs[i] = filterCorrelate1(a, w, h, k, e)
+		rs[i] = filterCorrelate1(par, a, w, h, k, e)
 	}
 	out := make([]float64, w*h)
 	for i := range out {
@@ -555,6 +561,7 @@ func filterFromPlanes(f PixelFormat, w, h int, planes [4][]float64) *Pixmap {
 // [EdgeClamp].
 func DetectEdges(detector EdgeDetector, grayscale bool, opts ...OpOption) Op {
 	c := newOpConfig(opts)
+	par := c.par
 	e, eerr := filterEdgeParam(c, EdgeClamp)
 	params := opParams(Param{"detector", detector.String()}, Param{"grayscale", grayscale}, Param{"edge", e.String()})
 	if eerr != nil {
@@ -575,12 +582,12 @@ func DetectEdges(detector EdgeDetector, grayscale bool, opts ...OpOption) Op {
 				}
 				y[i] = v
 			}
-			r := filterEdgePlane(y, w, h, detector, e)
+			r := filterEdgePlane(par, y, w, h, detector, e)
 			out := filterFromPlanes(PixelFormat{Gray, wk.Format.Sample, AlphaNone}, w, h, [4][]float64{r, r, r, nil})
 			return out, nil
 		}
 		for ch := 0; ch < 3; ch++ {
-			planes[ch] = filterEdgePlane(planes[ch], w, h, detector, e)
+			planes[ch] = filterEdgePlane(par, planes[ch], w, h, detector, e)
 		}
 		return restore(filterFromPlanes(wk.Format, w, h, planes))
 	}}
@@ -591,6 +598,7 @@ func DetectEdges(detector EdgeDetector, grayscale bool, opts ...OpOption) Op {
 // a gray image without alpha. The default edge is [EdgeClamp].
 func Sobel(scale float64, opts ...OpOption) Op {
 	c := newOpConfig(opts)
+	par := c.par
 	e, eerr := filterEdgeParam(c, EdgeClamp)
 	params := opParams(Param{"scale", scale}, Param{"edge", e.String()})
 	if !(scale > 0 && opFinite(scale)) {
@@ -611,7 +619,7 @@ func Sobel(scale float64, opts ...OpOption) Op {
 		for i := range y {
 			y[i] = toneLuma709(planes[0][i], planes[1][i], planes[2][i])
 		}
-		a, b := filterCorrelate1(y, w, h, gx, e), filterCorrelate1(y, w, h, gy, e)
+		a, b := filterCorrelate1(par, y, w, h, gx, e), filterCorrelate1(par, y, w, h, gy, e)
 		for i := range y {
 			y[i] = math.Min(1, scale*math.Sqrt(a[i]*a[i]+b[i]*b[i])/4)
 		}

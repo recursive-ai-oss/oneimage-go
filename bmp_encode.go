@@ -15,9 +15,13 @@ type BMPOptions struct {
 	// StripMetadata leaves out the ICC profile that would otherwise be
 	// embedded.
 	StripMetadata bool
+	// TopDown stores the rows from the top and writes the height as a negative
+	// number (the form a streaming writer needs, see [BMPWriter]). The default
+	// is the usual bottom-up order. Every common reader handles both.
+	TopDown bool
 }
 
-// bmpEncoder writes uncompressed bottom-up BMP.
+// bmpEncoder writes uncompressed BMP, bottom-up unless [BMPOptions.TopDown].
 //
 // Only the first frame is written. An opaque image is 24 bits per pixel with
 // a 40-byte header. An image with any alpha below 255 is 32 bits per pixel
@@ -35,6 +39,73 @@ func EncodeBMP(w io.Writer, img image.Image, opts *BMPOptions) error {
 		return fmt.Errorf("%w: no image to encode", ErrOperation)
 	}
 	return Encode(w, img, bmpName, opts)
+}
+
+// bmpHeader builds the file header and DIB header of a BMP of width x height
+// pixels at bpp (24 or 32) bits, with an ICC profile of len(icc) bytes after the
+// pixels. topDown stores the rows from the top and writes the height negative
+// (BITMAPINFOHEADER, [MS-WMF] 2.2.2.3 / the Windows bitmap structures).
+// It returns the header, the row stride in bytes and the whole file size.
+func bmpHeader(width, height, bpp int, icc []byte, topDown bool) (b []byte, stride, total int64, err error) {
+	hs := 40
+	switch {
+	case len(icc) > 0:
+		hs = 124
+	case bpp == 32:
+		hs = 108
+	}
+	hdrHeight := height
+	if topDown {
+		hdrHeight = -height
+	}
+	stride = (int64(width)*int64(bpp) + 31) / 32 * 4
+	dataSize := stride * int64(height)
+	off := int64(14 + hs)
+	total = off + dataSize + int64(len(icc))
+	if total > 1<<32-1 {
+		return nil, 0, 0, &LimitError{Format: bmpName, Limit: "file size", Value: total, Max: 1<<32 - 1}
+	}
+	b = make([]byte, 0, off)
+	b = append(b, 'B', 'M')
+	b = binary.LittleEndian.AppendUint32(b, uint32(total))
+	b = binary.LittleEndian.AppendUint32(b, 0)
+	b = binary.LittleEndian.AppendUint32(b, uint32(off))
+	b = binary.LittleEndian.AppendUint32(b, uint32(hs))
+	b = binary.LittleEndian.AppendUint32(b, uint32(width))
+	b = binary.LittleEndian.AppendUint32(b, uint32(int32(hdrHeight)))
+	b = binary.LittleEndian.AppendUint16(b, 1)
+	b = binary.LittleEndian.AppendUint16(b, uint16(bpp))
+	comp := uint32(bmpRGB)
+	if bpp == 32 && hs > 40 {
+		comp = bmpBitfields
+	}
+	b = binary.LittleEndian.AppendUint32(b, comp)
+	b = binary.LittleEndian.AppendUint32(b, uint32(dataSize))
+	b = binary.LittleEndian.AppendUint32(b, 0) // pixels per metre
+	b = binary.LittleEndian.AppendUint32(b, 0)
+	b = binary.LittleEndian.AppendUint32(b, 0) // colours used
+	b = binary.LittleEndian.AppendUint32(b, 0)
+	if hs > 40 {
+		masks := [4]uint32{0xFF0000, 0xFF00, 0xFF, 0xFF000000}
+		if bpp == 24 {
+			masks = [4]uint32{}
+		}
+		for _, m := range masks {
+			b = binary.LittleEndian.AppendUint32(b, m)
+		}
+		b = binary.LittleEndian.AppendUint32(b, 0x73524742) // LCS_sRGB, 'sRGB'
+		for len(b) < 14+hs {
+			b = append(b, 0)
+		}
+		if hs == 124 {
+			// Version 5: intent LCS_GM_IMAGES, profile embedded after the pixels.
+			binary.LittleEndian.PutUint32(b[14+56:], 0x4D424544) // LCS_PROFILE_EMBEDDED, 'MBED'
+			binary.LittleEndian.PutUint32(b[14+108:], 4)
+			binary.LittleEndian.PutUint32(b[14+112:], uint32(int64(hs)+dataSize))
+			binary.LittleEndian.PutUint32(b[14+116:], uint32(len(icc)))
+		}
+	}
+	return b, stride, total, nil
 }
 
 func (bmpEncoder) Encode(w io.Writer, img *Image, opts any) error {
@@ -74,91 +145,28 @@ func (bmpEncoder) Encode(w io.Writer, img *Image, opts any) error {
 	if !o.StripMetadata {
 		icc = img.Metadata.ICC
 	}
-	hs := 40
-	switch {
-	case len(icc) > 0:
-		hs = 124
-	case bpp == 32:
-		hs = 108
-	}
-	stride := (int64(width)*int64(bpp) + 31) / 32 * 4
-	dataSize := stride * int64(height)
-	off := int64(14 + hs)
-	total := off + dataSize + int64(len(icc))
-	if total > 1<<32-1 {
-		return &LimitError{Format: bmpName, Limit: "file size", Value: total, Max: 1<<32 - 1}
-	}
-	b := make([]byte, 0, off)
-	b = append(b, 'B', 'M')
-	b = binary.LittleEndian.AppendUint32(b, uint32(total))
-	b = binary.LittleEndian.AppendUint32(b, 0)
-	b = binary.LittleEndian.AppendUint32(b, uint32(off))
-	b = binary.LittleEndian.AppendUint32(b, uint32(hs))
-	b = binary.LittleEndian.AppendUint32(b, uint32(width))
-	b = binary.LittleEndian.AppendUint32(b, uint32(height))
-	b = binary.LittleEndian.AppendUint16(b, 1)
-	b = binary.LittleEndian.AppendUint16(b, uint16(bpp))
-	comp := uint32(bmpRGB)
-	if bpp == 32 && hs > 40 {
-		comp = bmpBitfields
-	}
-	b = binary.LittleEndian.AppendUint32(b, comp)
-	b = binary.LittleEndian.AppendUint32(b, uint32(dataSize))
-	b = binary.LittleEndian.AppendUint32(b, 0) // pixels per metre
-	b = binary.LittleEndian.AppendUint32(b, 0)
-	b = binary.LittleEndian.AppendUint32(b, 0) // colours used
-	b = binary.LittleEndian.AppendUint32(b, 0)
-	if hs > 40 {
-		masks := [4]uint32{0xFF0000, 0xFF00, 0xFF, 0xFF000000}
-		if bpp == 24 {
-			masks = [4]uint32{}
-		}
-		for _, m := range masks {
-			b = binary.LittleEndian.AppendUint32(b, m)
-		}
-		b = binary.LittleEndian.AppendUint32(b, 0x73524742) // LCS_sRGB, 'sRGB'
-		for len(b) < 14+hs {
-			b = append(b, 0)
-		}
-		if hs == 124 {
-			// Version 5: intent LCS_GM_IMAGES, profile embedded after the pixels.
-			binary.LittleEndian.PutUint32(b[14+56:], 0x4D424544) // LCS_PROFILE_EMBEDDED, 'MBED'
-			binary.LittleEndian.PutUint32(b[14+108:], 4)
-			binary.LittleEndian.PutUint32(b[14+112:], uint32(int64(hs)+dataSize))
-			binary.LittleEndian.PutUint32(b[14+116:], uint32(len(icc)))
-		}
+	b, stride, _, err := bmpHeader(width, height, bpp, icc, o.TopDown)
+	if err != nil {
+		return err
 	}
 	if _, err := w.Write(b); err != nil {
 		return err
 	}
 	pad := int(stride) - width*bpp/8
-	// Rows are stored bottom-up and are independent of one another, so each
-	// band of rows is built on several goroutines and written in order; the
-	// whole file is never held in memory twice.
+	// Rows are independent of one another, so each band of rows is built on
+	// several goroutines and written in order; the whole file is never held in
+	// memory twice. Bottom-up files start with the last image row.
 	bandRows := max(1, min(height, (1<<20)/int(stride)))
 	band := make([]byte, bandRows*int(stride))
-	for top := height; top > 0; top -= bandRows {
-		lo := max(0, top-bandRows)
-		n := top - lo
-		parallelRows(n, int64(n)*int64(width), func(a, z int) {
+	for done := 0; done < height; done += bandRows {
+		n := min(bandRows, height-done)
+		parallelRows(img.par, n, int64(n)*int64(width), func(a, z int) {
 			for k := a; k < z; k++ {
-				y := top - 1 - k // image row stored k rows into the band
-				row := pix[4*width*y : 4*width*(y+1)]
-				out := band[k*int(stride):][:int(stride)]
-				if bpp == 24 {
-					for x, o := 0, 0; x < width; x, o = x+1, o+3 {
-						px := row[4*x : 4*x+4 : 4*x+4]
-						d := out[o : o+3 : o+3]
-						d[0], d[1], d[2] = px[2], px[1], px[0]
-					}
-				} else {
-					for x := 0; x < width; x++ {
-						px := row[4*x : 4*x+4 : 4*x+4]
-						d := out[4*x : 4*x+4 : 4*x+4]
-						d[0], d[1], d[2], d[3] = px[2], px[1], px[0], px[3]
-					}
+				y := done + k
+				if !o.TopDown {
+					y = height - 1 - done - k
 				}
-				clear(out[len(out)-pad:])
+				bmpPackRow(band[k*int(stride):][:int(stride)], pix[4*width*y:4*width*(y+1)], width, bpp, pad)
 			}
 		})
 		if _, err := w.Write(band[:n*int(stride)]); err != nil {
@@ -169,4 +177,23 @@ func (bmpEncoder) Encode(w io.Writer, img *Image, opts any) error {
 		_, err = w.Write(icc)
 	}
 	return err
+}
+
+// bmpPackRow writes one row of straight RGBA pixels as BGR (24 bits) or BGRA
+// (32 bits) into out, which is a whole stride long, and zeroes the padding.
+func bmpPackRow(out, row []byte, width, bpp, pad int) {
+	if bpp == 24 {
+		for x, o := 0, 0; x < width; x, o = x+1, o+3 {
+			px := row[4*x : 4*x+4 : 4*x+4]
+			d := out[o : o+3 : o+3]
+			d[0], d[1], d[2] = px[2], px[1], px[0]
+		}
+	} else {
+		for x := 0; x < width; x++ {
+			px := row[4*x : 4*x+4 : 4*x+4]
+			d := out[4*x : 4*x+4 : 4*x+4]
+			d[0], d[1], d[2], d[3] = px[2], px[1], px[0], px[3]
+		}
+	}
+	clear(out[len(out)-pad:])
 }

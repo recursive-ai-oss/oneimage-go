@@ -392,6 +392,13 @@ func (w *pngWork) decodeImage(h pngHeader, segs [][]byte, segSize int, expand, k
 	}
 	keepIdx = keepIdx && h.ct == 3 && !expand
 	out := pngOutFormat(h, f.hasTRNS, expand)
+	frameBPP := out.BytesPerPixel()
+	if keepIdx {
+		frameBPP = 1
+	}
+	if err := lim.CheckFrameBytes(pngName, h.w, h.h, frameBPP); err != nil {
+		return nil, err
+	}
 	outCh := out.Channels()
 	var pm *Pixmap
 	var pal *image.Paletted
@@ -486,7 +493,7 @@ func (w *pngWork) decodeImage(h pngHeader, segs [][]byte, segSize int, expand, k
 			}
 			return nil
 		}
-		if !h.interlaced && int64(ph)*int64(rowBytes+1) >= pngPipelineMin {
+		if !h.interlaced && lim.Parallelism > 1 && int64(ph)*int64(rowBytes+1) >= pngPipelineMin {
 			if err := pngPipeline(zr, ph, rowBytes, bpp, w.mapReadErr, process); err != nil {
 				return nil, err
 			}
@@ -574,6 +581,9 @@ func (w *pngWork) decodeAnimation(img *Image) error {
 	if hdr.depth == 16 {
 		fmtRGBA.Sample = Uint16
 		full = 65535
+	}
+	if err := lim.CheckFrameBytes(pngName, hdr.w, hdr.h, fmtRGBA.BytesPerPixel()); err != nil {
+		return err
 	}
 	canvas := NewPixmap(image.Rect(0, 0, hdr.w, hdr.h), fmtRGBA)
 	img.LoopCount = clampPlays(f.numPlay)
