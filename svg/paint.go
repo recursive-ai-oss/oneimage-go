@@ -110,7 +110,7 @@ func (r *renderer) fillPathWith(c *rctx, path geom.Path, bb rect) error {
 	if err != nil || p == nil {
 		return err
 	}
-	fl, err := path.Transform(geom.Matrix(c.ctm)).Flatten(0.1, &[4]float64{
+	fl, err := path.Transform(geom.Matrix(c.ctm)).Flatten(flatTol, &[4]float64{
 		float64(c.dst.r.Min.X) - 1, float64(c.dst.r.Min.Y) - 1, float64(c.dst.r.Max.X) + 1, float64(c.dst.r.Max.Y) + 1})
 	if err != nil {
 		return nil
@@ -170,7 +170,7 @@ func (r *renderer) strokeOutline(c *rctx, path geom.Path) (*geom.Flat, bool) {
 	var outline geom.Path
 	if st.nonScaling {
 		dp := path.Transform(m)
-		fl, err := dp.Flatten(0.1, nil)
+		fl, err := dp.Flatten(flatTol, nil)
 		if err != nil {
 			return nil, false
 		}
@@ -186,7 +186,7 @@ func (r *renderer) strokeOutline(c *rctx, path geom.Path) (*geom.Flat, bool) {
 		if !(sc > 0) || math.IsInf(sc, 0) {
 			return nil, false
 		}
-		fl, err := path.Flatten(0.1/sc, nil)
+		fl, err := path.Flatten(flatTol/sc, nil)
 		if err != nil {
 			return nil, false
 		}
@@ -199,7 +199,7 @@ func (r *renderer) strokeOutline(c *rctx, path geom.Path) (*geom.Flat, bool) {
 		}
 		outline = outline.Transform(m)
 	}
-	ofl, err := outline.Flatten(0.1, cull)
+	ofl, err := outline.Flatten(flatTol, cull)
 	if err != nil {
 		return nil, false
 	}
@@ -844,3 +844,7 @@ func (r *renderer) patternPainter(pn *node, opacity float64, c *rctx, bb rect) (
 	return &patternPainter{tile: tile, inv: inv, w: w, h: h, tw: itw, th: ith, opacity: float32(opacity),
 		nearest: math.Abs(P[1]) < 1e-9 && math.Abs(P[2]) < 1e-9}, true, nil
 }
+
+// flatTol is the flattening tolerance in device pixels. Finer values moved
+// edge coverage away from the reference renderings, coarser ones lost shape.
+const flatTol = 0.1

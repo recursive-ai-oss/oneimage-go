@@ -326,7 +326,7 @@ func (r *renderer) drawImage(n *node, c *rctx) error {
 }
 
 func (r *renderer) fillImageShape(c *rctx, shape geom.Path, p painter) error {
-	fl, err := shape.Transform(geom.Matrix(c.ctm)).Flatten(0.1, nil)
+	fl, err := shape.Transform(geom.Matrix(c.ctm)).Flatten(flatTol, nil)
 	if err != nil {
 		return nil
 	}

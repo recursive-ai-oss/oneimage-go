@@ -26,12 +26,19 @@ type filterRegion struct {
 
 // parseFilterList reads the filter property: url() references and CSS
 // filter functions in order.
-func (r *renderer) parseFilterList(v string) ([]filterItem, bool) {
+//
+// A list with a syntax error or an invalid function argument is ignored as a
+// whole and the element is drawn unfiltered (Filter Effects 1 section 5: an
+// invalid value is dropped). A reference to a missing filter is skipped when
+// other items remain; when none remain the element is not rendered (section
+// 3.1: a reference to a non-existent object is an error).
+func (r *renderer) parseFilterList(v string) ([]filterItem, filterState) {
 	v = strings.TrimSpace(v)
 	if v == "" || keyword(v) == "none" {
-		return nil, true
+		return nil, filterOK
 	}
 	var items []filterItem
+	missing := false
 	i := 0
 	for i < len(v) {
 		for i < len(v) && (isXMLSpace(v[i]) || v[i] == ',') {
@@ -44,12 +51,13 @@ func (r *renderer) parseFilterList(v string) ([]filterItem, bool) {
 		if len(rest) >= 4 && asciiLower(rest[:4]) == "url(" {
 			id, n, ok := parseURLRef(rest)
 			if !ok {
-				return nil, false
+				return nil, filterIgnore
 			}
 			i += n
 			t := r.doc.ids[id]
 			if id == "" || t == nil || t.name != "filter" || t.ns != nsSVG {
-				return nil, false // a dangling reference
+				missing = true
+				continue
 			}
 			items = append(items, filterItem{ref: t})
 			continue
@@ -59,7 +67,7 @@ func (r *renderer) parseFilterList(v string) ([]filterItem, bool) {
 			j++
 		}
 		if j == 0 || j >= len(rest) || rest[j] != '(' {
-			return nil, false
+			return nil, filterIgnore
 		}
 		depth, k := 0, j
 		for k < len(rest) {
@@ -74,18 +82,69 @@ func (r *renderer) parseFilterList(v string) ([]filterItem, bool) {
 			k++
 		}
 		if k >= len(rest) {
-			return nil, false
+			return nil, filterIgnore
 		}
 		name := asciiLower(rest[:j])
 		switch name {
 		case "blur", "brightness", "contrast", "drop-shadow", "grayscale", "hue-rotate", "invert", "opacity", "saturate", "sepia":
 		default:
-			return nil, false
+			return nil, filterIgnore
+		}
+		if !filterArgValid(name, rest[j+1:k]) {
+			return nil, filterIgnore
 		}
 		items = append(items, filterItem{fn: name, args: []string{rest[j+1 : k]}})
 		i += k + 1
 	}
-	return items, true
+	if len(items) == 0 && missing {
+		return nil, filterRemove
+	}
+	return items, filterOK
+}
+
+type filterState uint8
+
+const (
+	filterOK     filterState = iota
+	filterIgnore             // draw the element unfiltered
+	filterRemove             // do not draw the element
+)
+
+// filterArgValid checks the argument of a CSS filter function against its
+// grammar (Filter Effects 1 section 5): amounts are non-negative numbers or
+// percentages, blur takes a non-negative length, hue-rotate an angle with a
+// unit (or zero), drop-shadow two or three lengths and at most one colour.
+func filterArgValid(name, arg string) bool {
+	arg = strings.TrimSpace(arg)
+	switch name {
+	case "blur":
+		if arg == "" {
+			return true
+		}
+		l, ok := parseLength(arg)
+		return ok && l.unit != unitPct && l.v >= 0
+	case "hue-rotate":
+		if arg == "" {
+			return true
+		}
+		if f, ok := parseNumber(arg); ok {
+			return f == 0
+		}
+		_, ok := parseAngle(arg)
+		return ok
+	case "drop-shadow":
+		_, _, _, ok := splitDropShadow(arg)
+		return ok || arg == ""
+	}
+	if arg == "" {
+		return true
+	}
+	num := arg
+	if strings.HasSuffix(arg, "%") {
+		num = arg[:len(arg)-1]
+	}
+	f, ok := parseNumber(num)
+	return ok && f >= 0
 }
 
 func (r *renderer) filterSpec(n *node, c *rctx) (filterSpec, bool, error) {
@@ -93,11 +152,11 @@ func (r *renderer) filterSpec(n *node, c *rctx) (filterSpec, bool, error) {
 	if !ok {
 		return filterSpec{}, false, nil
 	}
-	items, ok := r.parseFilterList(v)
-	if len(items) == 0 && ok {
+	items, st := r.parseFilterList(v)
+	if st == filterIgnore || len(items) == 0 && st == filterOK {
 		return filterSpec{}, false, nil
 	}
-	if !ok {
+	if st == filterRemove {
 		// A filter that cannot be used removes the element (Filter Effects 1).
 		return filterSpec{invalid: true}, true, nil
 	}
@@ -172,9 +231,19 @@ func (r *renderer) devRect(m mat, b rect) image.Rectangle {
 
 // filterRegionFor computes the device rectangle the element's layer needs:
 // the union of the filter regions of all items.
-func (r *renderer) filterRegionFor(f *filterSpec, c *rctx, bb func() (rect, bool)) (*filterRegion, error) {
+func (r *renderer) filterRegionFor(f *filterSpec, c *rctx, bb func() (rect, bool), visible image.Rectangle) (*filterRegion, error) {
 	var out image.Rectangle
 	for i := range f.items {
+		if f.items[i].ref == nil {
+			// A filter function works on the whole visible area: its effect may
+			// spill far beyond the element's box.
+			if i == 0 {
+				out = visible
+			} else {
+				out = out.Union(visible)
+			}
+			continue
+		}
 		ur, ok := r.itemRegion(&f.items[i], c, bb)
 		if !ok {
 			return nil, nil // the element is not rendered
@@ -189,10 +258,11 @@ func (r *renderer) filterRegionFor(f *filterSpec, c *rctx, bb func() (rect, bool
 			out = out.Union(d)
 		}
 	}
-	// What the output can use: the band plus a margin the primitives reach.
+	// What the output can use: the canvas plus a margin the primitives reach,
+	// so a huge region costs no more than the picture does.
 	if int64(out.Dx())*int64(out.Dy()) > int64(r.lim.MaxFilterPixels) {
-		margin := 1 << 20
-		clip := c.dst.r.Inset(-margin)
+		margin := 512
+		clip := visible.Inset(-margin)
 		if cl := out.Intersect(clip); !cl.Empty() {
 			out = cl
 		}
@@ -207,8 +277,10 @@ func (r *renderer) filterRegionFor(f *filterSpec, c *rctx, bb func() (rect, bool
 
 type fimg struct {
 	r      image.Rectangle
-	pix    []float32 // premultiplied RGBA
-	linear bool      // the colour space the values are in
+	pix    []float32       // premultiplied RGBA
+	linear bool            // the colour space the values are in
+	sub    image.Rectangle // the subregion of the primitive that made it; empty for standard inputs
+	cell   image.Rectangle // what feTile repeats when it differs from sub (feOffset keeps its input's)
 }
 
 func newFimg(r image.Rectangle, linear bool) *fimg {
@@ -216,7 +288,7 @@ func newFimg(r image.Rectangle, linear bool) *fimg {
 }
 
 func (f *fimg) clone() *fimg {
-	c := &fimg{r: f.r, linear: f.linear, pix: make([]float32, len(f.pix))}
+	c := &fimg{r: f.r, linear: f.linear, sub: f.sub, cell: f.cell, pix: make([]float32, len(f.pix))}
 	copy(c.pix, f.pix)
 	return c
 }
@@ -257,7 +329,7 @@ func (f *fimg) toSpace(linear bool) *fimg {
 	if f.linear == linear {
 		return f
 	}
-	out := &fimg{r: f.r, linear: linear, pix: make([]float32, len(f.pix))}
+	out := &fimg{r: f.r, linear: linear, sub: f.sub, cell: f.cell, pix: make([]float32, len(f.pix))}
 	t := &srgbToLinLUT
 	if !linear {
 		t = &linToSrgbLUT
@@ -283,6 +355,7 @@ type fctx struct {
 	r       *renderer
 	c       *rctx
 	reg     image.Rectangle
+	ureg    rect // the filter region in user space, before rounding to pixels
 	bb      func() (rect, bool)
 	source  *fimg
 	results map[string]*fimg
@@ -315,11 +388,16 @@ func (r *renderer) runFilterItem(it *filterItem, c *rctx, l *layer, bb func() (r
 	}
 	r.filtDepth++
 	defer func() { r.filtDepth-- }()
-	ur, ok := r.itemRegion(it, c, bb)
-	if !ok {
-		return newLayer(l.r), nil
+	reg := l.r
+	var ureg rect
+	if it.ref != nil {
+		ur, ok := r.itemRegion(it, c, bb)
+		ureg = ur
+		if !ok {
+			return newLayer(l.r), nil
+		}
+		reg = r.devRect(c.ctm, ur).Intersect(l.r)
 	}
-	reg := r.devRect(c.ctm, ur).Intersect(l.r)
 	if reg.Empty() {
 		return newLayer(l.r), nil
 	}
@@ -330,7 +408,7 @@ func (r *renderer) runFilterItem(it *filterItem, c *rctx, l *layer, bb func() (r
 	for y := reg.Min.Y; y < reg.Max.Y; y++ {
 		copy(src.pix[4*(y-reg.Min.Y)*reg.Dx():], l.span(y, reg.Min.X, reg.Max.X))
 	}
-	fc := &fctx{r: r, c: c, reg: reg, bb: bb, source: src, results: map[string]*fimg{}}
+	fc := &fctx{r: r, c: c, reg: reg, ureg: ureg, bb: bb, source: src, results: map[string]*fimg{}}
 	fc.sx, fc.sy = math.Hypot(c.ctm[0], c.ctm[1]), math.Hypot(c.ctm[2], c.ctm[3])
 	fc.bbox, fc.hasBBox = bb()
 	var out *fimg
@@ -363,7 +441,8 @@ func (fc *fctx) runElement(fe *node) (*fimg, error) {
 		return nil, err
 	}
 	if !ok {
-		return nil, nil
+		// The filter is part of its own input: it is ignored there.
+		return fc.source, nil
 	}
 	defer r.popRef()
 	var content *node
@@ -428,7 +507,9 @@ func (fc *fctx) input(name string) *fimg {
 		}
 		return o
 	case "BackgroundImage", "BackgroundAlpha", "FillPaint", "StrokePaint":
-		return newFimg(fc.reg, false)
+		// Filter Effects 1 removed these inputs; user agents treat them as
+		// the source graphic, and so does the reference rendering.
+		return fc.source
 	}
 	if name != "" {
 		if v, ok := fc.results[name]; ok {
@@ -469,12 +550,16 @@ func (fc *fctx) scale2(x, y float64) (float64, float64) {
 	return x * fc.sx, y * fc.sy
 }
 
-// subregion is the device rectangle of the primitive's output.
-func (fc *fctx) subregion(k *node, in *fimg) image.Rectangle {
-	def := fc.reg
-	if in != nil && k.name != "feFlood" && k.name != "feImage" && k.name != "feTurbulence" {
-		def = in.r.Intersect(fc.reg)
-	}
+// defaultSub is the primitive's subregion when it names none: the filter
+// region (the reference renderings do this; Filter Effects 1 section 9.3
+// would take the union of the inputs' subregions).
+func (fc *fctx) defaultSub(k *node) image.Rectangle {
+	return fc.reg
+}
+
+// subregion is the device rectangle of the primitive's output: its x, y,
+// width and height, each defaulting to the default subregion def.
+func (fc *fctx) subregion(k *node, def image.Rectangle) image.Rectangle {
 	has := false
 	for _, a := range []string{"x", "y", "width", "height"} {
 		if _, ok := k.get(a); ok {
@@ -482,18 +567,19 @@ func (fc *fctx) subregion(k *node, in *fimg) image.Rectangle {
 		}
 	}
 	if !has {
-		return fc.reg
+		return def
 	}
-	ur := fc.userRegion(k)
-	d := fc.r.devRect(fc.c.ctm, ur)
-	_ = def
-	return d.Intersect(fc.reg)
+	ur := fc.userRegion(k, def)
+	return fc.r.devRect(fc.c.ctm, ur).Intersect(fc.reg)
 }
 
 // userRegion is x, y, width, height of the primitive in user space; missing
 // values default to the filter region (in user space).
-func (fc *fctx) userRegion(k *node) rect {
-	ur, _ := fc.r.itemRegionUser(fc)
+func (fc *fctx) userRegion(k *node, def image.Rectangle) rect {
+	ur, _ := fc.r.userOfDev(fc, def)
+	if def == fc.reg && fc.ureg.w() > 0 {
+		ur = fc.ureg
+	}
 	get := func(name string, axis byte, def float64, size float64, origin float64) float64 {
 		v, ok := k.get(name)
 		if !ok {
@@ -524,15 +610,14 @@ func (fc *fctx) userRegion(k *node) rect {
 	return rect{x, y, x + w, y + h}
 }
 
-// itemRegionUser recovers the user-space filter region from the device
-// region (an inverse of the region step, enough for defaults).
-func (r *renderer) itemRegionUser(fc *fctx) (rect, bool) {
+// userOfDev maps a device rectangle back to user space.
+func (r *renderer) userOfDev(fc *fctx, d image.Rectangle) (rect, bool) {
 	inv, ok := fc.c.ctm.invert()
 	if !ok {
 		return rect{}, false
 	}
-	x0, y0 := inv.apply(float64(fc.reg.Min.X), float64(fc.reg.Min.Y))
-	x1, y1 := inv.apply(float64(fc.reg.Max.X), float64(fc.reg.Max.Y))
+	x0, y0 := inv.apply(float64(d.Min.X), float64(d.Min.Y))
+	x1, y1 := inv.apply(float64(d.Max.X), float64(d.Max.Y))
 	return rect{math.Min(x0, x1), math.Min(y0, y1), math.Max(x0, x1), math.Max(y0, y1)}, true
 }
 

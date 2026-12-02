@@ -22,16 +22,18 @@ func (a rect) union(b rect) rect {
 // renderer is the state of one render: the budgets and the chain of
 // references being followed.
 type renderer struct {
-	doc        *Document
-	cfg        *config
-	lim        *Limits
-	refStack   []*node
-	layerDepth int
-	filtDepth  int
-	inst       int64
-	inUse      int
-	cycCache   map[*node]bool
-	patDepth   int
+	doc         *Document
+	cfg         *config
+	lim         *Limits
+	refStack    []*node
+	layerDepth  int
+	filtDepth   int
+	inst        int64
+	inUse       int
+	cycCache    map[*node]bool
+	patDepth    int
+	filterOwner *node           // the element whose filter is running
+	canvas      image.Rectangle // the whole render, for work that must not depend on the band
 }
 
 func newRenderer(d *Document, _ any) *renderer {
@@ -121,6 +123,7 @@ func (d *Document) RenderRegion(width, height int, region image.Rectangle) (*one
 
 func (d *Document) renderBand(width, height int, band image.Rectangle) (*layer, error) {
 	r := newRenderer(d, nil)
+	r.canvas = image.Rect(0, 0, width, height)
 	l := newLayer(band)
 	base := scaleM(float64(width)/d.w, float64(height)/d.h)
 	vp := [2]float64{d.w, d.h}
@@ -414,8 +417,32 @@ func (r *renderer) drawEffects(n *node, c *rctx, draw func(*rctx) error) error {
 	}
 	lrect := c.dst.r
 	var freg *filterRegion
+	// fc is the context the content and the filter work in. With a rotating or
+	// skewing transform the filter runs in a canvas-aligned space that only has
+	// the transform's scale; the result is then mapped to the device
+	// (Filter Effects 1 section 6: the filter works in the user coordinate
+	// system's pixel grid).
+	fc := c
+	var toDev mat
+	warp := false
+	if fok && (math.Abs(c.ctm[1]) > 1e-9 || math.Abs(c.ctm[2]) > 1e-9) {
+		sc := scaleM(math.Hypot(c.ctm[0], c.ctm[1]), math.Hypot(c.ctm[2], c.ctm[3]))
+		if inv, ok := sc.invert(); ok && sc.finite() {
+			toDev = c.ctm.mul(inv)
+			warp = true
+			cp := *c
+			cp.ctm = sc
+			fc = &cp
+		}
+	}
 	if fok {
-		fr, err := r.filterRegionFor(&fspec, c, getBBox)
+		visible := r.canvas.Union(c.dst.r)
+		if warp {
+			if inv, ok := toDev.invert(); ok {
+				visible = r.devRect(inv, rect{float64(visible.Min.X), float64(visible.Min.Y), float64(visible.Max.X), float64(visible.Max.Y)})
+			}
+		}
+		fr, err := r.filterRegionFor(&fspec, fc, getBBox, visible)
 		if err != nil {
 			return err
 		}
@@ -428,17 +455,23 @@ func (r *renderer) drawEffects(n *node, c *rctx, draw func(*rctx) error) error {
 	r.layerDepth++
 	defer func() { r.layerDepth-- }()
 	l := newLayer(lrect)
-	cc := *c
+	cc := *fc
 	cc.dst = l
 	if err := draw(&cc); err != nil {
 		return err
 	}
 	if fok {
-		out, err := r.runFilters(&fspec, freg, c, l, getBBox)
+		prevOwner := r.filterOwner
+		r.filterOwner = n
+		out, err := r.runFilters(&fspec, freg, fc, l, getBBox)
+		r.filterOwner = prevOwner
 		if err != nil {
 			return err
 		}
 		l = out
+		if warp {
+			l = warpLayer(l, toDev, c.dst.r)
+		}
 	}
 	if clipNode != nil {
 		bbox, ok := getBBox()
@@ -543,7 +576,7 @@ func (r *renderer) withClipPath(c *rctx, p geom.Path, m mat, draw func(*rctx) er
 	if err := draw(&cc); err != nil {
 		return err
 	}
-	fl, err := p.Transform(geom.Matrix(m)).Flatten(0.1, nil)
+	fl, err := p.Transform(geom.Matrix(m)).Flatten(flatTol, nil)
 	if err != nil {
 		return nil
 	}

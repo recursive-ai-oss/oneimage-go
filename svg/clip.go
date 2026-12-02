@@ -253,7 +253,7 @@ func (r *renderer) clipMask(cp *node, c *rctx, bbox rect, bbOK bool, lr image.Re
 			if !ok {
 				continue
 			}
-			fl, err := path.Transform(geom.Matrix(km)).Flatten(0.1, nil)
+			fl, err := path.Transform(geom.Matrix(km)).Flatten(flatTol, nil)
 			if err != nil {
 				continue
 			}
@@ -377,7 +377,7 @@ func (r *renderer) maskCoverage(mn *node, c *rctx, bbox rect, bbOK bool, lr imag
 		return nil, err
 	}
 	// Region clip.
-	fl, err := rectPath(x, y, w, h, 0, 0).Transform(geom.Matrix(c.ctm)).Flatten(0.1, nil)
+	fl, err := rectPath(x, y, w, h, 0, 0).Transform(geom.Matrix(c.ctm)).Flatten(flatTol, nil)
 	if err != nil {
 		return nil, nil
 	}

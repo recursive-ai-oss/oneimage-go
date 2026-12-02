@@ -70,7 +70,17 @@ func (fc *fctx) primitive(k *node) (*fimg, error) {
 	if k.name == "feImage" {
 		out.linear = false
 	}
-	out.crop(fc.subregion(k, fc.input(inName)))
+	sub := fc.subregion(k, fc.defaultSub(k))
+	out.crop(sub)
+	out.sub = sub
+	if k.name == "feOffset" {
+		// A shifted result still tiles by the cell of the result it moved.
+		if in := fc.input(inName); !in.cell.Empty() {
+			out.cell = in.cell
+		} else if !in.sub.Empty() {
+			out.cell = in.sub
+		}
+	}
 	return out, nil
 }
 
@@ -119,7 +129,7 @@ func (fc *fctx) flood(linear bool) *fimg {
 
 func (fc *fctx) offset(in *fimg) *fimg {
 	dx, dy := fc.scale2(fc.num("dx", 0), fc.num("dy", 0))
-	return shiftImg(in, int(math.Round(dx)), int(math.Round(dy)))
+	return shiftImg(in, int(dx), int(dy))
 }
 
 func shiftImg(in *fimg, dx, dy int) *fimg {
@@ -314,6 +324,8 @@ func (fc *fctx) composite(a, b *fimg) *fimg {
 				v = s*ba + d*(1-aa)
 			case "xor":
 				v = s*(1-ba) + d*(1-aa)
+			case "lighter":
+				v = min(1, s+d) // Compositing 1 plus-lighter
 			case "arithmetic":
 				v = float32(k1*float64(s)*float64(d) + k2*float64(s) + k3*float64(d) + k4)
 				if v < 0 {
@@ -343,6 +355,11 @@ func (fc *fctx) colorMatrix(in *fimg) *fimg {
 	typ := "matrix"
 	if v, ok := fc.prim.get("type"); ok {
 		typ = keyword(v)
+		switch typ {
+		case "matrix", "saturate", "huerotate", "luminancetoalpha":
+		default:
+			typ = "matrix" // an unknown type falls back to the default
+		}
 	}
 	var m [20]float64
 	m = [20]float64{1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0}
@@ -356,7 +373,7 @@ func (fc *fctx) colorMatrix(in *fimg) *fimg {
 	case "saturate":
 		s := 1.0
 		if hasVals && len(vals) == 1 {
-			s = math.Max(0, vals[0])
+			s = math.Min(1, math.Max(0, vals[0])) // larger values are undefined: treated as 1
 		}
 		m = saturateMatrix(s)
 	case "huerotate":
@@ -468,8 +485,9 @@ func (fc *fctx) transferOf(name string) *transferFn {
 	switch t.typ {
 	case "table", "discrete":
 		v, _ := fn.get("tableValues")
-		t.table, _ = parseNumberList(v)
-		if len(t.table) == 0 {
+		var ok bool
+		t.table, ok = parseNumberList(v)
+		if !ok || len(t.table) == 0 {
 			return nil
 		}
 	case "linear":
@@ -521,10 +539,10 @@ func (fc *fctx) dropShadow(in *fimg, linear bool) *fimg {
 		a := in.pix[i+3]
 		sh.pix[i], sh.pix[i+1], sh.pix[i+2], sh.pix[i+3] = p[0]*a, p[1]*a, p[2]*a, p[3]*a
 	}
-	sh = shiftImg(sh, int(math.Round(dx)), int(math.Round(dy)))
 	if sx > 0 || sy > 0 {
 		sh = blurImg(sh, sx, sy)
 	}
+	sh = shiftImg(sh, int(dx), int(dy))
 	overInto(sh, in)
 	return sh
 }
@@ -630,13 +648,13 @@ func scaleRGB(in *fimg, slope, icpt float64) *fimg {
 	return out
 }
 
-func (fc *fctx) cssDropShadow(in *fimg, arg string) *fimg {
-	// drop-shadow(<color>? <dx> <dy> <blur>? <color>?)
-	var nums []float64
-	col := color{0, 0, 0, 1}
-	depth := 0
+// splitDropShadow reads drop-shadow(<color>? && <length>{2,3}): the colour may
+// come first or last, lengths may be separated by spaces or commas.
+func splitDropShadow(arg string) (lens []length, col color, hasCol bool, ok bool) {
 	var tokens []string
 	cur := ""
+	depth := 0
+	seenCol := false
 	for _, ch := range arg {
 		switch {
 		case ch == '(':
@@ -645,7 +663,9 @@ func (fc *fctx) cssDropShadow(in *fimg, arg string) *fimg {
 		case ch == ')':
 			depth--
 			cur += string(ch)
-		case (ch == ' ' || ch == ',') && depth == 0:
+		case ch == ',' && depth == 0:
+			return nil, color{}, false, false // commas are not allowed between the values
+		case (ch == ' ' || ch == 9 || ch == 10 || ch == 13) && depth == 0:
 			if cur != "" {
 				tokens = append(tokens, cur)
 				cur = ""
@@ -658,26 +678,59 @@ func (fc *fctx) cssDropShadow(in *fimg, arg string) *fimg {
 		tokens = append(tokens, cur)
 	}
 	for _, t := range tokens {
-		if l, ok := parseLength(t); ok {
-			nums = append(nums, l.v)
-		} else if c, n, ok := parseColorPrefix(t); ok && n == len(t) {
-			col = c
+		if l, lok := parseLength(t); lok {
+			if l.unit == unitPct {
+				return nil, color{}, false, false
+			}
+			lens = append(lens, l)
+		} else if asciiEqualFold(t, "currentcolor") && !seenCol {
+			seenCol = true
+		} else if c, n, cok := parseColorPrefix(t); cok && n == len(t) && !seenCol {
+			col, hasCol, seenCol = c, true, true
+		} else {
+			return nil, color{}, false, false
 		}
 	}
-	for len(nums) < 3 {
-		nums = append(nums, 0)
+	if len(lens) < 2 || len(lens) > 3 || len(lens) == 3 && lens[2].v < 0 {
+		return nil, color{}, false, false
 	}
-	dx, dy := nums[0]*fc.sx, nums[1]*fc.sy
+	return lens, col, hasCol, true
+}
+
+func (fc *fctx) cssDropShadow(in *fimg, arg string) *fimg {
+	lens, col, hasCol, ok := splitDropShadow(arg)
+	if !ok {
+		return in
+	}
+	if !hasCol {
+		col = fc.c.st.color
+	}
+	fs := fc.c.st.fontSize
+	px := func(l length) float64 {
+		switch l.unit {
+		case unitEm:
+			return l.v * fs
+		case unitEx:
+			return l.v * fs / 2
+		}
+		return l.v
+	}
+	dx, dy := px(lens[0])*fc.sx, px(lens[1])*fc.sy
+	blur := 0.0
+	if len(lens) == 3 {
+		blur = px(lens[2])
+	}
 	sh := newFimg(in.r, false)
 	p := premulColor(col, 1)
 	for i := 0; i < len(sh.pix); i += 4 {
 		a := in.pix[i+3]
 		sh.pix[i], sh.pix[i+1], sh.pix[i+2], sh.pix[i+3] = p[0]*a, p[1]*a, p[2]*a, p[3]*a
 	}
-	sh = shiftImg(sh, int(math.Round(dx)), int(math.Round(dy)))
-	if nums[2] > 0 {
-		sh = blurImg(sh, nums[2]*fc.sx/2, nums[2]*fc.sy/2)
+	if blur > 0 {
+		// The reference renderings take the blur value as a standard deviation.
+		sh = blurImg(sh, blur*fc.sx, blur*fc.sy)
 	}
+	sh = shiftImg(sh, int(dx), int(dy))
 	overInto(sh, in)
 	return sh
 }

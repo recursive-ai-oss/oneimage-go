@@ -248,3 +248,64 @@ func q8(v float32) uint8 {
 	}
 	return uint8(math.Floor(float64(v)*255 + 0.5))
 }
+
+// warpLayer maps src through m (source space to device space) onto a layer
+// over the part of want that the mapped source can touch, sampling bilinearly
+// at pixel centres. Pixels outside the source are transparent.
+func warpLayer(src *layer, m mat, want image.Rectangle) *layer {
+	inv, ok := m.invert()
+	if !ok {
+		return newLayer(want)
+	}
+	b := rect{float64(src.r.Min.X), float64(src.r.Min.Y), float64(src.r.Max.X), float64(src.r.Max.Y)}
+	bounds := image.Rectangle{}
+	xs := [4]float64{b.x0, b.x1, b.x0, b.x1}
+	ys := [4]float64{b.y0, b.y0, b.y1, b.y1}
+	minX, minY, maxX, maxY := math.Inf(1), math.Inf(1), math.Inf(-1), math.Inf(-1)
+	for i := range xs {
+		x, y := m.apply(xs[i], ys[i])
+		minX, maxX = math.Min(minX, x), math.Max(maxX, x)
+		minY, maxY = math.Min(minY, y), math.Max(maxY, y)
+	}
+	if math.IsNaN(minX+maxX+minY+maxY) || math.IsInf(minX+maxX+minY+maxY, 0) {
+		return newLayer(want)
+	}
+	bounds = image.Rect(int(math.Floor(math.Max(minX, -1e9))), int(math.Floor(math.Max(minY, -1e9))), int(math.Ceil(math.Min(maxX, 1e9))), int(math.Ceil(math.Min(maxY, 1e9))))
+	out := newLayer(want)
+	bounds = bounds.Intersect(want)
+	w, h := src.r.Dx(), src.r.Dy()
+	for y := bounds.Min.Y; y < bounds.Max.Y; y++ {
+		drow := out.span(y, bounds.Min.X, bounds.Max.X)
+		for x := bounds.Min.X; x < bounds.Max.X; x++ {
+			fx, fy := inv.apply(float64(x)+0.5, float64(y)+0.5)
+			fx -= float64(src.r.Min.X) + 0.5
+			fy -= float64(src.r.Min.Y) + 0.5
+			x0, y0 := int(math.Floor(fx)), int(math.Floor(fy))
+			ax, ay := float32(fx-float64(x0)), float32(fy-float64(y0))
+			o := 4 * (x - bounds.Min.X)
+			for dy := 0; dy < 2; dy++ {
+				for dx := 0; dx < 2; dx++ {
+					sx, sy := x0+dx, y0+dy
+					if sx < 0 || sy < 0 || sx >= w || sy >= h {
+						continue
+					}
+					wt := ax
+					if dx == 0 {
+						wt = 1 - ax
+					}
+					if dy == 0 {
+						wt *= 1 - ay
+					} else {
+						wt *= ay
+					}
+					p := src.pix[4*(sy*w+sx):]
+					drow[o] += p[0] * wt
+					drow[o+1] += p[1] * wt
+					drow[o+2] += p[2] * wt
+					drow[o+3] += p[3] * wt
+				}
+			}
+		}
+	}
+	return out
+}

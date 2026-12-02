@@ -1,7 +1,6 @@
 package svg
 
 import (
-	"image"
 	"math"
 	"strconv"
 	"strings"
@@ -79,9 +78,12 @@ func (n *node) has(name string) bool { _, ok := n.get(name); return ok }
 
 func (fc *fctx) tile(in *fimg, inName string) *fimg {
 	// The tile is the input's subregion: the primitive that produced it.
-	src := in.r
-	if p := fc.prevSub(inName); !p.Empty() {
-		src = p
+	src := in.cell
+	if src.Empty() {
+		src = in.sub
+	}
+	if src.Empty() {
+		src = fc.reg
 	}
 	out := newFimg(in.r, in.linear)
 	tw, th := src.Dx(), src.Dy()
@@ -99,31 +101,6 @@ func (fc *fctx) tile(in *fimg, inName string) *fimg {
 		}
 	}
 	return out
-}
-
-// prevSub finds the subregion of the primitive that produced input name.
-func (fc *fctx) prevSub(name string) image.Rectangle {
-	var prev *node
-	for _, k := range fc.prim.parent.kids {
-		if k == fc.prim {
-			break
-		}
-		if k.isText() || !strings.HasPrefix(k.name, "fe") {
-			continue
-		}
-		if name == "" {
-			prev = k
-		} else if r, ok := k.get("result"); ok && r == name {
-			prev = k
-		}
-	}
-	if prev == nil {
-		return image.Rectangle{}
-	}
-	save := fc.prim
-	defer func() { fc.prim = save }()
-	fc.prim = prev
-	return fc.subregion(prev, nil)
 }
 
 func (fc *fctx) displacement(in, m *fimg) *fimg {
@@ -206,7 +183,7 @@ func (fc *fctx) convolve(in *fimg) *fimg {
 			div = f
 		}
 	}
-	if div == 0 {
+	if math.Abs(div) < 1e-9 {
 		div = 1
 	}
 	bias := fc.num("bias", 0)
@@ -472,7 +449,7 @@ func (fc *fctx) turbulence(linear bool) *fimg {
 		return out
 	}
 	octaves = min(octaves, 10)
-	seed := int64(math.Round(fc.num("seed", 0)))
+	seed := int64(fc.num("seed", 0))
 	fractal := false
 	if v, ok := fc.prim.get("type"); ok && keyword(v) == "fractalnoise" {
 		fractal = true
@@ -486,14 +463,13 @@ func (fc *fctx) turbulence(linear bool) *fimg {
 	if !ok {
 		return out
 	}
-	ur := fc.userRegion(fc.prim)
 	w, h := fc.reg.Dx(), fc.reg.Dy()
 	for y := 0; y < h; y++ {
 		for x := 0; x < w; x++ {
 			ux, uy := inv.apply(float64(x+fc.reg.Min.X), float64(y+fc.reg.Min.Y))
 			var c [4]float64
 			for ch := 0; ch < 4; ch++ {
-				v := t.turb(ch, ux, uy, bf[0], bf[1], octaves, fractal, stitchT, ur.x0, ur.y0, ur.w(), ur.h())
+				v := t.turb(ch, ux, uy, bf[0], bf[1], octaves, fractal, stitchT, float64(fc.reg.Min.X), float64(fc.reg.Min.Y), float64(fc.reg.Dx()), float64(fc.reg.Dy()))
 				if fractal {
 					v = (v + 1) / 2
 				}
@@ -512,7 +488,7 @@ func (fc *fctx) feImage() (*fimg, error) {
 	r := fc.r
 	out := newFimg(fc.reg, false)
 	href := strings.TrimSpace(hrefOf(fc.prim))
-	sub := fc.subregion(fc.prim, nil)
+	sub := fc.subregion(fc.prim, fc.reg)
 	if sub.Empty() {
 		return out, nil
 	}
@@ -532,15 +508,15 @@ func (fc *fctx) feImage() (*fimg, error) {
 		defer func() { r.inUse-- }()
 		// An element is drawn like use: in the user space of the filtered
 		// element, translated to the subregion origin when x and y are given.
-		if fc.prim.has("x") || fc.prim.has("y") {
-			ur := fc.userRegion(fc.prim)
+		if t != r.filterOwner {
+			ur := fc.userRegion(fc.prim, fc.reg)
 			cc.ctm = cc.ctm.mul(translate(ur.x0, ur.y0))
 		}
 		if err := r.renderElement(t, cc); err != nil {
 			return nil, err
 		}
 	} else {
-		ur := fc.userRegion(fc.prim)
+		ur := fc.userRegion(fc.prim, fc.reg)
 		fake := &node{name: "image", ns: nsSVG, attrs: []attr{
 			{"href", href}, {"x", gfmt(ur.x0)}, {"y", gfmt(ur.y0)}, {"width", gfmt(ur.w())}, {"height", gfmt(ur.h())},
 		}}
@@ -563,7 +539,7 @@ func (fc *fctx) feImage() (*fimg, error) {
 	return out, nil
 }
 
-func gfmt(v float64) string { return strings.TrimRight(strings.TrimRight(fmtFloat(v), "0"), ".") }
+func gfmt(v float64) string { return fmtFloat(v) }
 
 func fmtFloat(v float64) string {
 	return strconv.FormatFloat(v, 'f', -1, 64)
@@ -593,7 +569,7 @@ func (fc *fctx) lighting(in *fimg, linear bool) *fimg {
 		return out
 	}
 	if !spec && kd < 0 {
-		return out
+		kd = 0 // an invalid constant lights nothing: black, opaque
 	}
 	if spec && ks < 0 {
 		return out
@@ -629,7 +605,6 @@ func (fc *fctx) lighting(in *fimg, linear bool) *fimg {
 		x, y, z := ln(light, "x", 0), ln(light, "y", 0), ln(light, "z", 0)
 		if fc.obbPrim && fc.hasBBox {
 			x, y = fc.bbox.x0+x*fc.bbox.w(), fc.bbox.y0+y*fc.bbox.h()
-			z *= math.Sqrt((fc.bbox.w()*fc.bbox.w() + fc.bbox.h()*fc.bbox.h()) / 2)
 		}
 		dx, dy := m.apply(x, y)
 		lx, ly, lz = dx-float64(fc.reg.Min.X), dy-float64(fc.reg.Min.Y), z*math.Sqrt(math.Abs(m.det()))
@@ -637,13 +612,15 @@ func (fc *fctx) lighting(in *fimg, linear bool) *fimg {
 			x2, y2, z2 := ln(light, "pointsAtX", 0), ln(light, "pointsAtY", 0), ln(light, "pointsAtZ", 0)
 			if fc.obbPrim && fc.hasBBox {
 				x2, y2 = fc.bbox.x0+x2*fc.bbox.w(), fc.bbox.y0+y2*fc.bbox.h()
-				z2 *= math.Sqrt((fc.bbox.w()*fc.bbox.w() + fc.bbox.h()*fc.bbox.h()) / 2)
 			}
 			ddx, ddy := m.apply(x2, y2)
 			px, py, pz = ddx-float64(fc.reg.Min.X), ddy-float64(fc.reg.Min.Y), z2*math.Sqrt(math.Abs(m.det()))
 		}
 	}
 	spotExp := ln(light, "specularExponent", 1)
+	if spotExp < 0 {
+		spotExp = 1
+	}
 	cone, hasCone := 0.0, false
 	if light.name == "feSpotLight" {
 		if v, ok := light.get("limitingConeAngle"); ok {
