@@ -1,0 +1,486 @@
+package geom
+
+import (
+	"errors"
+	"math"
+)
+
+// Join is the shape of a stroke's corner.
+type Join uint8
+
+// Joins. Miter falls back to Bevel past the miter limit (SVG 1.1 11.4.4).
+// Square is the library's own join: the corner is cut flat at half the stroke
+// width from the vertex, between a bevel and a miter.
+const (
+	JoinMiter Join = iota
+	JoinRound
+	JoinBevel
+	JoinSquare
+)
+
+// Cap is the shape of a stroke's open ends.
+type Cap uint8
+
+// Caps (SVG 1.1 11.4.3).
+const (
+	CapButt Cap = iota
+	CapRound
+	CapSquare
+)
+
+// Style describes a stroke.
+type Style struct {
+	Width      float64
+	Join       Join
+	Cap        Cap
+	MiterLimit float64
+	Dash       []float64
+	DashOffset float64
+}
+
+// Limits of the stroker.
+const (
+	MaxStrokeWidth  = 1 << 24
+	MaxDashEntries  = 1 << 16
+	MaxDashes       = 1 << 22
+	MaxOutlineVerbs = 1 << 23
+)
+
+// Errors of the stroker.
+var (
+	ErrBadStyle = errors.New("geom: invalid stroke style")
+)
+
+// Validate checks a style.
+func (s Style) Validate() error {
+	if !(s.Width >= 0 && s.Width <= MaxStrokeWidth) || !(s.MiterLimit >= 1) || math.IsInf(s.MiterLimit, 0) {
+		return ErrBadStyle
+	}
+	if s.Join > JoinSquare || s.Cap > CapSquare {
+		return ErrBadStyle
+	}
+	if len(s.Dash) > MaxDashEntries || math.IsNaN(s.DashOffset) || math.IsInf(s.DashOffset, 0) {
+		return ErrBadStyle
+	}
+	sum := 0.0
+	for _, d := range s.Dash {
+		if !(d >= 0) || math.IsInf(d, 0) {
+			return ErrBadStyle
+		}
+		sum += d
+	}
+	if len(s.Dash) > 0 && !(sum > 0) {
+		return ErrBadStyle
+	}
+	return nil
+}
+
+type v2 struct{ x, y float64 }
+
+func (a v2) sub(b v2) v2      { return v2{a.x - b.x, a.y - b.y} }
+func (a v2) add(b v2) v2      { return v2{a.x + b.x, a.y + b.y} }
+func (a v2) mul(s float64) v2 { return v2{a.x * s, a.y * s} }
+func (a v2) dot(b v2) float64 { return a.x*b.x + a.y*b.y }
+func (a v2) cross(b v2) float64 {
+	return a.x*b.y - a.y*b.x
+}
+func (a v2) norm() v2 {
+	l := math.Hypot(a.x, a.y)
+	return v2{a.x / l, a.y / l}
+}
+
+// polyline is one figure to stroke.
+type polyline struct {
+	pts    []v2
+	closed bool
+	// dir is the direction of a dot (a dash of zero length), used to orient
+	// a square cap.
+	dir v2
+}
+
+// Stroke returns the outline of the stroke of the flattened figures: closed
+// contours that, filled non-zero, cover exactly the stroke. There is one
+// contour per open figure or dash and two per closed figure. Width 0 gives an
+// empty path.
+func Stroke(fl *Flat, st Style) (Path, error) {
+	if err := st.Validate(); err != nil {
+		return Path{}, err
+	}
+	if st.Width == 0 {
+		return Path{}, nil
+	}
+	var lines []polyline
+	for _, f := range fl.Figs {
+		pts := fl.Points(f)
+		var ps []v2
+		for i := 0; i+1 < len(pts); i += 2 {
+			p := v2{pts[i], pts[i+1]}
+			if n := len(ps); n > 0 && ps[n-1] == p {
+				continue // repeated points are ignored
+			}
+			ps = append(ps, p)
+		}
+		closed := f.Closed
+		if closed && len(ps) > 1 && ps[0] == ps[len(ps)-1] {
+			ps = ps[:len(ps)-1]
+		}
+		if len(ps) == 1 {
+			// M p L p Z is a dot for round and square caps; anything else
+			// with one distinct point draws nothing
+			if f.Closed && f.End-f.Start >= 2 && st.Cap != CapButt {
+				lines = append(lines, polyline{pts: ps, dir: v2{1, 0}})
+			}
+			continue
+		}
+		if len(ps) < 2 {
+			continue
+		}
+		if closed && len(ps) == 2 {
+			// a closed two-point figure is a line there and back
+			closed = false
+			ps = []v2{ps[0], ps[1]}
+		}
+		if len(st.Dash) > 0 {
+			var err error
+			lines, err = dashPolyline(lines, polyline{pts: ps, closed: closed}, st)
+			if err != nil {
+				return Path{}, err
+			}
+			continue
+		}
+		lines = append(lines, polyline{pts: ps, closed: closed})
+	}
+	var b Builder
+	s := stroker{b: &b, st: st, h: st.Width / 2}
+	for _, ln := range lines {
+		if len(b.p.Verbs) > MaxOutlineVerbs {
+			return Path{}, ErrTooLarge
+		}
+		s.strokeLine(ln)
+	}
+	return b.Path()
+}
+
+type stroker struct {
+	b  *Builder
+	st Style
+	h  float64
+}
+
+func (s *stroker) strokeLine(ln polyline) {
+	if len(ln.pts) == 1 {
+		s.dot(ln.pts[0], ln.dir)
+		return
+	}
+	if ln.closed {
+		s.loop(ln.pts)
+		rev := make([]v2, len(ln.pts))
+		for i, p := range ln.pts {
+			rev[len(rev)-1-i] = p
+		}
+		s.loop(rev)
+		return
+	}
+	// left side forward, end cap, left side of the reversed line (the right
+	// side of the original, backwards), start cap
+	pts := ln.pts
+	rev := make([]v2, len(pts))
+	for i, p := range pts {
+		rev[len(rev)-1-i] = p
+	}
+	n := len(pts)
+	d0 := pts[1].sub(pts[0]).norm()
+	start := pts[0].add(normal(d0).mul(s.h))
+	s.b.MoveTo(start.x, start.y)
+	s.side(pts, false)
+	dl := pts[n-1].sub(pts[n-2]).norm()
+	s.cap(pts[n-1], dl)
+	s.side(rev, false)
+	s.cap(pts[0], d0.mul(-1))
+	s.b.Close()
+}
+
+// normal rotates d by +90 degrees.
+func normal(d v2) v2 { return v2{-d.y, d.x} }
+
+// dot draws a figure of one point: a disc (round cap) or a square along dir.
+func (s *stroker) dot(p, dir v2) {
+	h := s.h
+	if s.st.Cap == CapRound {
+		s.b.MoveTo(p.x+h, p.y)
+		s.arc(p, h, 0, 2*math.Pi)
+		s.b.Close()
+		return
+	}
+	n := normal(dir)
+	a := p.add(dir.mul(h)).add(n.mul(h))
+	b := p.add(dir.mul(h)).sub(n.mul(h))
+	c := p.sub(dir.mul(h)).sub(n.mul(h))
+	d := p.sub(dir.mul(h)).add(n.mul(h))
+	s.b.MoveTo(a.x, a.y)
+	s.b.LineTo(b.x, b.y)
+	s.b.LineTo(c.x, c.y)
+	s.b.LineTo(d.x, d.y)
+	s.b.Close()
+}
+
+// loop emits the left offset of a closed polyline as one closed contour.
+func (s *stroker) loop(pts []v2) {
+	n := len(pts)
+	// start where the offset of the last segment ends, at the first vertex
+	dl := pts[0].sub(pts[n-1]).norm()
+	first := pts[0].add(normal(dl).mul(s.h))
+	s.b.MoveTo(first.x, first.y)
+	for i := 0; i < n; i++ {
+		prev := pts[(i+n-1)%n]
+		next := pts[(i+1)%n]
+		s.joinAt(prev, pts[i], next)
+	}
+	s.b.Close()
+}
+
+// side emits the left offset of an open polyline: the start point must
+// already be the current point. It ends at the offset of the last point.
+func (s *stroker) side(pts []v2, _ bool) {
+	n := len(pts)
+	for i := 1; i < n-1; i++ {
+		s.joinAt(pts[i-1], pts[i], pts[i+1])
+	}
+	d := pts[n-1].sub(pts[n-2]).norm()
+	e := pts[n-1].add(normal(d).mul(s.h))
+	s.b.LineTo(e.x, e.y)
+}
+
+// joinAt emits the left offset around vertex p between the segments prev-p
+// and p-next, arriving from the end offset of the first and leaving at the
+// start offset of the second.
+func (s *stroker) joinAt(prev, p, next v2) {
+	h := s.h
+	d0 := p.sub(prev).norm()
+	d1 := next.sub(p).norm()
+	n0, n1 := normal(d0), normal(d1)
+	a := p.add(n0.mul(h))
+	bq := p.add(n1.mul(h))
+	cr := d0.cross(d1)
+	dt := d0.dot(d1)
+	if cr == 0 && dt > 0 {
+		s.b.LineTo(a.x, a.y)
+		return
+	}
+	if cr > 0 {
+		// the left side is the inside of the turn: pass through the vertex so
+		// no gap opens however wide the pen is
+		s.b.LineTo(a.x, a.y)
+		s.b.LineTo(p.x, p.y)
+		s.b.LineTo(bq.x, bq.y)
+		return
+	}
+	s.b.LineTo(a.x, a.y)
+	switch s.st.Join {
+	case JoinRound:
+		sweep := math.Atan2(n0.cross(n1), n0.dot(n1))
+		if cr == 0 {
+			sweep = -math.Pi
+		}
+		s.arc(p, h, math.Atan2(n0.y, n0.x), sweep)
+	case JoinMiter:
+		cosA := n0.dot(n1)
+		half := math.Sqrt(math.Max(0, (1+cosA)/2)) // cos(alpha/2)
+		if half > 1e-12 && 1/half <= s.st.MiterLimit {
+			m := p.add(n0.add(n1).mul(h / (1 + cosA)))
+			s.b.LineTo(m.x, m.y)
+		}
+	case JoinSquare:
+		u := n0.add(n1)
+		if l := math.Hypot(u.x, u.y); l > 1e-12 {
+			u = u.mul(1 / l)
+			// cut line: (x-p).u = h, reached along each offset segment
+			du0 := d0.dot(u)
+			du1 := d1.dot(u)
+			if math.Abs(du0) > 1e-12 && math.Abs(du1) > 1e-12 {
+				t0 := (h - a.sub(p).dot(u)) / du0
+				t1 := (h - bq.sub(p).dot(u)) / du1
+				if t0 > 0 && t1 < 0 {
+					a2 := a.add(d0.mul(t0))
+					b2 := bq.add(d1.mul(t1))
+					s.b.LineTo(a2.x, a2.y)
+					s.b.LineTo(b2.x, b2.y)
+				}
+			}
+		}
+	}
+	s.b.LineTo(bq.x, bq.y)
+}
+
+// cap emits the end cap at p for a line arriving along d, from the left
+// offset point to the right offset point.
+func (s *stroker) cap(p, d v2) {
+	h := s.h
+	n := normal(d)
+	switch s.st.Cap {
+	case CapRound:
+		// from +n through d to -n: a rotation of -180 degrees
+		s.arc(p, h, math.Atan2(n.y, n.x), -math.Pi)
+	case CapSquare:
+		a := p.add(n.mul(h)).add(d.mul(h))
+		b := p.sub(n.mul(h)).add(d.mul(h))
+		s.b.LineTo(a.x, a.y)
+		s.b.LineTo(b.x, b.y)
+	}
+	e := p.sub(n.mul(h))
+	s.b.LineTo(e.x, e.y)
+}
+
+// arc emits the circular arc of radius r around c from angle a0 turning by
+// sweep (radians, either sign) as cubics of at most 90 degrees; the current
+// point is the arc's start.
+func (s *stroker) arc(c v2, r, a0, sweep float64) {
+	n := int(math.Ceil(math.Abs(sweep)/(math.Pi/2) - 1e-9))
+	if n < 1 {
+		n = 1
+	}
+	step := sweep / float64(n)
+	t := 4.0 / 3.0 * math.Tan(step/4)
+	for i := 0; i < n; i++ {
+		x0, x1 := a0+float64(i)*step, a0+float64(i+1)*step
+		c0, s0 := math.Cos(x0), math.Sin(x0)
+		c1, s1 := math.Cos(x1), math.Sin(x1)
+		s.b.CubicTo(c.x+r*(c0-t*s0), c.y+r*(s0+t*c0), c.x+r*(c1+t*s1), c.y+r*(s1-t*c1), c.x+r*c1, c.y+r*s1)
+	}
+}
+
+// dashPolyline splits one figure into dashes (SVG 1.1 11.4.5) and appends
+// them to lines. A closed figure that is on at both its start and its end
+// gets one dash across the start; a dash of zero length is a dot.
+func dashPolyline(lines []polyline, ln polyline, st Style) ([]polyline, error) {
+	pat := st.Dash
+	if len(pat)%2 == 1 {
+		pat = append(append([]float64(nil), pat...), pat...)
+	}
+	period := 0.0
+	for _, d := range pat {
+		period += d
+	}
+	pts := ln.pts
+	if ln.closed {
+		pts = append(append([]v2(nil), pts...), pts[0])
+	}
+	cum := make([]float64, len(pts))
+	for i := 1; i < len(pts); i++ {
+		cum[i] = cum[i-1] + math.Hypot(pts[i].x-pts[i-1].x, pts[i].y-pts[i-1].y)
+	}
+	total := cum[len(cum)-1]
+	if est := total / period * float64(len(pat)/2); est > MaxDashes {
+		return nil, ErrTooLarge
+	}
+	off := math.Mod(st.DashOffset, period)
+	if off < 0 {
+		off += period
+	}
+	idx := 0
+	for off > 0 && off >= pat[idx] {
+		off -= pat[idx]
+		idx = (idx + 1) % len(pat)
+	}
+	remain := pat[idx] - off
+	type span struct{ a, b float64 }
+	var spans []span
+	for s := 0.0; s <= total; {
+		if idx%2 == 0 {
+			spans = append(spans, span{s, math.Min(s+remain, total)})
+			if len(spans) > MaxDashes {
+				return nil, ErrTooLarge
+			}
+		}
+		s += remain
+		idx = (idx + 1) % len(pat)
+		remain = pat[idx]
+	}
+	if len(spans) == 0 {
+		return lines, nil
+	}
+	if ln.closed && len(spans) > 1 && spans[0].a == 0 && spans[len(spans)-1].b >= total {
+		// one dash across the start
+		last := spans[len(spans)-1]
+		spans = spans[:len(spans)-1]
+		spans[0].a = last.a - total // negative start: continues from the end
+	}
+	if ln.closed && len(spans) == 1 && spans[0].a == 0 && spans[0].b >= total {
+		return append(lines, polyline{pts: ln.pts, closed: true}), nil
+	}
+	k := 0
+	pointAt := func(s float64) (v2, v2) {
+		for k < len(pts)-2 && cum[k+1] <= s {
+			k++
+		}
+		a, b := pts[k], pts[k+1]
+		d := b.sub(a)
+		l := cum[k+1] - cum[k]
+		dir := d.norm()
+		if l == 0 {
+			return a, dir
+		}
+		return a.add(d.mul((s - cum[k]) / l)), dir
+	}
+	wrap := func(s float64) float64 { // position on the figure for a negative start
+		if s < 0 {
+			return s + total
+		}
+		return s
+	}
+	for _, sp := range spans {
+		if sp.a < 0 {
+			// the dash runs over the end of a closed figure: end part, then start part
+			k = 0
+			p0, _ := pointAt(wrap(sp.a))
+			pl := []v2{p0}
+			for i := 1; i < len(pts); i++ {
+				if cum[i] > wrap(sp.a) {
+					pl = append(pl, pts[i])
+				}
+			}
+			k = 0
+			for i := 1; i < len(pts)-1; i++ {
+				if cum[i] < sp.b {
+					pl = append(pl, pts[i])
+				}
+			}
+			e, _ := pointAt(sp.b)
+			pl = append(pl, e)
+			lines = append(lines, polyline{pts: dedupe(pl)})
+			continue
+		}
+		k = 0
+		p0, d0 := pointAt(sp.a)
+		if sp.b == sp.a {
+			lines = append(lines, polyline{pts: []v2{p0}, dir: d0})
+			continue
+		}
+		pl := []v2{p0}
+		for i := 1; i < len(pts)-1; i++ {
+			if cum[i] > sp.a && cum[i] < sp.b {
+				pl = append(pl, pts[i])
+			}
+		}
+		e, _ := pointAt(sp.b)
+		pl = append(pl, e)
+		pl = dedupe(pl)
+		if len(pl) == 1 {
+			lines = append(lines, polyline{pts: pl, dir: d0})
+		} else {
+			lines = append(lines, polyline{pts: pl})
+		}
+	}
+	return lines, nil
+}
+
+func dedupe(pl []v2) []v2 {
+	out := pl[:0]
+	for _, p := range pl {
+		if n := len(out); n > 0 && out[n-1] == p {
+			continue
+		}
+		out = append(out, p)
+	}
+	return out
+}
