@@ -1,4 +1,4 @@
-package oneimage
+package layers
 
 import (
 	"errors"
@@ -8,6 +8,8 @@ import (
 	"math"
 	"sync"
 	"sync/atomic"
+
+	"recursiveai.org/go/oneimage"
 )
 
 // A Document is a layered picture that renders on demand: pixel layers with
@@ -45,7 +47,7 @@ type DocumentOptions struct {
 	// Format is the pixel format of layers and renders: [NRGBA8] (the
 	// default), [NRGBA16] or [NRGBAF32]. Pixels are straight (not
 	// premultiplied) colour.
-	Format PixelFormat
+	Format oneimage.PixelFormat
 	// Background is the colour under every layer (default transparent).
 	Background color.NRGBA
 	// BlendInLinearLight makes every compositing step blend in linear light
@@ -80,7 +82,7 @@ const (
 // ErrLayer marks a layer-model failure that is not a limit (a layer that
 // belongs to another document, a cycle, an index out of range). Errors
 // matching it also match [ErrOperation].
-var ErrLayer = fmt.Errorf("%w: layer", ErrOperation)
+var ErrLayer = fmt.Errorf("%w: layer", oneimage.ErrOperation)
 
 func layerErr(format string, a ...any) error {
 	return fmt.Errorf("%w: %s", ErrLayer, fmt.Sprintf(format, a...))
@@ -89,15 +91,15 @@ func layerErr(format string, a ...any) error {
 // NewDocument returns an empty document of the given size.
 func NewDocument(width, height int, opts DocumentOptions) (*Document, error) {
 	if width <= 0 || height <= 0 || int64(width)*int64(height) > MaxDocumentPixels || width > 1<<24 || height > 1<<24 {
-		return nil, &LimitError{Limit: "document size", Max: MaxDocumentPixels}
+		return nil, &oneimage.LimitError{Limit: "document size", Max: MaxDocumentPixels}
 	}
-	if opts.Format == (PixelFormat{}) {
-		opts.Format = NRGBA8
+	if opts.Format == (oneimage.PixelFormat{}) {
+		opts.Format = oneimage.NRGBA8
 	}
 	switch opts.Format {
-	case NRGBA8, NRGBA16, NRGBAF32:
+	case oneimage.NRGBA8, oneimage.NRGBA16, oneimage.NRGBAF32:
 	default:
-		return nil, fmt.Errorf("%w: documents are NRGBA8, NRGBA16 or NRGBAF32, not %v", ErrUnsupported, opts.Format)
+		return nil, fmt.Errorf("%w: documents are NRGBA8, NRGBA16 or NRGBAF32, not %v", oneimage.ErrUnsupported, opts.Format)
 	}
 	if opts.RenderCacheBytes == 0 {
 		opts.RenderCacheBytes = 256 << 20
@@ -122,7 +124,7 @@ func (d *Document) Height() int { return d.h }
 func (d *Document) Bounds() image.Rectangle { return image.Rect(0, 0, d.w, d.h) }
 
 // Format is the pixel format of the document's layers and renders.
-func (d *Document) Format() PixelFormat { return d.opts.Format }
+func (d *Document) Format() oneimage.PixelFormat { return d.opts.Format }
 
 // Root is the top-level group; its layers are the document's layers, bottom
 // first. The root is always pass-through, fully opaque and unmasked.
@@ -191,13 +193,6 @@ type LayerLocks struct {
 	TransparentPixels, Pixels, Position, All bool
 }
 
-// A RawBlock is data a format carried that the model does not interpret, kept
-// so a writer can put it back: a four-character key and the bytes.
-type RawBlock struct {
-	Key  string
-	Data []byte
-}
-
 // Layer is one node of a document's layer tree: a [PixelLayer], [GroupLayer],
 // [FillLayer] or [AdjustmentLayer]. A layer belongs to one document; it is
 // created by the document ([Document.NewPixelLayer] and friends), put into a
@@ -206,9 +201,8 @@ type Layer interface {
 	// Kind says which concrete type the layer is.
 	Kind() LayerKind
 	// ID is a number unique within the document, assigned at creation and
-	// kept by edits; formats that number layers may change it with SetID.
+	// kept by edits.
 	ID() int
-	SetID(id int)
 	Name() string
 	SetName(name string)
 	Visible() bool
@@ -222,8 +216,8 @@ type Layer interface {
 	// BlendMode is how the layer's colour combines with the backdrop
 	// (default [BlendNormal]). A group's blend mode applies when the group
 	// is isolated; a pass-through group ignores it.
-	BlendMode() BlendMode
-	SetBlendMode(m BlendMode) error
+	BlendMode() oneimage.BlendMode
+	SetBlendMode(m oneimage.BlendMode) error
 	// ClipToBelow draws the layer only where the nearest unclipped layer
 	// below it (its base) has coverage.
 	ClipToBelow() bool
@@ -239,9 +233,14 @@ type Layer interface {
 	Style() *LayerStyle
 	// SetStyle replaces the style (nil removes it). The style is copied.
 	SetStyle(s *LayerStyle) error
-	// Blocks returns data kept for a format writer, in the order set.
-	Blocks() []RawBlock
-	SetBlocks(b []RawBlock)
+	// Extra returns the value a format package attached to the layer with
+	// SetExtra (nil when none). The model never looks inside it: it is how
+	// a reader keeps what it cannot express (a file's raw blocks, its own
+	// numbering) with the layer so the matching writer can put it back.
+	Extra() any
+	// SetExtra attaches v to the layer, replacing what was there. It is
+	// kept through edits and is not copied when a style or mask is cloned.
+	SetExtra(v any)
 	// Parent is the group the layer is in (nil when it is in none, and for
 	// the root).
 	Parent() *GroupLayer
@@ -264,12 +263,12 @@ type layerBase struct {
 	visible    bool
 	opacity    float64
 	fill       float64
-	blend      BlendMode
+	blend      oneimage.BlendMode
 	clip       bool
 	locks      LayerLocks
 	mask       *LayerMask
 	style      *LayerStyle
-	blocks     []RawBlock
+	extra      any
 	inDocument bool
 }
 
@@ -278,24 +277,21 @@ func (b *layerBase) init(d *Document, self Layer, name string) {
 	*b = layerBase{doc: d, self: self, id: d.nextID, name: name, visible: true, opacity: 1, fill: 1}
 }
 
-func (b *layerBase) lbase() *layerBase    { return b }
-func (b *layerBase) ID() int              { return b.id }
-func (b *layerBase) SetID(id int)         { b.id = id }
-func (b *layerBase) Name() string         { return b.name }
-func (b *layerBase) SetName(n string)     { b.name = n }
-func (b *layerBase) Visible() bool        { return b.visible }
-func (b *layerBase) Opacity() float64     { return b.opacity }
-func (b *layerBase) FillOpacity() float64 { return b.fill }
-func (b *layerBase) BlendMode() BlendMode { return b.blend }
-func (b *layerBase) ClipToBelow() bool    { return b.clip }
-func (b *layerBase) Locks() LayerLocks    { return b.locks }
-func (b *layerBase) Mask() *LayerMask     { return b.mask }
-func (b *layerBase) Style() *LayerStyle   { return b.style }
-func (b *layerBase) Blocks() []RawBlock   { return append([]RawBlock(nil), b.blocks...) }
-func (b *layerBase) Parent() *GroupLayer  { return b.parent }
-func (b *layerBase) SetBlocks(r []RawBlock) {
-	b.blocks = append([]RawBlock(nil), r...)
-}
+func (b *layerBase) lbase() *layerBase             { return b }
+func (b *layerBase) ID() int                       { return b.id }
+func (b *layerBase) Name() string                  { return b.name }
+func (b *layerBase) SetName(n string)              { b.name = n }
+func (b *layerBase) Visible() bool                 { return b.visible }
+func (b *layerBase) Opacity() float64              { return b.opacity }
+func (b *layerBase) FillOpacity() float64          { return b.fill }
+func (b *layerBase) BlendMode() oneimage.BlendMode { return b.blend }
+func (b *layerBase) ClipToBelow() bool             { return b.clip }
+func (b *layerBase) Locks() LayerLocks             { return b.locks }
+func (b *layerBase) Mask() *LayerMask              { return b.mask }
+func (b *layerBase) Style() *LayerStyle            { return b.style }
+func (b *layerBase) Extra() any                    { return b.extra }
+func (b *layerBase) SetExtra(v any)                { b.extra = v }
+func (b *layerBase) Parent() *GroupLayer           { return b.parent }
 
 // dirty marks the layer's current area as changed.
 func (b *layerBase) dirty() {
@@ -307,7 +303,7 @@ func (b *layerBase) dirty() {
 func (b *layerBase) SetVisible(v bool) { b.visible = v; b.dirty() }
 func (b *layerBase) SetOpacity(v float64) error {
 	if !(v >= 0 && v <= 1) {
-		return fmt.Errorf("%w: opacity %v is outside 0..1", ErrOperation, v)
+		return fmt.Errorf("%w: opacity %v is outside 0..1", oneimage.ErrOperation, v)
 	}
 	b.opacity = v
 	b.dirty()
@@ -315,15 +311,15 @@ func (b *layerBase) SetOpacity(v float64) error {
 }
 func (b *layerBase) SetFillOpacity(v float64) error {
 	if !(v >= 0 && v <= 1) {
-		return fmt.Errorf("%w: fill opacity %v is outside 0..1", ErrOperation, v)
+		return fmt.Errorf("%w: fill opacity %v is outside 0..1", oneimage.ErrOperation, v)
 	}
 	b.fill = v
 	b.dirty()
 	return nil
 }
-func (b *layerBase) SetBlendMode(m BlendMode) error {
-	if int(m) >= len(blendNames) {
-		return fmt.Errorf("%w: unknown blend mode %d", ErrOperation, m)
+func (b *layerBase) SetBlendMode(m oneimage.BlendMode) error {
+	if m > lastBlendMode {
+		return fmt.Errorf("%w: unknown blend mode %d", oneimage.ErrOperation, m)
 	}
 	b.blend = m
 	b.dirty()
@@ -395,7 +391,7 @@ func layerArea(l Layer) image.Rectangle {
 // pixStore holds a layer's pixels. Snapshots share it; the first write after
 // a snapshot copies it, so a snapshot keeps the state it was taken in.
 type pixStore struct {
-	pm     *Pixmap
+	pm     *oneimage.Pixmap
 	shared atomic.Bool
 	spill  *spillEntry
 }
@@ -413,23 +409,23 @@ type PixelLayer struct {
 // at (x, y). It is not in the tree until added to a group.
 func (d *Document) NewPixelLayer(name string, width, height, x, y int) (*PixelLayer, error) {
 	if width < 0 || height < 0 || int64(width)*int64(height) > MaxDocumentPixels {
-		return nil, &LimitError{Limit: "layer size", Max: MaxDocumentPixels}
+		return nil, &oneimage.LimitError{Limit: "layer size", Max: MaxDocumentPixels}
 	}
 	l := &PixelLayer{x: x, y: y}
 	l.init(d, l, name)
-	l.pix = &pixStore{pm: NewPixmap(image.Rect(0, 0, width, height), d.opts.Format)}
+	l.pix = &pixStore{pm: oneimage.NewPixmap(image.Rect(0, 0, width, height), d.opts.Format)}
 	return l, nil
 }
 
 // NewPixelLayerFromImage returns a layer holding img converted to the
 // document's format, placed at (x, y).
 func (d *Document) NewPixelLayerFromImage(name string, img image.Image, x, y int) (*PixelLayer, error) {
-	pm := FromImage(img)
+	pm := oneimage.FromImage(img)
 	if pm == nil {
 		return nil, errNoPixels()
 	}
 	if n := int64(pm.Rect.Dx()) * int64(pm.Rect.Dy()); n > MaxDocumentPixels {
-		return nil, &LimitError{Limit: "layer size", Max: MaxDocumentPixels}
+		return nil, &oneimage.LimitError{Limit: "layer size", Max: MaxDocumentPixels}
 	}
 	if pm.Format != d.opts.Format {
 		var err error
@@ -466,14 +462,14 @@ func (l *PixelLayer) Size() image.Point {
 // Pixels returns the layer's pixmap for reading. Writing to it directly is
 // allowed only through [PixelLayer.Edit], which tells the document which
 // area changed and keeps snapshots intact.
-func (l *PixelLayer) Pixels() *Pixmap { return l.doc.spill.pageIn(l.pix) }
+func (l *PixelLayer) Pixels() *oneimage.Pixmap { return l.doc.spill.pageIn(l.pix) }
 
 // Edit runs fn on the layer's pixmap (coordinates from the layer's top-left
 // corner, so the drawing functions of [Pixmap] apply directly) and marks area
 // changed, in the layer's coordinates. An empty area means the whole layer.
 // fn must only change pixels inside area: tiles outside it are not
 // recomputed. If a snapshot shares the layer's pixels they are copied first.
-func (l *PixelLayer) Edit(area image.Rectangle, fn func(p *Pixmap) error) error {
+func (l *PixelLayer) Edit(area image.Rectangle, fn func(p *oneimage.Pixmap) error) error {
 	if view := l.doc.spill.pageIn(l.pix); l.pix.shared.Load() {
 		l.pix = &pixStore{pm: view.Clone()}
 	}
@@ -506,21 +502,21 @@ func (l *PixelLayer) Flush() {
 }
 
 // FillPath paints brush over path on the layer (path in layer coordinates).
-func (l *PixelLayer) FillPath(brush Brush, path Path, opts ...DrawOption) error {
+func (l *PixelLayer) FillPath(brush oneimage.Brush, path oneimage.Path, opts ...oneimage.DrawOption) error {
 	area := layerPathArea(path, 0)
-	return l.Edit(area, func(p *Pixmap) error { return p.FillPath(brush, path, opts...) })
+	return l.Edit(area, func(p *oneimage.Pixmap) error { return p.FillPath(brush, path, opts...) })
 }
 
 // StrokePath paints the stroke of path with pen on the layer.
-func (l *PixelLayer) StrokePath(pen Pen, path Path, opts ...DrawOption) error {
+func (l *PixelLayer) StrokePath(pen oneimage.Pen, path oneimage.Path, opts ...oneimage.DrawOption) error {
 	area := layerPathArea(path, pen.Width()*2+4)
-	return l.Edit(area, func(p *Pixmap) error { return p.StrokePath(pen, path, opts...) })
+	return l.Edit(area, func(p *oneimage.Pixmap) error { return p.StrokePath(pen, path, opts...) })
 }
 
 // layerPathArea is the bounding box of path grown by pad pixels, as a
 // rectangle in whole pixels; transforms are not accounted for, so a caller
 // that passes WithTransform should use Edit with its own area.
-func layerPathArea(p Path, pad float64) image.Rectangle {
+func layerPathArea(p oneimage.Path, pad float64) image.Rectangle {
 	b, ok := p.Bounds()
 	if !ok {
 		return image.Rectangle{}
@@ -533,14 +529,14 @@ func layerPathArea(p Path, pad float64) image.Rectangle {
 // FillLayer paints a brush over the whole document.
 type FillLayer struct {
 	layerBase
-	brush Brush
+	brush oneimage.Brush
 }
 
 // NewFillLayer returns a layer that fills the document with brush (any
 // [Brush]; brush coordinates are document pixels).
-func (d *Document) NewFillLayer(name string, brush Brush) (*FillLayer, error) {
+func (d *Document) NewFillLayer(name string, brush oneimage.Brush) (*FillLayer, error) {
 	if brush == nil {
-		return nil, fmt.Errorf("%w: a fill layer needs a brush", ErrOperation)
+		return nil, fmt.Errorf("%w: a fill layer needs a brush", oneimage.ErrOperation)
 	}
 	l := &FillLayer{brush: brush}
 	l.init(d, l, name)
@@ -549,18 +545,18 @@ func (d *Document) NewFillLayer(name string, brush Brush) (*FillLayer, error) {
 
 // NewSolidFillLayer is [Document.NewFillLayer] with a solid colour.
 func (d *Document) NewSolidFillLayer(name string, c color.NRGBA) (*FillLayer, error) {
-	return d.NewFillLayer(name, SolidBrush(c))
+	return d.NewFillLayer(name, oneimage.SolidBrush(c))
 }
 
 func (l *FillLayer) Kind() LayerKind { return KindFill }
 
 // Brush returns the layer's brush.
-func (l *FillLayer) Brush() Brush { return l.brush }
+func (l *FillLayer) Brush() oneimage.Brush { return l.brush }
 
 // SetBrush changes the brush.
-func (l *FillLayer) SetBrush(b Brush) error {
+func (l *FillLayer) SetBrush(b oneimage.Brush) error {
 	if b == nil {
-		return fmt.Errorf("%w: a fill layer needs a brush", ErrOperation)
+		return fmt.Errorf("%w: a fill layer needs a brush", oneimage.ErrOperation)
 	}
 	l.brush = b
 	l.dirty()
@@ -571,7 +567,7 @@ func (l *FillLayer) SetBrush(b Brush) error {
 // scope, mixed back by the layer's opacity and mask.
 type AdjustmentLayer struct {
 	layerBase
-	op Op
+	op oneimage.Op
 }
 
 // NewAdjustmentLayer returns a layer that applies op. The operation must be a
@@ -580,9 +576,9 @@ type AdjustmentLayer struct {
 // the renderer applies it one tile at a time; an operation that looks at
 // neighbours would show seams. It must keep the image's size and format; a
 // violation fails the render with [ErrOperation].
-func (d *Document) NewAdjustmentLayer(name string, op Op) (*AdjustmentLayer, error) {
+func (d *Document) NewAdjustmentLayer(name string, op oneimage.Op) (*AdjustmentLayer, error) {
 	if op == nil {
-		return nil, fmt.Errorf("%w: an adjustment layer needs an operation", ErrOperation)
+		return nil, fmt.Errorf("%w: an adjustment layer needs an operation", oneimage.ErrOperation)
 	}
 	l := &AdjustmentLayer{op: op}
 	l.init(d, l, name)
@@ -592,12 +588,12 @@ func (d *Document) NewAdjustmentLayer(name string, op Op) (*AdjustmentLayer, err
 func (l *AdjustmentLayer) Kind() LayerKind { return KindAdjustment }
 
 // Operation returns the layer's operation.
-func (l *AdjustmentLayer) Operation() Op { return l.op }
+func (l *AdjustmentLayer) Operation() oneimage.Op { return l.op }
 
 // SetOperation changes the operation.
-func (l *AdjustmentLayer) SetOperation(op Op) error {
+func (l *AdjustmentLayer) SetOperation(op oneimage.Op) error {
 	if op == nil {
-		return fmt.Errorf("%w: an adjustment layer needs an operation", ErrOperation)
+		return fmt.Errorf("%w: an adjustment layer needs an operation", oneimage.ErrOperation)
 	}
 	l.op = op
 	l.dirty()
@@ -626,12 +622,6 @@ func (g *GroupLayer) Kind() LayerKind { return KindGroup }
 
 // PassThrough reports whether the group is pass-through.
 func (g *GroupLayer) PassThrough() bool { return g.passThrough }
-
-// SetPassThrough switches between pass-through and isolated.
-func (g *GroupLayer) SetPassThrough(v bool) {
-	g.passThrough = v
-	g.dirty()
-}
 
 // Layers returns the group's children, bottom first (a copy).
 func (g *GroupLayer) Layers() []Layer { return append([]Layer(nil), g.children...) }
@@ -664,10 +654,10 @@ func (g *GroupLayer) Insert(index int, l Layer) error {
 		}
 	}
 	if g.depth()+subtreeDepth(l) > MaxGroupDepth {
-		return &LimitError{Limit: "group nesting", Max: MaxGroupDepth}
+		return &oneimage.LimitError{Limit: "group nesting", Max: MaxGroupDepth}
 	}
 	if g.doc.layerCount()+subtreeCount(l) > MaxDocumentLayers {
-		return &LimitError{Limit: "layers", Max: MaxDocumentLayers}
+		return &oneimage.LimitError{Limit: "layers", Max: MaxDocumentLayers}
 	}
 	g.children = append(g.children, nil)
 	copy(g.children[index+1:], g.children[index:])
@@ -855,9 +845,9 @@ type LayerMask struct {
 func NewLayerMask(area image.Rectangle, revealAll bool) (*LayerMask, error) {
 	area = area.Canon()
 	if int64(area.Dx())*int64(area.Dy()) > MaxDocumentPixels {
-		return nil, &LimitError{Limit: "mask size", Max: MaxDocumentPixels}
+		return nil, &oneimage.LimitError{Limit: "mask size", Max: MaxDocumentPixels}
 	}
-	pm := NewPixmap(image.Rect(0, 0, area.Dx(), area.Dy()), Gray8)
+	pm := oneimage.NewPixmap(image.Rect(0, 0, area.Dx(), area.Dy()), oneimage.Gray8)
 	var v uint8
 	if revealAll {
 		v = 255
@@ -872,14 +862,14 @@ func NewLayerMask(area image.Rectangle, revealAll bool) (*LayerMask, error) {
 // img (so a gray image gives its gray values; alpha is ignored), placed at
 // (x, y), with the outside value 0.
 func NewLayerMaskFromImage(img image.Image, x, y int) (*LayerMask, error) {
-	pm := FromImage(img)
+	pm := oneimage.FromImage(img)
 	if pm == nil {
 		return nil, errNoPixels()
 	}
 	// The mask takes the red channel (a gray image has the same value in all
 	// three); alpha is ignored.
 	w, h := pm.Rect.Dx(), pm.Rect.Dy()
-	g := NewPixmap(image.Rect(0, 0, w, h), Gray8)
+	g := oneimage.NewPixmap(image.Rect(0, 0, w, h), oneimage.Gray8)
 	for y := 0; y < h; y++ {
 		for x := 0; x < w; x++ {
 			g.Pix8[y*g.Stride+x] = color.NRGBAModel.Convert(pm.At(pm.Rect.Min.X+x, pm.Rect.Min.Y+y)).(color.NRGBA).R
@@ -889,7 +879,7 @@ func NewLayerMaskFromImage(img image.Image, x, y int) (*LayerMask, error) {
 }
 
 // Pixels returns the mask's Gray8 pixmap, with its corner at the origin.
-func (m *LayerMask) Pixels() *Pixmap { return m.pix.pm }
+func (m *LayerMask) Pixels() *oneimage.Pixmap { return m.pix.pm }
 
 // Offset is the document position of the mask's top-left pixel.
 func (m *LayerMask) Offset() image.Point { return image.Pt(m.x, m.y) }
@@ -915,7 +905,7 @@ func (m *LayerMask) dirty() {
 // SetDensity changes the density, 0..1.
 func (m *LayerMask) SetDensity(v float64) error {
 	if !(v >= 0 && v <= 1) {
-		return fmt.Errorf("%w: mask density %v is outside 0..1", ErrOperation, v)
+		return fmt.Errorf("%w: mask density %v is outside 0..1", oneimage.ErrOperation, v)
 	}
 	m.density = v
 	m.dirty()
@@ -925,7 +915,7 @@ func (m *LayerMask) SetDensity(v float64) error {
 // SetFeather changes the blur, 0..1000 pixels.
 func (m *LayerMask) SetFeather(v float64) error {
 	if !(v >= 0 && v <= 1000) {
-		return fmt.Errorf("%w: mask feather %v is outside 0..1000", ErrOperation, v)
+		return fmt.Errorf("%w: mask feather %v is outside 0..1000", oneimage.ErrOperation, v)
 	}
 	m.feather = v
 	m.dirty()
@@ -948,7 +938,7 @@ func (m *LayerMask) SetOffset(x, y int) {
 // Edit runs fn on the mask's pixmap and marks the layer dirty (the whole
 // layer area; masks are usually small compared with it). Snapshots keep the
 // earlier pixels.
-func (m *LayerMask) Edit(fn func(p *Pixmap) error) error {
+func (m *LayerMask) Edit(fn func(p *oneimage.Pixmap) error) error {
 	if m.pix.shared.Load() {
 		m.pix = &pixStore{pm: m.pix.pm.Clone()}
 	}
@@ -965,7 +955,7 @@ func (m *LayerMask) Edit(fn func(p *Pixmap) error) error {
 // children of a group, bottom first. Pixels are not part of it.
 type LayerDescription struct {
 	Kind     string
-	Params   []Param
+	Params   []oneimage.Param
 	Children []LayerDescription
 }
 
@@ -981,10 +971,10 @@ func (d LayerDescription) Param(name string) (any, bool) {
 
 // Describe describes the document and every layer in it.
 func (d *Document) Describe() LayerDescription {
-	out := LayerDescription{Kind: "document", Params: []Param{
-		{"width", int64(d.w)}, {"height", int64(d.h)}, {"format", d.opts.Format.String()},
-		{"background", fmt.Sprintf("%d,%d,%d,%d", d.opts.Background.R, d.opts.Background.G, d.opts.Background.B, d.opts.Background.A)},
-		{"blend-in-linear-light", d.opts.BlendInLinearLight}}}
+	out := LayerDescription{Kind: "document", Params: []oneimage.Param{
+		{Name: "width", Value: int64(d.w)}, {Name: "height", Value: int64(d.h)}, {Name: "format", Value: d.opts.Format.String()},
+		{Name: "background", Value: fmt.Sprintf("%d,%d,%d,%d", d.opts.Background.R, d.opts.Background.G, d.opts.Background.B, d.opts.Background.A)},
+		{Name: "blend-in-linear-light", Value: d.opts.BlendInLinearLight}}}
 	out.Children = describeChildren(d.root)
 	return out
 }
@@ -1031,26 +1021,26 @@ func describeOne(l Layer) LayerDescription {
 	if g, ok := l.(*GroupLayer); ok && g.passThrough {
 		blend = "pass-through"
 	}
-	ps := []Param{{"name", b.name}, {"visible", b.visible}, {"opacity", b.opacity}, {"fill-opacity", b.fill},
-		{"blend", blend}, {"clip-to-below", b.clip}, {"lock-transparent-pixels", b.locks.TransparentPixels},
-		{"lock-pixels", b.locks.Pixels}, {"lock-position", b.locks.Position}, {"lock-all", b.locks.All}}
+	ps := []oneimage.Param{{Name: "name", Value: b.name}, {Name: "visible", Value: b.visible}, {Name: "opacity", Value: b.opacity}, {Name: "fill-opacity", Value: b.fill},
+		{Name: "blend", Value: blend}, {Name: "clip-to-below", Value: b.clip}, {Name: "lock-transparent-pixels", Value: b.locks.TransparentPixels},
+		{Name: "lock-pixels", Value: b.locks.Pixels}, {Name: "lock-position", Value: b.locks.Position}, {Name: "lock-all", Value: b.locks.All}}
 	switch t := l.(type) {
 	case *PixelLayer:
-		ps = append(ps, Param{"x", int64(t.x)}, Param{"y", int64(t.y)}, Param{"width", int64(t.pix.pm.Rect.Dx())}, Param{"height", int64(t.pix.pm.Rect.Dy())})
+		ps = append(ps, oneimage.Param{Name: "x", Value: int64(t.x)}, oneimage.Param{Name: "y", Value: int64(t.y)}, oneimage.Param{Name: "width", Value: int64(t.pix.pm.Rect.Dx())}, oneimage.Param{Name: "height", Value: int64(t.pix.pm.Rect.Dy())})
 	case *GroupLayer:
-		ps = append(ps, Param{"pass-through", t.passThrough})
+		ps = append(ps, oneimage.Param{Name: "pass-through", Value: t.passThrough})
 	case *FillLayer:
-		ps = append(ps, Param{"brush", fmt.Sprintf("%T", t.brush)})
+		ps = append(ps, oneimage.Param{Name: "brush", Value: fmt.Sprintf("%T", t.brush)})
 	case *AdjustmentLayer:
-		ps = append(ps, Param{"adjustment", t.op.Name()})
+		ps = append(ps, oneimage.Param{Name: "adjustment", Value: t.op.Name()})
 		for _, p := range t.op.Params() {
-			ps = append(ps, Param{"adjustment." + p.Name, fmt.Sprint(p.Value)})
+			ps = append(ps, oneimage.Param{Name: "adjustment." + p.Name, Value: fmt.Sprint(p.Value)})
 		}
 	}
 	if m := b.mask; m != nil {
-		ps = append(ps, Param{"mask-x", int64(m.x)}, Param{"mask-y", int64(m.y)}, Param{"mask-width", int64(m.pix.pm.Rect.Dx())},
-			Param{"mask-height", int64(m.pix.pm.Rect.Dy())}, Param{"mask-outside", int64(m.outside)},
-			Param{"mask-density", m.density}, Param{"mask-feather", m.feather}, Param{"mask-enabled", m.enabled})
+		ps = append(ps, oneimage.Param{Name: "mask-x", Value: int64(m.x)}, oneimage.Param{Name: "mask-y", Value: int64(m.y)}, oneimage.Param{Name: "mask-width", Value: int64(m.pix.pm.Rect.Dx())},
+			oneimage.Param{Name: "mask-height", Value: int64(m.pix.pm.Rect.Dy())}, oneimage.Param{Name: "mask-outside", Value: int64(m.outside)},
+			oneimage.Param{Name: "mask-density", Value: m.density}, oneimage.Param{Name: "mask-feather", Value: m.feather}, oneimage.Param{Name: "mask-enabled", Value: m.enabled})
 	}
 	if b.style != nil {
 		ps = append(ps, b.style.describe()...)

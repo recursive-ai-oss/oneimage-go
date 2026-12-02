@@ -9,6 +9,7 @@ import (
 	"unicode/utf16"
 
 	"recursiveai.org/go/oneimage"
+	"recursiveai.org/go/oneimage/layers"
 )
 
 // ReadOption configures [Parse] and [Read].
@@ -18,7 +19,7 @@ type readConfig struct {
 	lim       Limits
 	ilim      oneimage.Limits
 	drawFills bool
-	spill     *oneimage.SpillOptions
+	spill     *layers.SpillOptions
 	ctx       context.Context
 	par       int
 }
@@ -42,14 +43,14 @@ func WithImageLimits(l oneimage.Limits) ReadOption { return func(c *readConfig) 
 func WithDrawFills(on bool) ReadOption { return func(c *readConfig) { c.drawFills = on } }
 
 // WithSpill lets the document's sealed layer pixels move out of memory (see
-// [oneimage.SpillOptions]).
-func WithSpill(s *oneimage.SpillOptions) ReadOption { return func(c *readConfig) { c.spill = s } }
+// [layers.SpillOptions]).
+func WithSpill(s *layers.SpillOptions) ReadOption { return func(c *readConfig) { c.spill = s } }
 
 // File is a loaded or new Photoshop document: the layered
-// [oneimage.Document] and everything else the file carries. A File is for one
+// [layers.Document] and everything else the file carries. A File is for one
 // goroutine.
 type File struct {
-	doc         *oneimage.Document
+	doc         *layers.Document
 	mode        ColorMode
 	depth       int
 	large       bool
@@ -60,9 +61,8 @@ type File struct {
 	docTail     []byte
 	globalMask  []byte
 	colorData   []byte
-	info        map[oneimage.Layer]*layerState
-	patterns    map[string]*oneimage.EffectPattern
-	newPatterns map[string]*oneimage.EffectPattern
+	patterns    map[string]*layers.EffectPattern
+	newPatterns map[string]*layers.EffectPattern
 	newOrder    []string
 	pending     error
 	lim         Limits
@@ -70,7 +70,7 @@ type File struct {
 
 // Document returns the layered document. Edit it through the layer model;
 // [File.Save] writes the current state.
-func (f *File) Document() *oneimage.Document { return f.doc }
+func (f *File) Document() *layers.Document { return f.doc }
 
 // ColorMode returns the source colour mode. A saved document is always RGB.
 func (f *File) ColorMode() ColorMode { return f.mode }
@@ -92,16 +92,16 @@ func (f *File) DocumentBlocks() []Block { return append([]Block(nil), f.docBlock
 
 // Info returns the file facts about a layer of the document (the zero value
 // for a layer the file does not know, with Kind taken from the model).
-func (f *File) Info(l oneimage.Layer) LayerInfo {
-	st := f.info[l]
+func (f *File) Info(l layers.Layer) LayerInfo {
+	st := layerStateOf(l)
 	if st == nil {
 		k := KindPixel
 		switch l.Kind() {
-		case oneimage.KindGroup:
+		case layers.KindGroup:
 			k = KindGroup
-		case oneimage.KindFill:
+		case layers.KindFill:
 			k = KindSolidColorFill
-		case oneimage.KindAdjustment:
+		case layers.KindAdjustment:
 			k = KindAdjustment
 		}
 		return LayerInfo{Kind: k, GroupOpen: true}
@@ -178,10 +178,10 @@ type layerState struct {
 	name       string
 	id         int
 	fill       float64
-	locks      oneimage.LayerLocks
+	locks      layers.LayerLocks
 	sect       int // the lsct type read (0 none)
 	adjOp      oneimage.Op
-	styleRead  *oneimage.LayerStyle // an independent copy of the style as read
+	styleRead  *layers.LayerStyle // an independent copy of the style as read
 	styleDesc  *dnode
 	fillBrush  oneimage.Brush
 	maskFlags  uint8
@@ -279,7 +279,7 @@ func classify(r *rawLayer, sect int) Kind {
 }
 
 type groupFrame struct {
-	children []oneimage.Layer
+	children []layers.Layer
 	states   []*layerState
 }
 
@@ -289,14 +289,14 @@ func buildFile(p *parsed, c *readConfig) (*File, error) {
 	if h.mode == ModeCMYK {
 		dd = 8 // CMYK converts to 8-bit RGB
 	}
-	dopts := oneimage.DocumentOptions{Format: docFormat(dd), Spill: c.spill}
-	doc, err := oneimage.NewDocument(h.w, h.h, dopts)
+	dopts := layers.DocumentOptions{Format: docFormat(dd), Spill: c.spill}
+	doc, err := layers.NewDocument(h.w, h.h, dopts)
 	if err != nil {
 		return nil, err
 	}
 	f := &File{doc: doc, mode: h.mode, depth: h.depth, large: h.large, resources: p.resources, resTail: p.resTail,
 		docBlocks: p.docBlocks, docTail: p.docTail, globalMask: p.globalMask, colorData: p.colorData,
-		info: map[oneimage.Layer]*layerState{}, lim: c.lim}
+		lim: c.lim}
 	f.profile = validProfile(h.mode, iccOf(p.resources))
 	var cmykProf *oneimage.Profile
 	if h.mode == ModeCMYK {
@@ -326,7 +326,7 @@ func buildFile(p *parsed, c *readConfig) (*File, error) {
 			stack = append(stack, &groupFrame{})
 			continue
 		}
-		var l oneimage.Layer
+		var l layers.Layer
 		var st *layerState
 		if sect == 1 || sect == 2 {
 			l, st, err = f.buildGroup(rec, sect, stack[len(stack)-1], len(stack) > 1)
@@ -360,7 +360,7 @@ func buildFile(p *parsed, c *readConfig) (*File, error) {
 		return nil, err
 	}
 	for _, l := range stack[0].children {
-		if pl, ok := l.(*oneimage.PixelLayer); ok {
+		if pl, ok := l.(*layers.PixelLayer); ok {
 			pl.Flush()
 		}
 	}
@@ -369,11 +369,11 @@ func buildFile(p *parsed, c *readConfig) (*File, error) {
 
 // buildGroup makes a group from its closing record; the children collected
 // since the matching divider belong to it.
-func (f *File) buildGroup(rec *rawLayer, sect int, fr *groupFrame, nested bool) (oneimage.Layer, *layerState, error) {
+func (f *File) buildGroup(rec *rawLayer, sect int, fr *groupFrame, nested bool) (layers.Layer, *layerState, error) {
 	passThrough := rec.blendKey == "pass"
 	g := f.doc.NewGroup(f.layerName(rec), passThrough)
 	st := &layerState{LayerInfo: LayerInfo{Kind: KindGroup, GroupOpen: sect == 1}, sect: sect}
-	f.info[g] = st
+	g.SetExtra(st)
 	if !nested {
 		// A group record with no divider before it has no members.
 		fr = &groupFrame{}
@@ -398,7 +398,7 @@ func (f *File) layerName(rec *rawLayer) string {
 
 // commonProps applies the record's opacity, blend mode, flags, blocks, mask
 // and effects to a layer and fills its state.
-func (f *File) commonProps(l oneimage.Layer, rec *rawLayer, st *layerState) error {
+func (f *File) commonProps(l layers.Layer, rec *rawLayer, st *layerState) error {
 	st.blocks = rec.blocks
 	st.pascal = rec.name
 	st.ranges = rec.ranges
@@ -413,14 +413,14 @@ func (f *File) commonProps(l oneimage.Layer, rec *rawLayer, st *layerState) erro
 	l.SetVisible(rec.flags&2 == 0)
 	l.SetClipToBelow(rec.clip == 1)
 	if v, ok := blockU32(rec.block("lspf")); ok {
-		st.locks = oneimage.LayerLocks{TransparentPixels: v&1 != 0, Pixels: v&2 != 0, Position: v&4 != 0, All: v&0x80000000 != 0}
+		st.locks = layers.LayerLocks{TransparentPixels: v&1 != 0, Pixels: v&2 != 0, Position: v&4 != 0, All: v&0x80000000 != 0}
 		l.SetLocks(st.locks)
 	}
 	if v, ok := blockU32(rec.block("lyid")); ok {
 		st.LayerID, st.HasLayerID, st.id = int(v), true, int(v)
-		l.SetID(int(v))
+	} else {
+		st.id = l.ID()
 	}
-	st.id = l.ID()
 	key := rec.blendKey
 	if m, ok := blendKeys[key]; ok {
 		_ = l.SetBlendMode(m)
@@ -475,10 +475,10 @@ func (f *File) layerSamples(rec *rawLayer, p *parsed, c *readConfig, prof *oneim
 	return s, nil
 }
 
-func (f *File) buildLayer(rec *rawLayer, p *parsed, c *readConfig, prof *oneimage.Profile) (oneimage.Layer, *layerState, error) {
+func (f *File) buildLayer(rec *rawLayer, p *parsed, c *readConfig, prof *oneimage.Profile) (layers.Layer, *layerState, error) {
 	kind := classify(rec, 0)
 	st := &layerState{LayerInfo: LayerInfo{Kind: kind}}
-	var l oneimage.Layer
+	var l layers.Layer
 	switch kind {
 	case KindAdjustment:
 		var op oneimage.Op
@@ -530,7 +530,7 @@ func (f *File) buildLayer(rec *rawLayer, p *parsed, c *readConfig, prof *oneimag
 		return nil, nil, err
 	}
 	f.readStyle(l, rec, p, c, st)
-	f.info[l] = st
+	l.SetExtra(st)
 	return l, st, nil
 }
 
@@ -543,7 +543,7 @@ func (r *rawLayer) firstAdjustKey() string {
 	return ""
 }
 
-func (f *File) pixelLayer(rec *rawLayer, p *parsed, c *readConfig, prof *oneimage.Profile) (*oneimage.PixelLayer, error) {
+func (f *File) pixelLayer(rec *rawLayer, p *parsed, c *readConfig, prof *oneimage.Profile) (*layers.PixelLayer, error) {
 	w, h := rec.w(), rec.h()
 	name := f.layerName(rec)
 	if w == 0 || h == 0 || p.hdr.mode == ModeBitmap {
@@ -560,7 +560,7 @@ func (f *File) pixelLayer(rec *rawLayer, p *parsed, c *readConfig, prof *oneimag
 	return f.doc.NewPixelLayerFromImage(name, pm, rec.left, rec.top)
 }
 
-func (f *File) solidFill(rec *rawLayer, c *readConfig) *oneimage.FillLayer {
+func (f *File) solidFill(rec *rawLayer, c *readConfig) *layers.FillLayer {
 	b := rec.block("SoCo")
 	if b == nil || len(b.Data) < 4 {
 		return nil
@@ -686,4 +686,11 @@ func (r *ctxReader) Read(p []byte) (int, error) {
 		return 0, err
 	}
 	return r.r.Read(p)
+}
+
+// layerStateOf returns the file facts a reader attached to l, or nil for a
+// layer it did not read.
+func layerStateOf(l layers.Layer) *layerState {
+	st, _ := l.Extra().(*layerState)
+	return st
 }

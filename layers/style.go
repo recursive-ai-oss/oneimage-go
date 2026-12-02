@@ -1,10 +1,12 @@
-package oneimage
+package layers
 
 import (
 	"fmt"
 	"image"
 	"image/color"
 	"math"
+
+	"recursiveai.org/go/oneimage"
 )
 
 // LayerStyle is a list of effects drawn from a layer's shape at composite
@@ -36,7 +38,7 @@ type LayerStyle struct {
 type LayerEffect interface {
 	// EffectKind is the language-neutral kind: "drop-shadow", "stroke", ...
 	EffectKind() string
-	effectParams() []Param
+	effectParams() []oneimage.Param
 	validate() error
 	reach() int
 	common() *EffectCommon
@@ -48,7 +50,7 @@ type EffectCommon struct {
 	// Disabled effects are kept but not drawn.
 	Disabled bool
 	// Blend is how the effect's colour combines with what is below it.
-	Blend BlendMode
+	Blend oneimage.BlendMode
 	// Opacity is 0..1.
 	Opacity float64
 	// Color is the effect's colour (alpha counts).
@@ -64,12 +66,12 @@ type EffectContour [][2]float64
 
 func (c EffectContour) validate() error {
 	if len(c) > 256 {
-		return fmt.Errorf("%w: a contour has at most 256 points", ErrOperation)
+		return fmt.Errorf("%w: a contour has at most 256 points", oneimage.ErrOperation)
 	}
 	prev := math.Inf(-1)
 	for _, p := range c {
 		if !(p[0] >= 0 && p[0] <= 1 && p[1] >= 0 && p[1] <= 1) || p[0] < prev {
-			return fmt.Errorf("%w: contour points must lie in 0..1 with increasing input", ErrOperation)
+			return fmt.Errorf("%w: contour points must lie in 0..1 with increasing input", oneimage.ErrOperation)
 		}
 		prev = p[0]
 	}
@@ -121,16 +123,16 @@ func (g *EffectGradient) validate() error {
 		return nil
 	}
 	if len(g.Colors) == 0 || len(g.Colors) > 256 || len(g.Opacities) > 256 || !(g.Smoothness >= 0 && g.Smoothness <= 1) {
-		return fmt.Errorf("%w: a gradient needs 1..256 colour stops, at most 256 opacity stops and a smoothness in 0..1", ErrOperation)
+		return fmt.Errorf("%w: a gradient needs 1..256 colour stops, at most 256 opacity stops and a smoothness in 0..1", oneimage.ErrOperation)
 	}
 	for _, s := range g.Colors {
 		if !(s.Location >= 0 && s.Location <= 1 && s.Midpoint >= 0 && s.Midpoint <= 1) {
-			return fmt.Errorf("%w: gradient stop outside 0..1", ErrOperation)
+			return fmt.Errorf("%w: gradient stop outside 0..1", oneimage.ErrOperation)
 		}
 	}
 	for _, s := range g.Opacities {
 		if !(s.Location >= 0 && s.Location <= 1 && s.Midpoint >= 0 && s.Midpoint <= 1 && s.Opacity >= 0 && s.Opacity <= 1) {
-			return fmt.Errorf("%w: gradient opacity stop outside 0..1", ErrOperation)
+			return fmt.Errorf("%w: gradient opacity stop outside 0..1", oneimage.ErrOperation)
 		}
 	}
 	return nil
@@ -198,12 +200,12 @@ func (g *GradientFill) validate() error {
 		return nil
 	}
 	if !(g.Scale >= 0.1 && g.Scale <= 10) || math.IsNaN(g.Angle) || math.IsInf(g.Angle, 0) {
-		return fmt.Errorf("%w: gradient scale must be 0.1..10", ErrOperation)
+		return fmt.Errorf("%w: gradient scale must be 0.1..10", oneimage.ErrOperation)
 	}
 	switch g.Style {
 	case GradientLinear, GradientRadial, GradientAngle, GradientReflected, GradientDiamond, GradientBurst:
 	default:
-		return fmt.Errorf("%w: unknown gradient style %q", ErrOperation, g.Style)
+		return fmt.Errorf("%w: unknown gradient style %q", oneimage.ErrOperation, g.Style)
 	}
 	return g.Gradient.validate()
 }
@@ -214,10 +216,10 @@ func (p *PatternFill) validate() error {
 	}
 	n := int64(p.Pattern.Width) * int64(p.Pattern.Height)
 	if p.Pattern.Width <= 0 || p.Pattern.Height <= 0 || n > 1<<24 || int64(len(p.Pattern.RGBA)) != 4*n {
-		return fmt.Errorf("%w: a pattern is Width x Height RGBA pixels of at most 2^24", ErrOperation)
+		return fmt.Errorf("%w: a pattern is Width x Height RGBA pixels of at most 2^24", oneimage.ErrOperation)
 	}
 	if !(p.Scale >= 0.01 && p.Scale <= 10) {
-		return fmt.Errorf("%w: pattern scale must be 0.01..10", ErrOperation)
+		return fmt.Errorf("%w: pattern scale must be 0.01..10", oneimage.ErrOperation)
 	}
 	return nil
 }
@@ -241,20 +243,20 @@ func (p *PatternFill) clone() *PatternFill {
 }
 
 func effectCheck(c *EffectCommon, vals ...[3]float64) error {
-	if !(c.Opacity >= 0 && c.Opacity <= 1) || int(c.Blend) >= len(blendNames) {
-		return fmt.Errorf("%w: effect opacity must be 0..1", ErrOperation)
+	if !(c.Opacity >= 0 && c.Opacity <= 1) || c.Blend > lastBlendMode {
+		return fmt.Errorf("%w: effect opacity must be 0..1", oneimage.ErrOperation)
 	}
 	for _, v := range vals {
 		if !(v[0] >= v[1] && v[0] <= v[2]) {
-			return fmt.Errorf("%w: effect value %v is outside %v..%v", ErrOperation, v[0], v[1], v[2])
+			return fmt.Errorf("%w: effect value %v is outside %v..%v", oneimage.ErrOperation, v[0], v[1], v[2])
 		}
 	}
 	return nil
 }
 
-func commonParams(c *EffectCommon, kind string) []Param {
-	return []Param{{"kind", kind}, {"enabled", !c.Disabled}, {"blend", c.Blend.String()}, {"opacity", c.Opacity},
-		{"color", fmt.Sprintf("%d,%d,%d,%d", c.Color.R, c.Color.G, c.Color.B, c.Color.A)}}
+func commonParams(c *EffectCommon, kind string) []oneimage.Param {
+	return []oneimage.Param{{Name: "kind", Value: kind}, {Name: "enabled", Value: !c.Disabled}, {Name: "blend", Value: c.Blend.String()}, {Name: "opacity", Value: c.Opacity},
+		{Name: "color", Value: fmt.Sprintf("%d,%d,%d,%d", c.Color.R, c.Color.G, c.Color.B, c.Color.A)}}
 }
 
 // DropShadow is a shadow of the shape on what lies below. Defaults (from
@@ -269,7 +271,7 @@ type DropShadow struct {
 
 // NewDropShadow returns a drop shadow with Photoshop's defaults.
 func NewDropShadow() *DropShadow {
-	return &DropShadow{EffectCommon: EffectCommon{Blend: BlendMultiply, Opacity: .75, Color: color.NRGBA{A: 255}}, Angle: 120, Distance: 5, Size: 5, KnockedOut: true}
+	return &DropShadow{EffectCommon: EffectCommon{Blend: oneimage.BlendMultiply, Opacity: .75, Color: color.NRGBA{A: 255}}, Angle: 120, Distance: 5, Size: 5, KnockedOut: true}
 }
 func (*DropShadow) EffectKind() string { return "drop-shadow" }
 func (e *DropShadow) validate() error {
@@ -279,9 +281,9 @@ func (e *DropShadow) validate() error {
 	return effectCheck(&e.EffectCommon, [3]float64{e.Size, 0, 250}, [3]float64{e.Distance, 0, 30000}, [3]float64{e.Spread, 0, 1})
 }
 func (e *DropShadow) reach() int { return int(e.Distance+e.Size*(1.5+e.Spread)) + 3 }
-func (e *DropShadow) effectParams() []Param {
-	return append(commonParams(&e.EffectCommon, e.EffectKind()), Param{"angle", e.Angle}, Param{"distance", e.Distance},
-		Param{"size", e.Size}, Param{"spread", e.Spread}, Param{"knocked-out", e.KnockedOut})
+func (e *DropShadow) effectParams() []oneimage.Param {
+	return append(commonParams(&e.EffectCommon, e.EffectKind()), oneimage.Param{Name: "angle", Value: e.Angle}, oneimage.Param{Name: "distance", Value: e.Distance},
+		oneimage.Param{Name: "size", Value: e.Size}, oneimage.Param{Name: "spread", Value: e.Spread}, oneimage.Param{Name: "knocked-out", Value: e.KnockedOut})
 }
 func (e *DropShadow) clone() LayerEffect {
 	c := *e
@@ -299,7 +301,7 @@ type InnerShadow struct {
 
 // NewInnerShadow returns an inner shadow with Photoshop's defaults.
 func NewInnerShadow() *InnerShadow {
-	return &InnerShadow{EffectCommon: EffectCommon{Blend: BlendMultiply, Opacity: .75, Color: color.NRGBA{A: 255}}, Angle: 120, Distance: 5, Size: 5}
+	return &InnerShadow{EffectCommon: EffectCommon{Blend: oneimage.BlendMultiply, Opacity: .75, Color: color.NRGBA{A: 255}}, Angle: 120, Distance: 5, Size: 5}
 }
 func (*InnerShadow) EffectKind() string { return "inner-shadow" }
 func (e *InnerShadow) validate() error {
@@ -309,9 +311,9 @@ func (e *InnerShadow) validate() error {
 	return effectCheck(&e.EffectCommon, [3]float64{e.Size, 0, 250}, [3]float64{e.Distance, 0, 30000}, [3]float64{e.Choke, 0, 1})
 }
 func (e *InnerShadow) reach() int { return int(e.Distance+e.Size*1.5) + 3 }
-func (e *InnerShadow) effectParams() []Param {
-	return append(commonParams(&e.EffectCommon, e.EffectKind()), Param{"angle", e.Angle}, Param{"distance", e.Distance},
-		Param{"size", e.Size}, Param{"choke", e.Choke})
+func (e *InnerShadow) effectParams() []oneimage.Param {
+	return append(commonParams(&e.EffectCommon, e.EffectKind()), oneimage.Param{Name: "angle", Value: e.Angle}, oneimage.Param{Name: "distance", Value: e.Distance},
+		oneimage.Param{Name: "size", Value: e.Size}, oneimage.Param{Name: "choke", Value: e.Choke})
 }
 func (e *InnerShadow) clone() LayerEffect {
 	c := *e
@@ -331,7 +333,7 @@ type OuterGlow struct {
 
 // NewOuterGlow returns an outer glow with Photoshop's defaults.
 func NewOuterGlow() *OuterGlow {
-	return &OuterGlow{EffectCommon: EffectCommon{Blend: BlendScreen, Opacity: .75, Color: color.NRGBA{255, 255, 190, 255}}, Size: 5, Range: 1}
+	return &OuterGlow{EffectCommon: EffectCommon{Blend: oneimage.BlendScreen, Opacity: .75, Color: color.NRGBA{255, 255, 190, 255}}, Size: 5, Range: 1}
 }
 func (*OuterGlow) EffectKind() string { return "outer-glow" }
 func (e *OuterGlow) validate() error {
@@ -344,8 +346,8 @@ func (e *OuterGlow) validate() error {
 	return effectCheck(&e.EffectCommon, [3]float64{e.Size, 0, 250}, [3]float64{e.Spread, 0, 1}, [3]float64{e.Range, 0, 1})
 }
 func (e *OuterGlow) reach() int { return int(e.Size*(1.5+e.Spread)) + 3 }
-func (e *OuterGlow) effectParams() []Param {
-	return append(commonParams(&e.EffectCommon, e.EffectKind()), Param{"size", e.Size}, Param{"spread", e.Spread}, Param{"range", e.Range})
+func (e *OuterGlow) effectParams() []oneimage.Param {
+	return append(commonParams(&e.EffectCommon, e.EffectKind()), oneimage.Param{Name: "size", Value: e.Size}, oneimage.Param{Name: "spread", Value: e.Spread}, oneimage.Param{Name: "range", Value: e.Range})
 }
 func (e *OuterGlow) clone() LayerEffect {
 	c := *e
@@ -366,12 +368,12 @@ type InnerGlow struct {
 
 // NewInnerGlow returns an inner glow with Photoshop's defaults.
 func NewInnerGlow() *InnerGlow {
-	return &InnerGlow{EffectCommon: EffectCommon{Blend: BlendScreen, Opacity: .75, Color: color.NRGBA{255, 255, 190, 255}}, Size: 5, Range: 1, Source: "edge"}
+	return &InnerGlow{EffectCommon: EffectCommon{Blend: oneimage.BlendScreen, Opacity: .75, Color: color.NRGBA{255, 255, 190, 255}}, Size: 5, Range: 1, Source: "edge"}
 }
 func (*InnerGlow) EffectKind() string { return "inner-glow" }
 func (e *InnerGlow) validate() error {
 	if e.Source != "edge" && e.Source != "center" {
-		return fmt.Errorf("%w: inner glow source is \"edge\" or \"center\"", ErrOperation)
+		return fmt.Errorf("%w: inner glow source is \"edge\" or \"center\"", oneimage.ErrOperation)
 	}
 	if err := e.Contour.validate(); err != nil {
 		return err
@@ -382,8 +384,8 @@ func (e *InnerGlow) validate() error {
 	return effectCheck(&e.EffectCommon, [3]float64{e.Size, 0, 250}, [3]float64{e.Choke, 0, 1}, [3]float64{e.Range, 0, 1})
 }
 func (e *InnerGlow) reach() int { return int(e.Size*1.5) + 3 }
-func (e *InnerGlow) effectParams() []Param {
-	return append(commonParams(&e.EffectCommon, e.EffectKind()), Param{"size", e.Size}, Param{"choke", e.Choke}, Param{"source", e.Source})
+func (e *InnerGlow) effectParams() []oneimage.Param {
+	return append(commonParams(&e.EffectCommon, e.EffectKind()), oneimage.Param{Name: "size", Value: e.Size}, oneimage.Param{Name: "choke", Value: e.Choke}, oneimage.Param{Name: "source", Value: e.Source})
 }
 func (e *InnerGlow) clone() LayerEffect {
 	c := *e
@@ -410,7 +412,7 @@ func NewStroke() *Stroke {
 func (*Stroke) EffectKind() string { return "stroke" }
 func (e *Stroke) validate() error {
 	if e.Position != "outside" && e.Position != "inside" && e.Position != "center" {
-		return fmt.Errorf("%w: stroke position is outside, inside or center", ErrOperation)
+		return fmt.Errorf("%w: stroke position is outside, inside or center", oneimage.ErrOperation)
 	}
 	if err := e.Gradient.validate(); err != nil {
 		return err
@@ -421,8 +423,8 @@ func (e *Stroke) validate() error {
 	return effectCheck(&e.EffectCommon, [3]float64{e.Size, 0, 250})
 }
 func (e *Stroke) reach() int { return int(e.Size) + 3 }
-func (e *Stroke) effectParams() []Param {
-	return append(commonParams(&e.EffectCommon, e.EffectKind()), Param{"size", e.Size}, Param{"position", e.Position})
+func (e *Stroke) effectParams() []oneimage.Param {
+	return append(commonParams(&e.EffectCommon, e.EffectKind()), oneimage.Param{Name: "size", Value: e.Size}, oneimage.Param{Name: "position", Value: e.Position})
 }
 func (e *Stroke) clone() LayerEffect {
 	c := *e
@@ -438,11 +440,13 @@ type ColorOverlay struct{ EffectCommon }
 func NewColorOverlay() *ColorOverlay {
 	return &ColorOverlay{EffectCommon{Opacity: 1, Color: color.NRGBA{A: 255}}}
 }
-func (*ColorOverlay) EffectKind() string      { return "color-overlay" }
-func (e *ColorOverlay) validate() error       { return effectCheck(&e.EffectCommon) }
-func (e *ColorOverlay) reach() int            { return 0 }
-func (e *ColorOverlay) effectParams() []Param { return commonParams(&e.EffectCommon, e.EffectKind()) }
-func (e *ColorOverlay) clone() LayerEffect    { c := *e; return &c }
+func (*ColorOverlay) EffectKind() string { return "color-overlay" }
+func (e *ColorOverlay) validate() error  { return effectCheck(&e.EffectCommon) }
+func (e *ColorOverlay) reach() int       { return 0 }
+func (e *ColorOverlay) effectParams() []oneimage.Param {
+	return commonParams(&e.EffectCommon, e.EffectKind())
+}
+func (e *ColorOverlay) clone() LayerEffect { c := *e; return &c }
 
 // GradientOverlay paints a gradient over the shape.
 type GradientOverlay struct {
@@ -468,8 +472,8 @@ func (e *GradientOverlay) validate() error {
 	return effectCheck(&e.EffectCommon)
 }
 func (e *GradientOverlay) reach() int { return 0 }
-func (e *GradientOverlay) effectParams() []Param {
-	return append(commonParams(&e.EffectCommon, e.EffectKind()), Param{"style", string(e.Fill.Style)}, Param{"angle", e.Fill.Angle})
+func (e *GradientOverlay) effectParams() []oneimage.Param {
+	return append(commonParams(&e.EffectCommon, e.EffectKind()), oneimage.Param{Name: "style", Value: string(e.Fill.Style)}, oneimage.Param{Name: "angle", Value: e.Fill.Angle})
 }
 func (e *GradientOverlay) clone() LayerEffect { c := *e; c.Fill = *e.Fill.clone(); return &c }
 
@@ -491,8 +495,8 @@ func (e *PatternOverlay) validate() error {
 	return effectCheck(&e.EffectCommon)
 }
 func (e *PatternOverlay) reach() int { return 0 }
-func (e *PatternOverlay) effectParams() []Param {
-	return append(commonParams(&e.EffectCommon, e.EffectKind()), Param{"scale", e.Fill.Scale})
+func (e *PatternOverlay) effectParams() []oneimage.Param {
+	return append(commonParams(&e.EffectCommon, e.EffectKind()), oneimage.Param{Name: "scale", Value: e.Fill.Scale})
 }
 func (e *PatternOverlay) clone() LayerEffect { c := *e; c.Fill = *e.Fill.clone(); return &c }
 
@@ -507,7 +511,7 @@ type Satin struct {
 
 // NewSatin returns a satin effect with Photoshop's defaults.
 func NewSatin() *Satin {
-	return &Satin{EffectCommon: EffectCommon{Blend: BlendMultiply, Opacity: .5, Color: color.NRGBA{A: 255}}, Angle: 19, Distance: 11, Size: 14, Inverted: true}
+	return &Satin{EffectCommon: EffectCommon{Blend: oneimage.BlendMultiply, Opacity: .5, Color: color.NRGBA{A: 255}}, Angle: 19, Distance: 11, Size: 14, Inverted: true}
 }
 func (*Satin) EffectKind() string { return "satin" }
 func (e *Satin) validate() error {
@@ -517,9 +521,9 @@ func (e *Satin) validate() error {
 	return effectCheck(&e.EffectCommon, [3]float64{e.Size, 0, 250}, [3]float64{e.Distance, 0, 30000})
 }
 func (e *Satin) reach() int { return int(e.Distance+e.Size*1.5) + 3 }
-func (e *Satin) effectParams() []Param {
-	return append(commonParams(&e.EffectCommon, e.EffectKind()), Param{"angle", e.Angle}, Param{"distance", e.Distance},
-		Param{"size", e.Size}, Param{"inverted", e.Inverted})
+func (e *Satin) effectParams() []oneimage.Param {
+	return append(commonParams(&e.EffectCommon, e.EffectKind()), oneimage.Param{Name: "angle", Value: e.Angle}, oneimage.Param{Name: "distance", Value: e.Distance},
+		oneimage.Param{Name: "size", Value: e.Size}, oneimage.Param{Name: "inverted", Value: e.Inverted})
 }
 func (e *Satin) clone() LayerEffect {
 	c := *e
@@ -542,10 +546,10 @@ type BevelEmboss struct {
 	Depth, Size, Soften float64
 	Angle, Altitude     float64
 	Up                  bool
-	HighlightBlend      BlendMode
+	HighlightBlend      oneimage.BlendMode
 	HighlightColor      color.NRGBA
 	HighlightOpacity    float64
-	ShadowBlend         BlendMode
+	ShadowBlend         oneimage.BlendMode
 	ShadowColor         color.NRGBA
 	ShadowOpacity       float64
 	Contour             EffectContour
@@ -555,27 +559,27 @@ type BevelEmboss struct {
 func NewBevelEmboss() *BevelEmboss {
 	return &BevelEmboss{EffectCommon: EffectCommon{Opacity: 1, Color: color.NRGBA{A: 255}}, Style: "inner-bevel", Technique: "smooth",
 		Depth: 1, Size: 5, Angle: 120, Altitude: 30, Up: true,
-		HighlightBlend: BlendScreen, HighlightColor: color.NRGBA{255, 255, 255, 255}, HighlightOpacity: .75,
-		ShadowBlend: BlendMultiply, ShadowColor: color.NRGBA{A: 255}, ShadowOpacity: .75}
+		HighlightBlend: oneimage.BlendScreen, HighlightColor: color.NRGBA{255, 255, 255, 255}, HighlightOpacity: .75,
+		ShadowBlend: oneimage.BlendMultiply, ShadowColor: color.NRGBA{A: 255}, ShadowOpacity: .75}
 }
 func (*BevelEmboss) EffectKind() string { return "bevel-emboss" }
 func (e *BevelEmboss) validate() error {
 	switch e.Style {
 	case "outer-bevel", "inner-bevel", "emboss", "pillow-emboss", "stroke-emboss":
 	default:
-		return fmt.Errorf("%w: unknown bevel style %q", ErrOperation, e.Style)
+		return fmt.Errorf("%w: unknown bevel style %q", oneimage.ErrOperation, e.Style)
 	}
 	switch e.Technique {
 	case "smooth", "chisel-hard", "chisel-soft":
 	default:
-		return fmt.Errorf("%w: unknown bevel technique %q", ErrOperation, e.Technique)
+		return fmt.Errorf("%w: unknown bevel technique %q", oneimage.ErrOperation, e.Technique)
 	}
 	if err := e.Contour.validate(); err != nil {
 		return err
 	}
-	if int(e.HighlightBlend) >= len(blendNames) || int(e.ShadowBlend) >= len(blendNames) ||
+	if e.HighlightBlend > lastBlendMode || e.ShadowBlend > lastBlendMode ||
 		!(e.HighlightOpacity >= 0 && e.HighlightOpacity <= 1 && e.ShadowOpacity >= 0 && e.ShadowOpacity <= 1) {
-		return fmt.Errorf("%w: bevel highlight or shadow outside its range", ErrOperation)
+		return fmt.Errorf("%w: bevel highlight or shadow outside its range", oneimage.ErrOperation)
 	}
 	return effectCheck(&e.EffectCommon, [3]float64{e.Depth, 0, 10}, [3]float64{e.Size, 0, 250}, [3]float64{e.Soften, 0, 16},
 		[3]float64{e.Altitude, 0, 90})
@@ -593,10 +597,10 @@ func (e *BevelEmboss) bevelSoft() float64 {
 	}
 	return e.Soften * 0.41
 }
-func (e *BevelEmboss) effectParams() []Param {
-	return append(commonParams(&e.EffectCommon, e.EffectKind()), Param{"style", e.Style}, Param{"technique", e.Technique},
-		Param{"depth", e.Depth}, Param{"size", e.Size}, Param{"soften", e.Soften}, Param{"angle", e.Angle},
-		Param{"altitude", e.Altitude}, Param{"up", e.Up})
+func (e *BevelEmboss) effectParams() []oneimage.Param {
+	return append(commonParams(&e.EffectCommon, e.EffectKind()), oneimage.Param{Name: "style", Value: e.Style}, oneimage.Param{Name: "technique", Value: e.Technique},
+		oneimage.Param{Name: "depth", Value: e.Depth}, oneimage.Param{Name: "size", Value: e.Size}, oneimage.Param{Name: "soften", Value: e.Soften}, oneimage.Param{Name: "angle", Value: e.Angle},
+		oneimage.Param{Name: "altitude", Value: e.Altitude}, oneimage.Param{Name: "up", Value: e.Up})
 }
 func (e *BevelEmboss) clone() LayerEffect {
 	c := *e
@@ -611,11 +615,11 @@ func (s *LayerStyle) Validate() error {
 		return nil
 	}
 	if len(s.Effects) > MaxLayerStyleEffects {
-		return &LimitError{Limit: "layer style effects", Max: MaxLayerStyleEffects}
+		return &oneimage.LimitError{Limit: "layer style effects", Max: MaxLayerStyleEffects}
 	}
 	for _, e := range s.Effects {
 		if e == nil {
-			return fmt.Errorf("%w: a style has a nil effect", ErrOperation)
+			return fmt.Errorf("%w: a style has a nil effect", oneimage.ErrOperation)
 		}
 		if err := e.validate(); err != nil {
 			return err
@@ -650,11 +654,11 @@ func (s *LayerStyle) reach() int {
 	return r
 }
 
-func (s *LayerStyle) describe() []Param {
-	ps := []Param{{"style.effects", int64(len(s.Effects))}, {"style.shape-from-mask", s.ShapeFromMask}}
+func (s *LayerStyle) describe() []oneimage.Param {
+	ps := []oneimage.Param{{Name: "style.effects", Value: int64(len(s.Effects))}, {Name: "style.shape-from-mask", Value: s.ShapeFromMask}}
 	for i, e := range s.Effects {
 		for _, p := range e.effectParams() {
-			ps = append(ps, Param{fmt.Sprintf("style.%d.%s", i, p.Name), p.Value})
+			ps = append(ps, oneimage.Param{Name: fmt.Sprintf("style.%d.%s", i, p.Name), Value: p.Value})
 		}
 	}
 	return ps

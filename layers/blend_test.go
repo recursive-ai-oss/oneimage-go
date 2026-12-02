@@ -1,7 +1,8 @@
-package oneimage
+package layers
 
 import (
 	"math/rand"
+	"recursiveai.org/go/oneimage"
 	"testing"
 )
 
@@ -41,7 +42,7 @@ func TestBlendRowU8MatchesFloatPath(t *testing.T) {
 				dst[4*i], dst[4*i+1], dst[4*i+2], dst[4*i+3] = 0, 0, 0, 0
 			}
 			copy(want, dst)
-			c.blendOnto(want, content, cov, BlendNormal, CompSrcOver, op)
+			c.blendOnto(want, content, cov, oneimage.BlendNormal, oneimage.CompSrcOver, op)
 			blendRowU8Doc8(dst, src, cov, op)
 			for i := range want {
 				if dst[i] != want[i] {

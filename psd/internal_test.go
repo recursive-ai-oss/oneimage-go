@@ -10,13 +10,14 @@ import (
 	"testing"
 
 	"recursiveai.org/go/oneimage"
+	"recursiveai.org/go/oneimage/layers"
 )
 
 // A descriptor that leaves out the items a reader looks for must not stop
 // the reader: every lookup of a missing item is safe.
 func TestMissingDescriptorItemsAreSafe(t *testing.T) {
 	empty := &dnode{typ: "Objc"}
-	sr := &styleReader{patterns: map[string]*oneimage.EffectPattern{}}
+	sr := &styleReader{patterns: map[string]*layers.EffectPattern{}}
 	if sr.readPatternFill(empty) != nil {
 		t.Fatal("a pattern fill with no pattern item was read")
 	}
@@ -79,8 +80,8 @@ func corpusSeeds(f *testing.F) {
 	})
 }
 
-func sampleDocForFuzz() (*oneimage.Document, error) {
-	doc, err := oneimage.NewDocument(12, 10, oneimage.DocumentOptions{})
+func sampleDocForFuzz() (*layers.Document, error) {
+	doc, err := layers.NewDocument(12, 10, layers.DocumentOptions{})
 	if err != nil {
 		return nil, err
 	}

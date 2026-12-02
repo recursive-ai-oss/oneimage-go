@@ -8,13 +8,14 @@ import (
 	"image/color"
 
 	"recursiveai.org/go/oneimage"
+	"recursiveai.org/go/oneimage/layers"
 	"recursiveai.org/go/oneimage/psd"
 )
 
 // Build a two-layer document, write it as a Photoshop file and read it back
 // with its layers.
 func ExampleFile_Save() {
-	doc, _ := oneimage.NewDocument(6, 4, oneimage.DocumentOptions{})
+	doc, _ := layers.NewDocument(6, 4, layers.DocumentOptions{})
 	bg, _ := doc.NewPixelLayerFromImage("background", solid(6, 4, color.NRGBA{R: 255, G: 255, B: 255, A: 255}), 0, 0)
 	ink, _ := doc.NewPixelLayerFromImage("ink", solid(2, 2, color.NRGBA{B: 255, A: 255}), 1, 1)
 	ink.SetOpacity(128.0 / 255)
@@ -31,7 +32,7 @@ func ExampleFile_Save() {
 		fmt.Println(err)
 		return
 	}
-	f.Document().Walk(func(l oneimage.Layer, depth int) bool {
+	f.Document().Walk(func(l layers.Layer, depth int) bool {
 		fmt.Printf("%s %.2f %v\n", l.Name(), l.Opacity(), l.Bounds())
 		return true
 	})
@@ -42,7 +43,7 @@ func ExampleFile_Save() {
 
 // Load reads the layers of a Photoshop file; Document renders them.
 func ExampleParse() {
-	doc, _ := oneimage.NewDocument(3, 2, oneimage.DocumentOptions{})
+	doc, _ := layers.NewDocument(3, 2, layers.DocumentOptions{})
 	l, _ := doc.NewPixelLayerFromImage("l", solid(3, 2, color.NRGBA{R: 10, G: 20, B: 30, A: 255}), 0, 0)
 	doc.Root().Add(l)
 	data, _ := psd.FromDocument(doc).Bytes()
@@ -59,14 +60,14 @@ func ExampleParse() {
 
 // A layer mask, its density and a drop shadow survive a round trip.
 func ExampleFile_Document() {
-	doc, _ := oneimage.NewDocument(8, 8, oneimage.DocumentOptions{})
+	doc, _ := layers.NewDocument(8, 8, layers.DocumentOptions{})
 	l, _ := doc.NewPixelLayerFromImage("badge", solid(4, 4, color.NRGBA{R: 200, A: 255}), 2, 2)
-	m, _ := oneimage.NewLayerMask(image.Rect(2, 2, 6, 6), true)
+	m, _ := layers.NewLayerMask(image.Rect(2, 2, 6, 6), true)
 	m.SetDensity(128.0 / 255)
 	l.SetMask(m)
-	shadow := oneimage.NewDropShadow()
+	shadow := layers.NewDropShadow()
 	shadow.Size = 3
-	l.SetStyle(&oneimage.LayerStyle{Effects: []oneimage.LayerEffect{shadow}})
+	l.SetStyle(&layers.LayerStyle{Effects: []layers.LayerEffect{shadow}})
 	doc.Root().Add(l)
 
 	data, _ := psd.FromDocument(doc).Bytes()
@@ -79,7 +80,7 @@ func ExampleFile_Document() {
 // Importing the package registers the format, so the happy path reads the
 // merged image of a Photoshop file.
 func Example_decode() {
-	doc, _ := oneimage.NewDocument(3, 2, oneimage.DocumentOptions{})
+	doc, _ := layers.NewDocument(3, 2, layers.DocumentOptions{})
 	l, _ := doc.NewPixelLayerFromImage("l", solid(3, 2, color.NRGBA{R: 10, G: 20, B: 30, A: 255}), 0, 0)
 	doc.Root().Add(l)
 	data, _ := psd.FromDocument(doc).Bytes()

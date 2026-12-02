@@ -1,10 +1,12 @@
-package oneimage
+package layers
 
 import (
 	"fmt"
 	"io"
 	"math"
 	"sync"
+
+	"recursiveai.org/go/oneimage"
 )
 
 // SpillFile is the storage a spilling document parks sealed layer pixels in:
@@ -72,7 +74,7 @@ func newLayerSpill(o *SpillOptions) *layerSpill {
 	return s
 }
 
-func layerPixBytes(pm *Pixmap) int64 {
+func layerPixBytes(pm *oneimage.Pixmap) int64 {
 	return int64(len(pm.Pix8) + 2*len(pm.Pix16) + 4*len(pm.PixF))
 }
 
@@ -93,7 +95,7 @@ func (s *layerSpill) seal(p *pixStore) {
 // pageIn makes the store's pixels resident and returns a view of them: a
 // copy of the pixmap header whose slices stay valid even if the store is
 // evicted again meanwhile.
-func (s *layerSpill) pageIn(p *pixStore) *Pixmap {
+func (s *layerSpill) pageIn(p *pixStore) *oneimage.Pixmap {
 	if s == nil || p.spill == nil {
 		return p.pm
 	}
@@ -140,7 +142,7 @@ func (s *layerSpill) evictLocked(keep *pixStore) {
 			buf := spillEncode(victim.pm)
 			if s.file != nil {
 				if s.size+e.n > s.opts.MaxFileBytes {
-					s.err = &LimitError{Limit: "spill file bytes", Max: s.opts.MaxFileBytes}
+					s.err = &oneimage.LimitError{Limit: "spill file bytes", Max: s.opts.MaxFileBytes}
 					return
 				}
 				if _, err := s.file.WriteAt(buf, s.size); err != nil {
@@ -171,7 +173,7 @@ func (d *Document) SpillError() error {
 	return d.spill.err
 }
 
-func spillEncode(pm *Pixmap) []byte {
+func spillEncode(pm *oneimage.Pixmap) []byte {
 	switch {
 	case pm.Pix8 != nil:
 		return append([]byte(nil), pm.Pix8...)
@@ -190,11 +192,11 @@ func spillEncode(pm *Pixmap) []byte {
 	return b
 }
 
-func spillDecode(pm *Pixmap, b []byte) {
+func spillDecode(pm *oneimage.Pixmap, b []byte) {
 	switch {
-	case pm.Pix8 != nil || (pm.Format.Sample == Uint8):
+	case pm.Pix8 != nil || (pm.Format.Sample == oneimage.Uint8):
 		pm.Pix8 = b
-	case pm.Format.Sample == Uint16:
+	case pm.Format.Sample == oneimage.Uint16:
 		pm.Pix16 = make([]uint16, len(b)/2)
 		for i := range pm.Pix16 {
 			pm.Pix16[i] = uint16(b[2*i]) | uint16(b[2*i+1])<<8
@@ -207,7 +209,7 @@ func spillDecode(pm *Pixmap, b []byte) {
 	}
 }
 
-func spillDrop(pm *Pixmap) {
+func spillDrop(pm *oneimage.Pixmap) {
 	pm.Pix8, pm.Pix16, pm.PixF = nil, nil, nil
 }
 

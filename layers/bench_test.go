@@ -1,8 +1,9 @@
-package oneimage
+package layers
 
 import (
 	"image"
 	"image/color"
+	"recursiveai.org/go/oneimage"
 	"testing"
 )
 
@@ -62,8 +63,8 @@ func BenchmarkLayerStrokeRecompute(b *testing.B) {
 	if _, err := d.RenderRegion(view); err != nil {
 		b.Fatal(err)
 	}
-	path, _ := ParsePath("M2100 1600 L2400 1900")
-	pen := SolidPen(color.NRGBA{255, 0, 0, 255}, 6)
+	path, _ := oneimage.ParsePath("M2100 1600 L2400 1900")
+	pen := oneimage.SolidPen(color.NRGBA{255, 0, 0, 255}, 6)
 	before := d.Stats()
 	if err := layers[7].StrokePath(pen, path); err != nil {
 		b.Fatal(err)
@@ -81,7 +82,7 @@ func BenchmarkLayerStrokeRecompute(b *testing.B) {
 	i := 0
 	for b.Loop() {
 		i++
-		path, _ := ParsePath("M2100 1600 L2400 1900")
+		path, _ := oneimage.ParsePath("M2100 1600 L2400 1900")
 		_ = i
 		if err := layers[7].StrokePath(pen, path); err != nil {
 			b.Fatal(err)

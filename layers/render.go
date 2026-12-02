@@ -1,4 +1,4 @@
-package oneimage
+package layers
 
 import (
 	"container/list"
@@ -10,6 +10,8 @@ import (
 	"sync/atomic"
 
 	"recursiveai.org/go/oneimage/internal/blend"
+
+	"recursiveai.org/go/oneimage"
 )
 
 // DocumentSnapshot is an immutable copy of a document's state. Render it
@@ -19,7 +21,7 @@ type DocumentSnapshot struct {
 	doc    *Document
 	rev    uint64
 	w, h   int
-	format PixelFormat
+	format oneimage.PixelFormat
 	bg     [4]float32
 	linear bool
 	nodes  []*rnode
@@ -30,14 +32,14 @@ type rnode struct {
 	kind          LayerKind
 	visible       bool
 	opacity, fill float32
-	blend         BlendMode
+	blend         oneimage.BlendMode
 	clip, pass    bool
 	mask          *rmask
 	style         *LayerStyle
 	pix           *pixStore
 	x, y, w, h    int
-	brush         Brush
-	op            Op
+	brush         oneimage.Brush
+	op            oneimage.Op
 	kids          []*rnode
 	bounds        image.Rectangle
 	whole         bool // can change any pixel of the document
@@ -156,13 +158,13 @@ func freezeChildren(g *GroupLayer, share bool) []*rnode {
 }
 
 // Render computes the whole document.
-func (sn *DocumentSnapshot) Render() (*Pixmap, error) {
+func (sn *DocumentSnapshot) Render() (*oneimage.Pixmap, error) {
 	return sn.RenderRegionContext(context.Background(), image.Rect(0, 0, sn.w, sn.h))
 }
 
 // RenderContext is [DocumentSnapshot.Render] that stops with ctx.Err() once ctx
 // is cancelled; it is checked before each tile.
-func (sn *DocumentSnapshot) RenderContext(ctx context.Context) (*Pixmap, error) {
+func (sn *DocumentSnapshot) RenderContext(ctx context.Context) (*oneimage.Pixmap, error) {
 	return sn.RenderRegionContext(ctx, image.Rect(0, 0, sn.w, sn.h))
 }
 
@@ -172,21 +174,21 @@ func (sn *DocumentSnapshot) RenderContext(ctx context.Context) (*Pixmap, error) 
 // whose layers have not changed since it was last computed comes from the
 // cache. A region equals the same pixels of a whole render, at any degree of
 // parallelism.
-func (sn *DocumentSnapshot) RenderRegion(r image.Rectangle) (*Pixmap, error) {
+func (sn *DocumentSnapshot) RenderRegion(r image.Rectangle) (*oneimage.Pixmap, error) {
 	return sn.RenderRegionContext(context.Background(), r)
 }
 
 // RenderRegionContext is [DocumentSnapshot.RenderRegion] that stops with
 // ctx.Err() once ctx is cancelled; it is checked before each tile.
-func (sn *DocumentSnapshot) RenderRegionContext(ctx context.Context, r image.Rectangle) (*Pixmap, error) {
+func (sn *DocumentSnapshot) RenderRegionContext(ctx context.Context, r image.Rectangle) (*oneimage.Pixmap, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 	r = r.Intersect(image.Rect(0, 0, sn.w, sn.h))
 	if r.Empty() {
-		return nil, fmt.Errorf("%w: the region lies outside the document", ErrOperation)
+		return nil, fmt.Errorf("%w: the region lies outside the document", oneimage.ErrOperation)
 	}
-	out := NewPixmap(image.Rect(0, 0, r.Dx(), r.Dy()), sn.format)
+	out := oneimage.NewPixmap(image.Rect(0, 0, r.Dx(), r.Dy()), sn.format)
 	d := sn.doc
 	var tiles [][2]int
 	for ty := r.Min.Y / layerTile; ty <= (r.Max.Y-1)/layerTile; ty++ {
@@ -229,28 +231,28 @@ func (sn *DocumentSnapshot) RenderRegionContext(ctx context.Context, r image.Rec
 
 // Render computes the current state of the whole document as an image with
 // one frame in the document's format.
-func (d *Document) Render() (*Image, error) {
+func (d *Document) Render() (*oneimage.Image, error) {
 	return d.RenderContext(context.Background())
 }
 
 // RenderContext is [Document.Render] that stops with ctx.Err() once ctx is
 // cancelled; it is checked before each tile.
-func (d *Document) RenderContext(ctx context.Context) (*Image, error) {
+func (d *Document) RenderContext(ctx context.Context) (*oneimage.Image, error) {
 	pm, err := d.snapshot(false).RenderContext(ctx)
 	if err != nil {
 		return nil, err
 	}
-	return NewImage(pm), nil
+	return oneimage.NewImage(pm), nil
 }
 
 // RenderRegion is [DocumentSnapshot.RenderRegion] on the current state.
-func (d *Document) RenderRegion(r image.Rectangle) (*Pixmap, error) {
+func (d *Document) RenderRegion(r image.Rectangle) (*oneimage.Pixmap, error) {
 	return d.snapshot(false).RenderRegion(r)
 }
 
 // RenderRegionContext is [Document.RenderRegion] with the cancellation of
 // [Document.RenderContext].
-func (d *Document) RenderRegionContext(ctx context.Context, r image.Rectangle) (*Pixmap, error) {
+func (d *Document) RenderRegionContext(ctx context.Context, r image.Rectangle) (*oneimage.Pixmap, error) {
 	return d.snapshot(false).RenderRegionContext(ctx, r)
 }
 
@@ -368,7 +370,7 @@ func (c *lctx) q(v float32) float32 {
 }
 
 // tile computes (or fetches) one tile and copies the part inside r to out.
-func (c *lctx) tile(tx, ty int, r image.Rectangle, out *Pixmap) error {
+func (c *lctx) tile(tx, ty int, r image.Rectangle, out *oneimage.Pixmap) error {
 	sn, d := c.sn, c.sn.doc
 	tr := image.Rect(tx*layerTile, ty*layerTile, min((tx+1)*layerTile, sn.w), min((ty+1)*layerTile, sn.h))
 	key := ty*d.tw + tx
@@ -422,9 +424,9 @@ func (c *lctx) computeSurf(tr image.Rectangle) (*surf, error) {
 	sn := c.sn
 	c.rect, c.w, c.h, c.err = tr, tr.Dx(), tr.Dy(), nil
 	switch sn.format.Sample {
-	case Uint8:
+	case oneimage.Uint8:
 		c.maxv = 255
-	case Uint16:
+	case oneimage.Uint16:
 		c.maxv = 65535
 	default:
 		c.maxv = 0
@@ -452,7 +454,7 @@ func (c *lctx) computeSurf(tr image.Rectangle) (*surf, error) {
 
 // storeSurf converts the part of tile tr inside r to the document's sample
 // type and writes it to out (whose origin is r's corner).
-func (c *lctx) storeSurf(s *surf, tr, r image.Rectangle, out *Pixmap) {
+func (c *lctx) storeSurf(s *surf, tr, r image.Rectangle, out *oneimage.Pixmap) {
 	ov := tr.Intersect(r)
 	for y := ov.Min.Y; y < ov.Max.Y; y++ {
 		so := ((y-tr.Min.Y)*tr.Dx() + (ov.Min.X - tr.Min.X)) * 4
@@ -486,12 +488,12 @@ func (c *lctx) compute(tr image.Rectangle, key int) (*layerCached, error) {
 	}
 	e := &layerCached{key: key, rev: sn.rev}
 	switch sn.format.Sample {
-	case Uint8:
+	case oneimage.Uint8:
 		e.px8 = make([]uint8, len(s.px))
 		for i, v := range s.px {
 			e.px8[i] = uint8(v*255 + 0.5)
 		}
-	case Uint16:
+	case oneimage.Uint16:
 		e.px16 = make([]uint16, len(s.px))
 		for i, v := range s.px {
 			e.px16[i] = uint16(v*65535 + 0.5)
@@ -544,14 +546,14 @@ func (c *lctx) drawOne(n *rnode, s *surf, depth int) {
 			return
 		}
 		cov := c.maskCov(n.mask, c.rect)
-		if n.kind == KindPixel && n.blend == BlendNormal && !c.sn.linear && c.blendPixelsU8(s, n, cov) {
+		if n.kind == KindPixel && n.blend == oneimage.BlendNormal && !c.sn.linear && c.blendPixelsU8(s, n, cov) {
 			return
 		}
 		content := c.content(n, c.rect)
 		if content == nil {
 			return
 		}
-		c.blendOnto(s.px, content, cov, n.blend, CompSrcOver, n.eff())
+		c.blendOnto(s.px, content, cov, n.blend, oneimage.CompSrcOver, n.eff())
 	case KindAdjustment:
 		c.adjustInto(s, n)
 	case KindGroup:
@@ -574,7 +576,7 @@ func (c *lctx) drawOne(n *rnode, s *surf, depth int) {
 		}
 		t := c.getSurf()
 		c.fold(n.kids, t, depth+1)
-		c.blendOnto(s.px, t.px, cov, n.blend, CompSrcOver, k)
+		c.blendOnto(s.px, t.px, cov, n.blend, oneimage.CompSrcOver, k)
 		c.putSurf(t)
 	}
 }
@@ -598,7 +600,7 @@ func (c *lctx) drawRun(run []*rnode, s *surf, depth int) {
 	for _, l := range run[1:] {
 		c.drawClipped(l, t, depth+1)
 	}
-	c.blendOnto(s.px, t.px, c.maskCov(base.mask, c.rect), base.blend, CompSrcOver, base.eff())
+	c.blendOnto(s.px, t.px, c.maskCov(base.mask, c.rect), base.blend, oneimage.CompSrcOver, base.eff())
 }
 
 // drawClipped draws l onto the clipping surface t, only where t has alpha.
@@ -617,7 +619,7 @@ func (c *lctx) drawClipped(l *rnode, t *surf, depth int) {
 			return
 		}
 		if content := c.content(l, c.rect); content != nil {
-			c.blendOnto(t.px, content, c.maskCov(l.mask, c.rect), l.blend, CompSrcAtop, k)
+			c.blendOnto(t.px, content, c.maskCov(l.mask, c.rect), l.blend, oneimage.CompSrcAtop, k)
 		}
 	case KindAdjustment:
 		c.adjustInto(t, l)
@@ -626,7 +628,7 @@ func (c *lctx) drawClipped(l *rnode, t *surf, depth int) {
 		if !l.pass {
 			g := c.getSurf()
 			c.fold(l.kids, g, depth+1)
-			c.blendOnto(t.px, g.px, cov, l.blend, CompSrcAtop, k)
+			c.blendOnto(t.px, g.px, cov, l.blend, oneimage.CompSrcAtop, k)
 			c.putSurf(g)
 			return
 		}
@@ -704,11 +706,11 @@ func (c *lctx) content(n *rnode, r image.Rectangle) []float32 {
 // blendOnto composites the NRGBA tile src onto dst with mode and
 // operator. cov (nil for none) scales the source alpha and op scales it
 // again. Each result is rounded to the document's depth.
-func (c *lctx) blendOnto(dst, src, cov []float32, mode BlendMode, comp AlphaComposition, op float32) {
+func (c *lctx) blendOnto(dst, src, cov []float32, mode oneimage.BlendMode, comp oneimage.AlphaComposition, op float32) {
 	n := len(dst) / 4
 	linear := c.sn.linear
-	fast := mode == BlendNormal && comp == CompSrcOver && !linear
-	skip0 := comp == CompSrcOver || comp == CompSrcAtop
+	fast := mode == oneimage.BlendNormal && comp == oneimage.CompSrcOver && !linear
+	skip0 := comp == oneimage.CompSrcOver || comp == oneimage.CompSrcAtop
 	for i := 0; i < n; i++ {
 		sp := src[4*i : 4*i+4 : 4*i+4]
 		sa := sp[3]
@@ -785,7 +787,7 @@ func (c *lctx) adjustInto(s *surf, n *rnode) {
 	if !n.visible || n.eff() <= 0 || c.err != nil {
 		return
 	}
-	pm := NewPixmap(image.Rect(0, 0, c.w, c.h), c.sn.format)
+	pm := oneimage.NewPixmap(image.Rect(0, 0, c.w, c.h), c.sn.format)
 	for i, v := range s.px {
 		switch {
 		case pm.Pix8 != nil:
@@ -796,17 +798,17 @@ func (c *lctx) adjustInto(s *surf, n *rnode) {
 			pm.PixF[i] = v
 		}
 	}
-	res, err := n.op.Apply(NewImage(pm))
+	res, err := n.op.Apply(oneimage.NewImage(pm))
 	if err != nil {
 		c.err = err
 		return
 	}
-	var rp *Pixmap
+	var rp *oneimage.Pixmap
 	if res != nil && len(res.Frames) > 0 {
-		rp = FromImage(res.Frames[0].Image)
+		rp = oneimage.FromImage(res.Frames[0].Image)
 	}
 	if rp == nil || rp.Format != pm.Format || rp.Rect.Dx() != c.w || rp.Rect.Dy() != c.h {
-		c.err = fmt.Errorf("%w: an adjustment must keep the size and format of its input", ErrOperation)
+		c.err = fmt.Errorf("%w: an adjustment must keep the size and format of its input", oneimage.ErrOperation)
 		return
 	}
 	adj := make([]float32, len(s.px))
@@ -827,10 +829,10 @@ func (c *lctx) adjustInto(s *surf, n *rnode) {
 	backup := c.getSurf()
 	defer c.putSurf(backup)
 	copy(backup.px, s.px)
-	if n.blend != BlendNormal {
+	if n.blend != oneimage.BlendNormal {
 		// the adjusted backdrop is blended over the backdrop with the mode
 		copy(s.px, backup.px)
-		c.blendOnto(s.px, adj, nil, n.blend, CompSrcOver, 1)
+		c.blendOnto(s.px, adj, nil, n.blend, oneimage.CompSrcOver, 1)
 	} else {
 		copy(s.px, adj)
 	}

@@ -22,6 +22,17 @@
 // through [Capabilities]; the core crops regions for the rest and refuses
 // scaled decoding they cannot do.
 //
+// Calls that can take long have a Context twin ([DecodeContext], [OpenContext],
+// [EncodeContext], [ThumbnailContext], [ApplyContext]): the context stops them
+// with its error, and is handed to decoders as [DecodeRequest.Context].
+// Per-call settings are options: [WithLimits] and [WithParallelism] are
+// accepted by every call that takes options, and change nothing else.
+//
+// The layered-document model (layers, masks, styles, on-demand rendering) is
+// in the subpackage oneimage/layers, SVG in oneimage/svg, rich text in
+// oneimage/text, Photoshop files in oneimage/psd and Windows metafiles in
+// oneimage/metafile.
+//
 // # Opening files
 //
 // [Open] reads only the header facts of an image and decodes pixels when they

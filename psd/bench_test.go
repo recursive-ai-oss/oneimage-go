@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"recursiveai.org/go/oneimage"
+	"recursiveai.org/go/oneimage/layers"
 	"recursiveai.org/go/oneimage/psd"
 )
 
@@ -25,7 +26,7 @@ func noisyImage(w, h int) *image.NRGBA {
 // BenchmarkDecodeMerged reads the merged image of a 4000 x 3000 RGB file
 // (about 36 MB of samples, run-length coded).
 func BenchmarkDecodeMerged(b *testing.B) {
-	doc, _ := oneimage.NewDocument(4000, 3000, oneimage.DocumentOptions{})
+	doc, _ := layers.NewDocument(4000, 3000, layers.DocumentOptions{})
 	l, _ := doc.NewPixelLayerFromImage("l", noisyImage(4000, 3000), 0, 0)
 	doc.Root().Add(l)
 	data, err := psd.FromDocument(doc).Bytes()
@@ -48,7 +49,7 @@ func BenchmarkDecodeMerged(b *testing.B) {
 // BenchmarkLoadAndRenderLayers reads a ten-layer 1000 x 1000 document and
 // renders it.
 func BenchmarkLoadAndRenderLayers(b *testing.B) {
-	doc, _ := oneimage.NewDocument(1000, 1000, oneimage.DocumentOptions{})
+	doc, _ := layers.NewDocument(1000, 1000, layers.DocumentOptions{})
 	for i := 0; i < 10; i++ {
 		l, _ := doc.NewPixelLayerFromImage("layer", solid(900, 900, color.NRGBA{R: uint8(20 * i), G: 90, B: 200, A: 160}), i*10, i*10)
 		doc.Root().Add(l)

@@ -12,6 +12,7 @@ import (
 
 	"recursiveai.org/go/oneimage"
 	"recursiveai.org/go/oneimage/internal/flate"
+	"recursiveai.org/go/oneimage/layers"
 )
 
 // WriteOption configures [File.Save].
@@ -104,7 +105,7 @@ func fromPixmap(pm *oneimage.Pixmap) (*File, error) {
 	default:
 		of = oneimage.NRGBA16
 	}
-	doc, err := oneimage.NewDocument(pm.Rect.Dx(), pm.Rect.Dy(), oneimage.DocumentOptions{Format: of})
+	doc, err := layers.NewDocument(pm.Rect.Dx(), pm.Rect.Dy(), layers.DocumentOptions{Format: of})
 	if err != nil {
 		return nil, err
 	}
@@ -120,7 +121,7 @@ func fromPixmap(pm *oneimage.Pixmap) (*File, error) {
 
 // FromDocument returns a File for a document built in memory, ready to
 // [File.Save]. The document is not copied.
-func FromDocument(doc *oneimage.Document) *File {
+func FromDocument(doc *layers.Document) *File {
 	d := 8
 	switch doc.Format() {
 	case oneimage.NRGBA16:
@@ -128,7 +129,7 @@ func FromDocument(doc *oneimage.Document) *File {
 	case oneimage.NRGBAF32:
 		d = 32
 	}
-	return &File{doc: doc, mode: ModeRGB, depth: d, info: map[oneimage.Layer]*layerState{}, lim: DefaultLimits()}
+	return &File{doc: doc, mode: ModeRGB, depth: d, lim: DefaultLimits()}
 }
 
 // SetProfile sets the ICC profile saved with the document (nil keeps the
@@ -421,8 +422,8 @@ func round8(v float64) uint8 { return uint8(max(0, min(255, int(v*255+0.5)))) }
 
 // layerOut turns a model layer into a layer record (without the group
 // divider, which the caller adds). sect is the lsct type for groups.
-func (f *File) layerOut(l oneimage.Layer, cfg *flatConfig, depth int, large bool, sect int) (*outLayer, error) {
-	st := f.info[l]
+func (f *File) layerOut(l layers.Layer, cfg *flatConfig, depth int, large bool, sect int) (*outLayer, error) {
+	st := layerStateOf(l)
 	o := &outLayer{}
 	// Name, id, opacity, flags
 	o.opacity = round8(l.Opacity())
@@ -437,7 +438,7 @@ func (f *File) layerOut(l oneimage.Layer, cfg *flatConfig, depth int, large bool
 	}
 	// Blend key
 	switch g := l.(type) {
-	case *oneimage.GroupLayer:
+	case *layers.GroupLayer:
 		if g.PassThrough() {
 			o.blendKey = "pass"
 		} else {
@@ -454,7 +455,7 @@ func (f *File) layerOut(l oneimage.Layer, cfg *flatConfig, depth int, large bool
 	} else {
 		o.pascal = st.pascal
 	}
-	if st == nil || st.id != l.ID() {
+	if st == nil {
 		ovs = append(ovs, override{key: "lyid", data: u32b(uint32(l.ID()))})
 	}
 	fill8 := round8(l.FillOpacity())
@@ -462,7 +463,7 @@ func (f *File) layerOut(l oneimage.Layer, cfg *flatConfig, depth int, large bool
 		ovs = append(ovs, override{key: "iOpa", data: []byte{fill8, 0, 0, 0}})
 	}
 	lk := l.Locks()
-	if (st == nil && lk != oneimage.LayerLocks{}) || (st != nil && st.locks != lk) {
+	if (st == nil && lk != layers.LayerLocks{}) || (st != nil && st.locks != lk) {
 		v := uint32(0)
 		if lk.TransparentPixels {
 			v |= 1
@@ -482,14 +483,14 @@ func (f *File) layerOut(l oneimage.Layer, cfg *flatConfig, depth int, large bool
 	var planes [4][]byte
 	var cw, ch int
 	switch v := l.(type) {
-	case *oneimage.PixelLayer:
+	case *layers.PixelLayer:
 		off, sz := v.Offset(), v.Size()
 		rect = image2{off.X, off.Y, off.X + sz.X, off.Y + sz.Y}
 		cw, ch = sz.X, sz.Y
 		if cw > 0 && ch > 0 {
 			planes = rgbaPlanes(v.Pixels(), depth)
 		}
-	case *oneimage.FillLayer:
+	case *layers.FillLayer:
 		rect = image2{0, 0, f.doc.Width(), f.doc.Height()}
 		cw, ch = f.doc.Width(), f.doc.Height()
 		planes = f.renderBrush(v.Brush(), depth)
@@ -498,13 +499,13 @@ func (f *File) layerOut(l oneimage.Layer, cfg *flatConfig, depth int, large bool
 			return nil, err
 		}
 		ovs = append(ovs, fb...)
-	case *oneimage.AdjustmentLayer:
+	case *layers.AdjustmentLayer:
 		ab, err := f.adjustOverrides(v, st)
 		if err != nil {
 			return nil, err
 		}
 		ovs = append(ovs, ab...)
-	case *oneimage.GroupLayer:
+	case *layers.GroupLayer:
 		if sect != 0 {
 			want := lsctData(sect, o.blendKey, false)
 			keep := false
@@ -566,7 +567,7 @@ func lsctData(sect int, blendKey string, divider bool) []byte {
 	return append(d, blendKey...)
 }
 
-func (f *File) blendKeyFor(l oneimage.Layer, st *layerState) string {
+func (f *File) blendKeyFor(l layers.Layer, st *layerState) string {
 	if st != nil && st.SourceBlendKey != "" && blendKeys[st.SourceBlendKey] == l.BlendMode() {
 		return st.SourceBlendKey
 	}
@@ -577,7 +578,7 @@ func (f *File) blendKeyFor(l oneimage.Layer, st *layerState) string {
 }
 
 // maskOut returns the mask record bytes and the mask channel.
-func (f *File) maskOut(m *oneimage.LayerMask, st *layerState, cfg *flatConfig, depth int, large bool) ([]byte, []byte) {
+func (f *File) maskOut(m *layers.LayerMask, st *layerState, cfg *flatConfig, depth int, large bool) ([]byte, []byte) {
 	pm, off := m.Pixels(), m.Offset()
 	w, h := pm.Rect.Dx(), pm.Rect.Dy()
 	var d []byte
@@ -683,7 +684,7 @@ func (f *File) build(cfg *flatConfig) ([]byte, error) {
 	// Layer records, bottom to top, groups as divider ... group record.
 	var recs []*outLayer
 	type frame struct {
-		g *oneimage.GroupLayer
+		g *layers.GroupLayer
 		i int
 	}
 	stack := []frame{{f.doc.Root(), 0}}
@@ -700,7 +701,7 @@ func (f *File) build(cfg *flatConfig) ([]byte, error) {
 			if len(stack) > 0 { // close the group whose children just ended
 				g := top.g
 				sect := 1
-				if st := f.info[g]; st != nil && !st.GroupOpen {
+				if st := layerStateOf(g); st != nil && !st.GroupOpen {
 					sect = 2
 				}
 				o, err := f.layerOut(g, cfg, depth, large, sect)
@@ -714,7 +715,7 @@ func (f *File) build(cfg *flatConfig) ([]byte, error) {
 		}
 		l := kids[top.i]
 		top.i++
-		if g, ok := l.(*oneimage.GroupLayer); ok {
+		if g, ok := l.(*layers.GroupLayer); ok {
 			d, err := f.layerOut(g, cfg, depth, large, 3)
 			if err != nil {
 				return nil, err
@@ -1055,7 +1056,7 @@ func mergedSection(planes [][]byte, comp Compression, w, h, depth int, large boo
 
 // adjustOverrides replaces the adjustment blocks when the operation is not
 // the one read from the file.
-func (f *File) adjustOverrides(l *oneimage.AdjustmentLayer, st *layerState) ([]override, error) {
+func (f *File) adjustOverrides(l *layers.AdjustmentLayer, st *layerState) ([]override, error) {
 	op := l.Operation()
 	if st != nil && st.adjOp != nil && sameOp(st.adjOp, op) {
 		return nil, nil
