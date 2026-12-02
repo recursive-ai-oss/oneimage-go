@@ -98,6 +98,12 @@ func OpenContext(ctx context.Context, data []byte, opts ...DecodeOption) (*Sourc
 	if err != nil {
 		return nil, err
 	}
+	return newSource(c, f, info, data)
+}
+
+// newSource builds the Source for an opened file; data is nil when the format
+// is read through a ReaderAt.
+func newSource(c *decodeConfig, f Format, info Info, data []byte) (*Source, error) {
 	s := &Source{data: data, format: f, cfg: *c, orient: c.orient >= 0}
 	s.info = info
 	s.stored = info.Metadata.Orientation
@@ -148,12 +154,63 @@ func OpenReaderAt(r io.ReaderAt, size int64, opts ...DecodeOption) (*Source, err
 
 // OpenReaderAtContext is [OpenReaderAt] with the context of [OpenContext].
 func OpenReaderAtContext(ctx context.Context, r io.ReaderAt, size int64, opts ...DecodeOption) (*Source, error) {
+	if s, handled, err := openReaderAtDirect(ctx, r, size, opts); handled {
+		return s, err
+	}
 	s, err := OpenReaderContext(ctx, io.NewSectionReader(r, 0, size), opts...)
 	if err != nil {
 		return nil, err
 	}
 	s.ra, s.size = r, size
 	return s, nil
+}
+
+// openReaderAtDirect opens a Source on a ReaderAt without buffering the file
+// when the format's decoder reads one itself. handled is false when it does
+// not, and the caller buffers the file.
+func openReaderAtDirect(ctx context.Context, r io.ReaderAt, size int64, opts []DecodeOption) (s *Source, handled bool, err error) {
+	if size < 0 {
+		return nil, false, nil
+	}
+	c := newDecodeConfig(opts).withContext(ctx)
+	head := make([]byte, min(size, SniffLength))
+	if n, err := r.ReadAt(head, 0); n < len(head) {
+		if err == nil || err == io.EOF {
+			err = io.ErrUnexpectedEOF
+		}
+		return nil, true, err
+	}
+	f, err := c.pick(head)
+	if err != nil {
+		return nil, false, nil
+	}
+	rad, ok := f.Decoder.(ReaderAtDecoder)
+	if !ok {
+		return nil, false, nil
+	}
+	if err := c.cancelled(); err != nil {
+		return nil, true, err
+	}
+	if size > c.req.Limits.MaxInputBytes {
+		return nil, true, &LimitError{Format: f.Name, Limit: "input bytes", Value: size, Max: c.req.Limits.MaxInputBytes}
+	}
+	info, err := rad.IdentifyReaderAt(r, size, c.req.Limits)
+	if err == nil {
+		if info.Format == "" {
+			info.Format = f.Name
+		}
+		info, err = normalizeInfo(info, c.req.Limits)
+	}
+	if err != nil {
+		return nil, true, err
+	}
+	c.format, c.ra, c.raSize = f.Name, r, size
+	s, err = newSource(c, f, info, nil)
+	if err != nil {
+		return nil, true, err
+	}
+	s.ra, s.size = r, size
+	return s, true, nil
 }
 
 // bytes returns the compressed file, reading it again from the ReaderAt a
@@ -224,9 +281,12 @@ func (s *Source) decodeUpTo(n int) error {
 	if n >= s.info.Frames {
 		c.req.FrameLimit = 0
 	}
-	data, err := s.bytes()
-	if err != nil {
-		return err
+	var data []byte
+	if c.ra == nil {
+		var err error
+		if data, err = s.bytes(); err != nil {
+			return err
+		}
 	}
 	img, err := decodeBytes(data, &c)
 	if err != nil {
@@ -345,9 +405,12 @@ func (s *Source) Region(i int, r image.Rectangle) (*Pixmap, error) {
 		c := s.cfg
 		c.req.FrameLimit = i + 1
 		c.req.Region = r
-		data, err := s.bytes()
-		if err != nil {
-			return nil, err
+		var data []byte
+		if c.ra == nil {
+			var err error
+			if data, err = s.bytes(); err != nil {
+				return nil, err
+			}
 		}
 		img, err := decodeBytes(data, &c)
 		if err != nil {

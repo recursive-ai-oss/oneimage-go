@@ -153,6 +153,7 @@ func init() {
 		Sniff:      tiffSniff,
 		Decoder:    tiffDecoder{},
 		Encoder:    tiffEncoder{},
+		NewOptions: func() any { return new(TIFFOptions) },
 	})
 }
 
@@ -177,5 +178,5 @@ func EncodeTIFF(w io.Writer, img image.Image, opts *TIFFOptions) error {
 	if img == nil {
 		return fmt.Errorf("%w: no image to encode", ErrOperation)
 	}
-	return tiffEncoder{}.Encode(w, NewImage(img), opts)
+	return tiffEncoder{}.Encode(w, NewImage(img), opts, nil)
 }

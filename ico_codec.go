@@ -18,8 +18,9 @@ func init() {
 		Sniff: func(head []byte) bool {
 			return bytes.HasPrefix(head, []byte{0, 0, 1, 0}) || bytes.HasPrefix(head, []byte{0, 0, 2, 0})
 		},
-		Decoder: icoDecoder{},
-		Encoder: icoEncoder{},
+		Decoder:    icoDecoder{},
+		Encoder:    icoEncoder{},
+		NewOptions: func() any { return new(ICOOptions) },
 	})
 }
 
@@ -194,7 +195,7 @@ func EncodeICO(w io.Writer, img image.Image, opts *ICOOptions) error {
 	return Encode(w, img, icoName, opts)
 }
 
-func (icoEncoder) Encode(w io.Writer, img *Image, opts any) error {
+func (icoEncoder) Encode(w io.Writer, img *Image, opts any, _ *EncodeRequest) error {
 	var o ICOOptions
 	switch v := opts.(type) {
 	case nil:
@@ -234,7 +235,7 @@ func (icoEncoder) Encode(w io.Writer, img *Image, opts any) error {
 		if max(fw, fh) >= o.PNGThreshold {
 			pm := &Pixmap{Rect: image.Rect(0, 0, fw, fh), Format: NRGBA8, Stride: 4 * fw, Pix8: pix}
 			var buf bytes.Buffer
-			if err := (pngEncoder{}).Encode(&buf, NewImage(pm), nil); err != nil {
+			if err := (pngEncoder{}).Encode(&buf, NewImage(pm), nil, nil); err != nil {
 				return err
 			}
 			e = buf.Bytes()

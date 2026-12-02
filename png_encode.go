@@ -101,7 +101,7 @@ func EncodePNG(w io.Writer, img image.Image, opts *PNGOptions) error {
 	return Encode(w, img, pngName, opts)
 }
 
-func (pngEncoder) Encode(w io.Writer, img *Image, opts any) error {
+func (pngEncoder) Encode(w io.Writer, img *Image, opts any, _ *EncodeRequest) error {
 	var o PNGOptions
 	switch v := opts.(type) {
 	case nil:

@@ -35,8 +35,9 @@ func init() {
 		Sniff: func(head []byte) bool {
 			return len(head) >= 12 && bytes.Equal(head[:4], []byte("RIFF")) && bytes.Equal(head[8:12], []byte("WEBP"))
 		},
-		Decoder: webpDecoder{},
-		Encoder: webpEncoder{},
+		Decoder:    webpDecoder{},
+		Encoder:    webpEncoder{},
+		NewOptions: func() any { return new(WebPOptions) },
 	})
 }
 

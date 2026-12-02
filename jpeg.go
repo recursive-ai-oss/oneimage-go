@@ -128,8 +128,9 @@ func init() {
 		Sniff: func(head []byte) bool {
 			return len(head) >= 3 && head[0] == 0xFF && head[1] == 0xD8 && head[2] == 0xFF
 		},
-		Decoder: jpegDecoder{},
-		Encoder: jpegEncoder{},
+		Decoder:    jpegDecoder{},
+		Encoder:    jpegEncoder{},
+		NewOptions: func() any { return new(JPEGOptions) },
 	})
 }
 

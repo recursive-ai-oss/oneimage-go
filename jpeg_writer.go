@@ -126,7 +126,7 @@ func (j *JPEGWriter) flush() error {
 	band := j.pending.SubImage(image.Rect(0, 0, j.width, j.filled)).(*Pixmap)
 	img := &Image{Frames: []Frame{{Image: band}}, Metadata: j.meta}
 	var buf bytes.Buffer
-	if err := (jpegEncoder{}).Encode(&buf, img, &j.opts); err != nil {
+	if err := (jpegEncoder{}).Encode(&buf, img, &j.opts, nil); err != nil {
 		return err
 	}
 	data := buf.Bytes()

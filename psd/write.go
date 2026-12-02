@@ -43,7 +43,7 @@ type EncodeOptions struct {
 
 type encoder struct{}
 
-func (encoder) Encode(w io.Writer, img *oneimage.Image, opts any) error {
+func (encoder) Encode(w io.Writer, img *oneimage.Image, opts any, _ *oneimage.EncodeRequest) error {
 	var o EncodeOptions
 	switch v := opts.(type) {
 	case nil:

@@ -91,7 +91,7 @@ type webpFrameData struct {
 
 const webpMaxDim = 1 << 14
 
-func (webpEncoder) Encode(w io.Writer, img *Image, opts any) error {
+func (webpEncoder) Encode(w io.Writer, img *Image, opts any, _ *EncodeRequest) error {
 	var o WebPOptions
 	switch v := opts.(type) {
 	case nil:

@@ -640,15 +640,11 @@ type plugEncoder struct {
 	lim     Limits
 }
 
-func (e *plugEncoder) PixelFormats() []PixelFormat { return e.formats }
-func (e *plugEncoder) SingleFrame() bool           { return e.single }
-func (e *plugEncoder) Encode(w io.Writer, img *Image, opts any) error {
-	e.got = img
-	return nil
+func (e *plugEncoder) EncoderInfo() EncoderInfo {
+	return EncoderInfo{SingleFrame: e.single, PixelFormats: e.formats}
 }
-func (e *plugEncoder) EncodeLimited(w io.Writer, img *Image, opts any, req *EncodeRequest) error {
-	lim := req.Limits
-	e.got, e.lim = img, lim
+func (e *plugEncoder) Encode(w io.Writer, img *Image, opts any, req *EncodeRequest) error {
+	e.got, e.lim = img, req.Limits
 	return nil
 }
 

@@ -17,6 +17,7 @@ func init() {
 		Sniff:      func(head []byte) bool { return bytes.HasPrefix(head, []byte("BM")) },
 		Decoder:    bmpDecoder{},
 		Encoder:    bmpEncoder{},
+		NewOptions: func() any { return new(BMPOptions) },
 	})
 }
 
