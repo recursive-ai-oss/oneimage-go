@@ -167,7 +167,9 @@ func cachedTransform(src, dst *Profile, c colorConfig) (*icc.Transform, error) {
 // result has dst's colour model (gray, RGB, CMYK or Lab), p's sample type
 // (Lab always Float32) and p's alpha mode; the alpha channel is carried
 // through untouched and premultiplied colour is unpremultiplied around the
-// conversion. p's colour model must match src's.
+// conversion. p's colour model must match src's. [Image.ConvertColor] takes
+// the same arguments for every frame of an image, and [NewColorTransform]
+// resolves the profiles once for many pixmaps.
 func (p *Pixmap) ConvertColor(src, dst *Profile, opts ...ColorOption) (*Pixmap, error) {
 	if src == nil {
 		src = DefaultProfile(p.Format.Model)
@@ -348,11 +350,17 @@ func (m *Image) AssignProfile(p *Profile) *Image {
 	return &c
 }
 
-// ConvertColor converts every frame from the image's profile (its embedded
-// one, else the default of the colour model) to dst and embeds dst in the
-// result. See [Pixmap.ConvertColor] for what changes.
-func (m *Image) ConvertColor(dst *Profile, opts ...ColorOption) (*Image, error) {
-	src, _ := m.Profile()
+// ConvertColor converts every frame from the colour space of src to that of
+// dst and embeds dst in the result: the same arguments as [Pixmap.ConvertColor].
+// A nil src means the image's own profile (its embedded one, else the default
+// of the colour model); a src of another colour model than a frame's is
+// replaced by that model's default. See [Pixmap.ConvertColor] for what
+// changes. [NewColorTransform] and [ColorTransform.Convert] are the same
+// conversion with the profiles resolved once, for many images.
+func (m *Image) ConvertColor(src, dst *Profile, opts ...ColorOption) (*Image, error) {
+	if src == nil {
+		src, _ = m.Profile()
+	}
 	c := *m
 	c.Frames = make([]Frame, len(m.Frames))
 	var t *ColorTransform
@@ -385,7 +393,7 @@ func (m *Image) ConvertColor(dst *Profile, opts ...ColorOption) (*Image, error) 
 // compensation on) and embeds the compact sRGB profile. It is the happy path
 // for getting predictable colours out of any input.
 func ToSRGB(m *Image) (*Image, error) {
-	r, err := m.ConvertColor(SRGB())
+	r, err := m.ConvertColor(nil, SRGB())
 	if err != nil {
 		return nil, err
 	}
