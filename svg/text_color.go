@@ -630,7 +630,7 @@ func (r *renderer) drawCOLRGlyph(c *rctx, g *colourGlyph) error {
 	} else {
 		place = g.frame.mul(translate(x0, y0)).mul(scaleM(1/scale, 1/scale))
 	}
-	opts := &text.Options{Font: f2, Origin: text.Point{X: ox, Y: oy}, Kerning: text.KerningNone}
+	opts := &text.Options{Font: f2, Origin: oneimage.Vec2{X: ox, Y: oy}, Kerning: text.KerningNone}
 	met, err := text.Measure(g.str, &text.Options{Font: f2})
 	if err != nil || len(met.Lines) == 0 {
 		return nil

@@ -63,7 +63,7 @@ func TestColourV0Palettes(t *testing.T) {
 			idx = 9
 		}
 		p := canvas(t, 200, 150)
-		o := &Options{Font: f, Origin: Point{10, 10}, Palette: idx}
+		o := &Options{Font: f, Origin: oneimage.Vec2{X: 10, Y: 10}, Palette: idx}
 		if err := Draw(p, "A", o, oneimage.SolidBrush(black), nil); err != nil {
 			t.Fatal(err)
 		}
@@ -76,7 +76,7 @@ func TestColourV0Palettes(t *testing.T) {
 	}
 	// Colour off: every glyph is its plain outline in the brush colour.
 	p := canvas(t, 200, 150)
-	o := &Options{Font: f, Origin: Point{10, 10}, ColorFonts: ColorFontsNone}
+	o := &Options{Font: f, Origin: oneimage.Vec2{X: 10, Y: 10}, ColorFonts: ColorFontsNone}
 	if err := Draw(p, "A", o, oneimage.SolidBrush(black), nil); err != nil {
 		t.Fatal(err)
 	}
@@ -85,7 +85,7 @@ func TestColourV0Palettes(t *testing.T) {
 	}
 	// No brush: the foreground layer draws nothing, the coloured one stays.
 	p = canvas(t, 200, 150)
-	if err := Draw(p, "A", &Options{Font: f, Origin: Point{10, 10}}, nil, nil); err != nil {
+	if err := Draw(p, "A", &Options{Font: f, Origin: oneimage.Vec2{X: 10, Y: 10}}, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	if got := pixel(p, 60, 35); !near(got, [3]uint8{255, 0, 0}, 1) {
@@ -99,7 +99,7 @@ func TestColourV0Palettes(t *testing.T) {
 func TestColourV1(t *testing.T) {
 	f := loadTestFont(t, fontColor1, 100)
 	p := canvas(t, 200, 150)
-	if err := Draw(p, "A", &Options{Font: f, Origin: Point{10, 10}}, oneimage.SolidBrush(black), nil); err != nil {
+	if err := Draw(p, "A", &Options{Font: f, Origin: oneimage.Vec2{X: 10, Y: 10}}, oneimage.SolidBrush(black), nil); err != nil {
 		t.Fatal(err)
 	}
 	if got := pixel(p, 60, 60); !near(got, [3]uint8{255, 0, 0}, 1) {
@@ -107,7 +107,7 @@ func TestColourV1(t *testing.T) {
 	}
 	// The gradient glyph blends its two stops (straight interpolation).
 	p = canvas(t, 200, 150)
-	if err := Draw(p, "B", &Options{Font: f, Origin: Point{10.5, 10}}, oneimage.SolidBrush(black), nil); err != nil {
+	if err := Draw(p, "B", &Options{Font: f, Origin: oneimage.Vec2{10.5, 10}}, oneimage.SolidBrush(black), nil); err != nil {
 		t.Fatal(err)
 	}
 	if got := pixel(p, 60, 55); !near(got, [3]uint8{128, 100, 0}, 2) {
@@ -116,7 +116,7 @@ func TestColourV1(t *testing.T) {
 	// The big test font paints several colours in one glyph.
 	g := loadTestFont(t, fontColrV1, 100)
 	p = canvas(t, 200, 150)
-	if err := Draw(p, "\U000F0100", &Options{Font: g, Origin: Point{10, 10}}, oneimage.SolidBrush(black), nil); err != nil {
+	if err := Draw(p, "\U000F0100", &Options{Font: g, Origin: oneimage.Vec2{X: 10, Y: 10}}, oneimage.SolidBrush(black), nil); err != nil {
 		t.Fatal(err)
 	}
 	seen := map[[3]uint8]bool{}
@@ -295,7 +295,7 @@ func TestRunPenKeepsCallBrush(t *testing.T) {
 	f := loadTestFont(t, fontBox, 40)
 	pen := oneimage.SolidPen(color.NRGBA{255, 0, 0, 255}, 4)
 	p := canvas(t, 120, 80)
-	o := &Options{Font: f, Origin: Point{10, 10}, Runs: []Run{{Start: 0, End: 2, Pen: &pen}}}
+	o := &Options{Font: f, Origin: oneimage.Vec2{X: 10, Y: 10}, Runs: []Run{{Start: 0, End: 2, Pen: &pen}}}
 	if err := Draw(p, "AB", o, oneimage.SolidBrush(black), nil); err != nil {
 		t.Fatal(err)
 	}

@@ -69,7 +69,7 @@ func MeasureAdvance(text string, o *Options) (Size, error) {
 }
 
 // MeasureBounds is Measure(...).Bounds.
-func MeasureBounds(text string, o *Options) (Rect, error) {
+func MeasureBounds(text string, o *Options) (Box, error) {
 	m, err := Measure(text, o)
 	return m.Bounds, err
 }
@@ -144,9 +144,9 @@ func (l *layout) metrics() Metrics {
 		}
 	}
 	if ink.ok {
-		m.Bounds = Rect{ink.x0, ink.y0, ink.x1 - ink.x0, ink.y1 - ink.y0}
+		m.Bounds = Box{ink.x0, ink.y0, ink.x1 - ink.x0, ink.y1 - ink.y0}
 	} else {
-		m.Bounds = Rect{X: l.bx, Y: l.by}
+		m.Bounds = Box{X: l.bx, Y: l.by}
 	}
 	return m
 }
@@ -162,12 +162,12 @@ func (l *layout) characterBounds() []CharacterBox {
 			}
 			cb := CharacterBox{Index: c.start, CodePoint: c.r, Line: li}
 			if l.vertical {
-				cb.Bounds = Rect{ln.top, c.y, ln.pitch, c.advY}
+				cb.Bounds = Box{ln.top, c.y, ln.pitch, c.advY}
 			} else {
-				cb.Bounds = Rect{c.x, ln.top, c.advX, ln.pitch}
+				cb.Bounds = Box{c.x, ln.top, c.advX, ln.pitch}
 			}
 			if ink := l.cellInk(c); ink.ok {
-				cb.Ink = Rect{ink.x0, ink.y0, ink.x1 - ink.x0, ink.y1 - ink.y0}
+				cb.Ink = Box{ink.x0, ink.y0, ink.x1 - ink.x0, ink.y1 - ink.y0}
 			}
 			out = append(out, cb)
 		}

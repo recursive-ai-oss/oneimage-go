@@ -54,7 +54,7 @@ func BenchmarkWrap24k(b *testing.B) {
 // BenchmarkDrawParagraph draws about 600 characters on a 640x400 image.
 func BenchmarkDrawParagraph(b *testing.B) {
 	f := loadTestFont(b, benchFont, 16)
-	o := &Options{Font: f, WrappingLength: 600, Origin: Point{20, 20}}
+	o := &Options{Font: f, WrappingLength: 600, Origin: oneimage.Vec2{X: 20, Y: 20}}
 	s := benchText(600)
 	img := oneimage.NewPixmap(image.Rect(0, 0, 640, 400), oneimage.NRGBA8)
 	br := oneimage.SolidBrush(color.NRGBA{0, 0, 0, 255})
@@ -68,7 +68,7 @@ func BenchmarkDrawParagraph(b *testing.B) {
 
 func BenchmarkDrawParagraphHinted(b *testing.B) {
 	f := loadTestFont(b, "testdata/fonts/noto/NotoSans-Hinted-Subset.ttf", 13)
-	o := &Options{Font: f, WrappingLength: 600, Origin: Point{20, 20}, Hinting: HintingStandard}
+	o := &Options{Font: f, WrappingLength: 600, Origin: oneimage.Vec2{X: 20, Y: 20}, Hinting: HintingStandard}
 	s := benchText(600)
 	img := oneimage.NewPixmap(image.Rect(0, 0, 640, 400), oneimage.NRGBA8)
 	br := oneimage.SolidBrush(color.NRGBA{0, 0, 0, 255})
@@ -82,7 +82,7 @@ func BenchmarkDrawParagraphHinted(b *testing.B) {
 
 func BenchmarkColourGlyph(b *testing.B) {
 	f := loadTestFont(b, fontColrV1, 64)
-	o := &Options{Font: f, Origin: Point{10, 10}}
+	o := &Options{Font: f, Origin: oneimage.Vec2{X: 10, Y: 10}}
 	img := oneimage.NewPixmap(image.Rect(0, 0, 200, 150), oneimage.NRGBA8)
 	br := oneimage.SolidBrush(color.NRGBA{0, 0, 0, 255})
 	b.ReportAllocs()

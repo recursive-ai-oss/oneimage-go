@@ -65,7 +65,7 @@ func ExampleDraw() {
 	if err := img.ClearColor(color.NRGBA{255, 255, 255, 255}); err != nil {
 		log.Fatal(err)
 	}
-	err := text.Draw(img, "AB", &text.Options{Font: font, Origin: text.Point{X: 10, Y: 10}},
+	err := text.Draw(img, "AB", &text.Options{Font: font, Origin: oneimage.Vec2{X: 10, Y: 10}},
 		oneimage.SolidBrush(color.NRGBA{0, 0, 128, 255}), nil)
 	if err != nil {
 		log.Fatal(err)
