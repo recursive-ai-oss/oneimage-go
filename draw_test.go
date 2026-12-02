@@ -216,17 +216,17 @@ func TestFillRulesAndAntialiasing(t *testing.T) {
 func TestBlendAndCompositionNames(t *testing.T) {
 	pm := NewPixmap(image.Rect(0, 0, 1, 1), RGBA8)
 	pm.FillColor(color.NRGBA{128, 128, 128, 255})
-	if err := pm.FillColor(color.NRGBA{255, 0, 0, 255}, WithBlendMode("multiply")); err != nil {
+	if err := pm.FillColor(color.NRGBA{255, 0, 0, 255}, WithDrawBlend(BlendMultiply)); err != nil {
 		t.Fatal(err)
 	}
 	if pm.Pix8[0] != 128 || pm.Pix8[1] != 0 {
 		t.Errorf("multiply gave %v", pm.Pix8)
 	}
-	if err := pm.FillColor(drawTestBlue, WithBlendMode("no-such-mode")); !errors.Is(err, ErrOperation) {
+	if err := pm.FillColor(drawTestBlue, WithDrawBlend(BlendMode(200))); !errors.Is(err, ErrOperation) {
 		t.Errorf("unknown mode error = %v", err)
 	}
 	gray := NewPixmap(image.Rect(0, 0, 1, 1), Gray8)
-	if err := gray.FillColor(drawTestBlue, WithComposition("clear")); !errors.Is(err, ErrOperation) {
+	if err := gray.FillColor(drawTestBlue, WithDrawComposition(CompClear)); !errors.Is(err, ErrOperation) {
 		t.Errorf("clear on an opaque pixmap error = %v", err)
 	}
 }
@@ -234,7 +234,7 @@ func TestBlendAndCompositionNames(t *testing.T) {
 func TestLinearLightMidpoint(t *testing.T) {
 	pm := NewPixmap(image.Rect(0, 0, 1, 1), RGBA8)
 	pm.FillColor(color.NRGBA{0, 0, 0, 255})
-	if err := pm.FillColor(drawTestWhite, WithOpacity(0.5), WithLinearLight()); err != nil {
+	if err := pm.FillColor(drawTestWhite, WithDrawOpacity(0.5), WithLinearLight()); err != nil {
 		t.Fatal(err)
 	}
 	if v := pm.Pix8[0]; v < 186 || v > 190 {

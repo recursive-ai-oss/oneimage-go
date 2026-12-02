@@ -156,10 +156,10 @@ func ExampleRecolorBrush() {
 	// [0 255 0 255] [40 40 200 255]
 }
 
-func ExampleWithBlendMode() {
+func ExampleWithDrawBlend() {
 	pm := oneimage.NewPixmap(image.Rect(0, 0, 1, 1), oneimage.RGBA8)
 	pm.Set(0, 0, color.NRGBA{128, 128, 128, 255})
-	if err := pm.FillColor(color.NRGBA{255, 0, 0, 255}, oneimage.WithBlendMode("multiply")); err != nil {
+	if err := pm.FillColor(color.NRGBA{255, 0, 0, 255}, oneimage.WithDrawBlend(oneimage.BlendMultiply)); err != nil {
 		panic(err)
 	}
 	fmt.Println(pm.Pix8[0:4])
@@ -171,7 +171,7 @@ func ExampleWithLinearLight() {
 	pm := oneimage.NewPixmap(image.Rect(0, 0, 1, 1), oneimage.RGBA8)
 	pm.Set(0, 0, color.NRGBA{0, 0, 0, 255})
 	white := color.NRGBA{255, 255, 255, 255}
-	if err := pm.FillColor(white, oneimage.WithOpacity(0.5), oneimage.WithLinearLight()); err != nil {
+	if err := pm.FillColor(white, oneimage.WithDrawOpacity(0.5), oneimage.WithLinearLight()); err != nil {
 		panic(err)
 	}
 	fmt.Println(pm.Pix8[0] > 180) // half of linear light is sRGB 188, not 128
