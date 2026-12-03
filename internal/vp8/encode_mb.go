@@ -493,10 +493,17 @@ func (e *encoder) tryI4(mx, my int, mb *encMB, bound float32) candidate {
 		if e.opt.Effort < 5 && nmodes > i4Trials {
 			var sc [i4Trials]float32
 			np := 0
+			hs := newSatdSource(sp, ss, yw, o, ybps)
 			for mi := 0; mi < nmodes; mi++ {
 				m := order[mi]
-				predict4(m, yw, o, ybps)
-				v := q.lambda * (float32(satd4(sp, ss, yw[o:], ybps))*satdK/float32(q.y1[1]) + costs[m])
+				var sd int
+				if direct, ok := hs.cost(m); ok {
+					sd = direct
+				} else {
+					predict4(m, yw, o, ybps)
+					sd = satd4(sp, ss, yw[o:], ybps)
+				}
+				v := q.lambda * (float32(sd)*satdK/float32(q.y1[1]) + costs[m])
 				k := np
 				if np < i4Trials {
 					np++
@@ -677,3 +684,74 @@ func satd4(src []byte, sstride int, pred []byte, pstride int) int {
 }
 
 const satdK = 0.5
+
+// satdTransform is the 4x4 Hadamard transform satd4 applies to a residual,
+// of four values.
+func satdTransform(x0, x1, x2, x3 int) [4]int {
+	ab, ae, cb, ce := x0+x1, x0-x1, x2+x3, x2-x3
+	return [4]int{ab + cb, ab - cb, ae - ce, ae + ce}
+}
+
+// satdSource holds the transform of a source block once, so that the rank
+// score of the modes whose prediction is constant, or constant along rows or
+// columns, follows from the few transform coefficients the prediction
+// touches (the transform is linear). The scores are those satd4 gives.
+type satdSource struct {
+	h     [16]int // h[u*4+k]: vertical frequency u, horizontal k
+	total int
+	a     [5]int // above row incl. the above-right pixel
+	l     [4]int
+	p     int
+}
+
+func newSatdSource(src []byte, ss int, yw []byte, o, ystride int) (h satdSource) {
+	var t [4][4]int
+	for i := 0; i < 4; i++ {
+		r := src[i*ss : i*ss+4 : i*ss+4]
+		t[i] = satdTransform(int(r[0]), int(r[1]), int(r[2]), int(r[3]))
+	}
+	for k := 0; k < 4; k++ {
+		c := satdTransform(t[0][k], t[1][k], t[2][k], t[3][k])
+		for u := 0; u < 4; u++ {
+			h.h[u*4+k] = c[u]
+			h.total += iabs(c[u])
+		}
+	}
+	for i := range h.a {
+		h.a[i] = int(yw[o-ystride+i])
+	}
+	for i := range h.l {
+		h.l[i] = int(yw[o+i*ystride-1])
+	}
+	h.p = int(yw[o-ystride-1])
+	return
+}
+
+// cost returns the rank score of subblock mode m when it can be had without
+// predicting the block.
+func (h *satdSource) cost(m uint8) (int, bool) {
+	a, l, p := &h.a, &h.l, h.p
+	switch m {
+	case bDC:
+		v := (a[0] + a[1] + a[2] + a[3] + l[0] + l[1] + l[2] + l[3] + 4) >> 3
+		return h.total - iabs(h.h[0]) + iabs(h.h[0]-16*v), true
+	case bVE:
+		row := satdTransform(avg3i(p, a[0], a[1]), avg3i(a[0], a[1], a[2]), avg3i(a[1], a[2], a[3]), avg3i(a[2], a[3], a[4]))
+		s := h.total
+		for k := 0; k < 4; k++ {
+			s += iabs(h.h[k]-4*row[k]) - iabs(h.h[k])
+		}
+		return s, true
+	case bHE:
+		col := satdTransform(avg3i(p, l[0], l[1]), avg3i(l[0], l[1], l[2]), avg3i(l[1], l[2], l[3]), avg3i(l[2], l[3], l[3]))
+		s := h.total
+		for u := 0; u < 4; u++ {
+			s += iabs(h.h[4*u]-4*col[u]) - iabs(h.h[4*u])
+		}
+		return s, true
+	}
+	return 0, false
+}
+
+// avg3i is the three-tap average of the subblock predictors, on ints.
+func avg3i(x, y, z int) int { return (x + 2*y + z + 2) >> 2 }
