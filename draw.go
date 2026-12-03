@@ -403,7 +403,6 @@ func (j *drawJob) rowFast(y, x, n int, cov, pt []float32) {
 	}
 }
 
-
 func drawClamp01(v float32) float32 {
 	if !(v > 0) {
 		return 0
