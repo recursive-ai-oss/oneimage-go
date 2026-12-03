@@ -1,0 +1,492 @@
+package pdf
+
+import (
+	"errors"
+	"image"
+	"math"
+
+	"recursiveai.org/go/onepdf/device"
+
+	"recursiveai.org/go/oneimage"
+	"recursiveai.org/go/oneimage/internal/geom"
+	"recursiveai.org/go/oneimage/internal/raster"
+	"recursiveai.org/go/oneimage/internal/shape"
+)
+
+// surface is the raster a page is drawn on: 8-bit RGBA with straight alpha,
+// rows top to bottom, no padding.
+type surface struct {
+	w, h int
+	pix  []uint8
+}
+
+func newSurface(w, h int) *surface { return &surface{w: w, h: h, pix: make([]uint8, 4*w*h)} }
+
+// clipMask is the area the page's clips leave open: the pixels of box, each
+// with the coverage mask gives (0..255), or fully open when mask is nil.
+type clipMask struct {
+	box  image.Rectangle
+	mask []uint8 // box.Dx() * box.Dy() bytes, or nil
+}
+
+// maxClipMaskBytes bounds the memory of all the clip masks alive at once.
+const maxClipMaskBytes = 1 << 30
+
+// pageDevice draws the calls of the interpreter onto a surface. It is the
+// page device of the package: everything the interpreter resolved (fonts,
+// colour spaces, images) arrives as plain data, and the device only paints.
+//
+// A device draws one page and is not safe for concurrent use. Painting always
+// goes through d.surf, the paint helpers and the clip stack, so the groups,
+// patterns, text and annotation code in the device_*.go files share one
+// target: they swap d.surf for a group's own surface and push clips like the
+// path operators do.
+type pageDevice struct {
+	device.Base
+
+	cfg  *config
+	page device.Page
+
+	// post maps the interpreter's output space to the pixels of the frame;
+	// the identity unless the page is stretched to a requested size.
+	post geom.Matrix
+
+	fw, fh int      // size of the frame in pixels, fixed before the page is drawn
+	w, h   int      // the same, as the page was set up (BeginPage)
+	surf   *surface // current paint target
+	base   *surface // the page's own surface (surf is a group's while one is open)
+
+	clips     []clipMask
+	maskBytes int64
+
+	err error // first fatal error (a limit); painting stops once set
+
+	sc   shape.Scratch
+	cov  []float32
+	rowb []float32
+
+	colours *colourCache
+	pics    *pictureCache
+
+	// nesting is the number of groups, soft masks and pattern cells open at
+	// once, checked against Limits.MaxNesting by enter.
+	nesting int
+
+	// decodedPixels counts the image pixels drawn on this page, against
+	// Limits.MaxDecodedImagePixels.
+	decodedPixels int64
+	decoded       map[*device.Image]struct{}
+
+	g groupState
+}
+
+func newPageDevice(cfg *config, colours *colourCache, pics *pictureCache) *pageDevice {
+	return &pageDevice{cfg: cfg, post: geom.Identity, colours: colours, pics: pics}
+}
+
+// fail records the first fatal error; later painting is skipped.
+func (d *pageDevice) fail(err error) {
+	if d.err == nil {
+		d.err = err
+	}
+}
+
+func limitErr(what string, value, max int64) error {
+	return &oneimage.LimitError{Format: "pdf", Limit: what, Value: value, Max: max}
+}
+
+// enter counts one more open group, soft mask or pattern cell and reports
+// false (after recording the limit error) when that is past the nesting
+// limit. Every successful enter is paired with a leave.
+func (d *pageDevice) enter() bool {
+	if lim := d.cfg.limits.MaxNesting; lim > 0 && d.nesting >= lim {
+		d.fail(limitErr("nesting depth of groups, soft masks and patterns", int64(d.nesting+1), int64(lim)))
+		return false
+	}
+	d.nesting++
+	return true
+}
+
+func (d *pageDevice) leave() { d.nesting-- }
+
+// BeginPage allocates the page's surface and puts the background on it.
+func (d *pageDevice) BeginPage(p *device.Page) {
+	d.page = *p
+	d.w, d.h = d.fw, d.fh
+	if d.w <= 0 || d.h <= 0 {
+		d.w, d.h = roundSide(p.Width), roundSide(p.Height)
+	}
+	d.base = newSurface(d.w, d.h)
+	d.surf = d.base
+	bg := d.cfg.background
+	if bg.A != 0 || bg.R != 0 || bg.G != 0 || bg.B != 0 {
+		pix := d.base.pix
+		for i := 0; i+3 < len(pix); i += 4 {
+			pix[i], pix[i+1], pix[i+2], pix[i+3] = bg.R, bg.G, bg.B, bg.A
+		}
+	}
+	d.clips = append(d.clips[:0], clipMask{box: image.Rect(0, 0, d.w, d.h)})
+}
+
+// roundSide is a side in pixels: the nearest whole number, at least 1.
+func roundSide(v float64) int {
+	if !(v >= 1) {
+		return 1
+	}
+	if v > 1<<24 {
+		return 1 << 24
+	}
+	return int(math.Floor(v + 0.5))
+}
+
+// topClip is the clip in force.
+func (d *pageDevice) topClip() *clipMask { return &d.clips[len(d.clips)-1] }
+
+// matrix is the transform from a call's user space to frame pixels.
+func (d *pageDevice) matrix(m device.Matrix) geom.Matrix {
+	g := geom.Matrix{m.A, m.B, m.C, m.D, m.E, m.F}
+	if d.post == geom.Identity {
+		return g
+	}
+	return g.Mul(d.post)
+}
+
+// geomPath converts a path of the interpreter to the engine's. A path with
+// a non-finite coordinate is reported false: it draws nothing.
+func geomPath(p *device.Path) (geom.Path, bool) {
+	g := geom.Path{Verbs: make([]geom.Verb, 0, len(p.Verbs)), Pts: make([]float64, 0, 2*len(p.Points))}
+	i := 0
+	for _, v := range p.Verbs {
+		n := v.Points()
+		if i+n > len(p.Points) {
+			break
+		}
+		switch v {
+		case device.VerbMove:
+			g.Verbs = append(g.Verbs, geom.MoveTo)
+		case device.VerbLine:
+			g.Verbs = append(g.Verbs, geom.LineTo)
+		case device.VerbCubic:
+			g.Verbs = append(g.Verbs, geom.CubicTo)
+		case device.VerbClose:
+			g.Verbs = append(g.Verbs, geom.Close)
+		}
+		for _, q := range p.Points[i : i+n] {
+			if math.IsNaN(q.X) || math.IsInf(q.X, 0) || math.IsNaN(q.Y) || math.IsInf(q.Y, 0) {
+				return geom.Path{}, false
+			}
+			g.Pts = append(g.Pts, q.X, q.Y)
+		}
+		i += n
+	}
+	return g, true
+}
+
+func rasterRule(r device.FillRule) raster.Rule {
+	if r == device.EvenOdd {
+		return raster.EvenOdd
+	}
+	return raster.NonZero
+}
+
+// flatTolerance is the flattening tolerance in pixels.
+const flatTolerance = 0.1
+
+// bandRows is how many rows one coverage band holds for a canvas w wide: about
+// a quarter of a million coverage values.
+func bandRows(w int) int { return max(1, min(256, (1<<18)/max(w, 1))) }
+
+// forCoverage rasterises fl (frame pixels) and hands fn the coverage of every
+// row it touches, cut to the clip in force when useClip is set. fn gets the
+// row y, the first column x0 and the coverage of the columns from x0 on; it
+// may change the slice, which is reused afterwards.
+func (d *pageDevice) forCoverage(fl *geom.Flat, rule raster.Rule, useClip bool, fn func(y, x0 int, cov []float32)) {
+	if d.err != nil || len(fl.Figs) == 0 {
+		return
+	}
+	box := image.Rect(0, 0, d.w, d.h)
+	var mask []uint8
+	if useClip {
+		c := d.topClip()
+		box, mask = c.box, c.mask
+	}
+	if box.Empty() {
+		return
+	}
+	r, err := raster.New(fl, d.w, d.h, bandRows(d.w), rule, true)
+	if err != nil {
+		if errors.Is(err, raster.ErrTooLarge) {
+			d.fail(limitErr("edges of one shape", 0, raster.MaxEdges))
+		}
+		return
+	}
+	defer r.Release()
+	if r.Empty() {
+		return
+	}
+	nw := r.X1 - r.X0
+	need := r.BH * nw
+	if cap(d.cov) < need {
+		d.cov = make([]float32, need)
+	}
+	buf := d.cov[:need]
+	bw := box.Dx()
+	first, end := r.Bands()
+	for b := first; b < end; b++ {
+		y0, y1 := r.Rows(b, buf)
+		lo, hi := max(r.X0, box.Min.X), min(r.X1, box.Max.X)
+		if lo >= hi {
+			continue
+		}
+		for y := max(y0, box.Min.Y); y < min(y1, box.Max.Y); y++ {
+			row := buf[(y-y0)*nw+(lo-r.X0) : (y-y0)*nw+(hi-r.X0)]
+			if mask != nil {
+				m := mask[(y-box.Min.Y)*bw+(lo-box.Min.X):]
+				m = m[:len(row)]
+				for i, v := range m {
+					row[i] *= float32(v) * (1.0 / 255)
+				}
+			}
+			fn(y, lo, row)
+		}
+	}
+}
+
+// paint is what a shape is filled with.
+type paint struct {
+	// cs holds the colour (red, green, blue in 0..1) and alpha its constant
+	// opacity (ca or CA).
+	cs    [4]float32
+	alpha float32
+	// src, when set, gives the colour of every pixel (shading and tiling
+	// patterns) and cs is unused.
+	src rowSource
+	// blend is the blend mode and mask the soft mask of the graphics state;
+	// the group code applies them (device_group.go).
+	blend device.BlendMode
+	mask  *device.SoftMask
+}
+
+// rowSource gives the colour of a run of pixels as straight-alpha RGBA
+// floats, four per pixel, for the row y from column x0.
+type rowSource interface {
+	fillRow(y, x0 int, dst []float32)
+}
+
+// simple reports whether the paint is a plain source-over of one colour or
+// a row source, with nothing from the group machinery to apply.
+func (p *paint) simple() bool { return p.blend == device.BlendNormal && p.mask == nil }
+
+// compositeRow lays the paint over row y from column x0 with the coverage
+// cov: the one place pixels of a shape reach the surface.
+func (d *pageDevice) compositeRow(y, x0 int, cov []float32, p *paint) {
+	if !p.simple() {
+		d.compositeAdvanced(y, x0, cov, p)
+		return
+	}
+	d.compositeSimple(d.surf, y, x0, cov, p)
+}
+
+func (d *pageDevice) compositeSimple(s *surface, y, x0 int, cov []float32, p *paint) {
+	n := len(cov)
+	row := s.pix[(y*s.w+x0)*4 : (y*s.w+x0+n)*4]
+	if p.src == nil {
+		shape.SolidRow(row, cov, &p.cs, p.alpha)
+		return
+	}
+	buf := d.rowBuf(4 * n)
+	p.src.fillRow(y, x0, buf)
+	for i, c := range cov {
+		if c <= 0 {
+			continue
+		}
+		cs := [4]float32{buf[4*i], buf[4*i+1], buf[4*i+2], 0}
+		shape.BlendPixel8(row[4*i:4*i+4:4*i+4], &cs, buf[4*i+3]*p.alpha, c)
+	}
+}
+
+func (d *pageDevice) rowBuf(n int) []float32 {
+	if cap(d.rowb) < n {
+		d.rowb = make([]float32, n)
+	}
+	return d.rowb[:n]
+}
+
+// fillFlat paints the area of fl with p, cut to the clip.
+func (d *pageDevice) fillFlat(fl *geom.Flat, rule raster.Rule, p *paint) {
+	d.forCoverage(fl, rule, true, func(y, x0 int, cov []float32) { d.compositeRow(y, x0, cov, p) })
+}
+
+// FillPath fills path with the fill colour of st.
+func (d *pageDevice) FillPath(path *device.Path, rule device.FillRule, st *device.State) {
+	if d.err != nil {
+		return
+	}
+	p := d.paintFor(st.Fill, st.FillAlpha, st)
+	if p == nil {
+		return
+	}
+	g, ok := geomPath(path)
+	if !ok {
+		return
+	}
+	fl, err := shape.FillFlat(g, d.matrix(st.CTM), flatTolerance, d.w, d.h, &d.sc)
+	if err != nil {
+		return
+	}
+	d.fillFlat(&fl, rasterRule(rule), p)
+}
+
+// StrokePath strokes path with the stroke colour and line parameters of st.
+func (d *pageDevice) StrokePath(path *device.Path, st *device.State) {
+	if d.err != nil {
+		return
+	}
+	p := d.paintFor(st.Stroke, st.StrokeAlpha, st)
+	if p == nil {
+		return
+	}
+	g, ok := geomPath(path)
+	if !ok {
+		return
+	}
+	m := d.matrix(st.CTM)
+	scale := m.MaxScale()
+	if !(scale > 0) || math.IsInf(scale, 0) {
+		return // the whole path collapses to a point
+	}
+	fl, err := shape.StrokeFlat(g, strokeStyle(st, scale), m, flatTolerance, d.w, d.h, 1, &d.sc)
+	if err != nil {
+		return
+	}
+	d.fillFlat(&fl, raster.NonZero, p)
+}
+
+// strokeStyle maps the line parameters of the graphics state. A width of 0
+// is the thinnest line the device can draw (ISO 32000-2 8.4.3.2): one pixel.
+func strokeStyle(st *device.State, scale float64) geom.Style {
+	s := geom.Style{Width: st.LineWidth, MiterLimit: st.MiterLimit}
+	if !(s.Width > 0) {
+		s.Width = 1 / scale
+	}
+	switch st.Join {
+	case device.RoundJoin:
+		s.Join = geom.JoinRound
+	case device.BevelJoin:
+		s.Join = geom.JoinBevel
+	}
+	switch st.Cap {
+	case device.RoundCap:
+		s.Cap = geom.CapRound
+	case device.ProjectingCap:
+		s.Cap = geom.CapSquare
+	}
+	if !(s.MiterLimit >= 1) {
+		s.MiterLimit = 10
+	}
+	if dash := st.Dash; len(dash) > 0 {
+		sum, ok := 0.0, true
+		for _, v := range dash {
+			if !(v >= 0) || math.IsInf(v, 0) {
+				ok = false
+			}
+			sum += v
+		}
+		// A dash array of only zeros, or with a negative entry, is not a
+		// pattern: the line is solid.
+		if ok && sum > 0 {
+			s.Dash = append([]float64(nil), dash...)
+			if len(s.Dash)%2 == 1 {
+				s.Dash = append(s.Dash, dash...) // an odd array repeats with on and off swapped (8.4.3.6)
+			}
+			s.DashOffset = st.DashPhase
+		}
+	}
+	return s
+}
+
+// Clip intersects the clip with path.
+func (d *pageDevice) Clip(path *device.Path, rule device.FillRule, st *device.State) {
+	if d.err != nil {
+		d.pushClip(*d.topClip())
+		return
+	}
+	g, ok := geomPath(path)
+	if !ok {
+		d.pushClip(*d.topClip())
+		return
+	}
+	fl, err := shape.FillFlat(g, d.matrix(st.CTM), flatTolerance, d.w, d.h, &d.sc)
+	if err != nil {
+		d.pushClip(*d.topClip())
+		return
+	}
+	d.pushClip(d.intersectClip(&fl, rasterRule(rule)))
+}
+
+// pushClip adds c to the clip stack, counting the limit on its depth.
+func (d *pageDevice) pushClip(c clipMask) {
+	if lim := d.cfg.limits.MaxClipDepth; lim > 0 && len(d.clips)-1 >= lim {
+		d.fail(limitErr("clip depth", int64(len(d.clips)), int64(lim)))
+	}
+	d.clips = append(d.clips, c)
+}
+
+// PopClip undoes the most recent clip.
+func (d *pageDevice) PopClip() {
+	if len(d.clips) > 1 {
+		t := d.clips[len(d.clips)-1]
+		// A mask the parent shares is not the clip's own memory.
+		if t.mask != nil && (len(d.clips) < 2 || !sameMask(t.mask, d.clips[len(d.clips)-2].mask)) {
+			d.maskBytes -= int64(len(t.mask))
+		}
+		d.clips = d.clips[:len(d.clips)-1]
+	}
+}
+
+func sameMask(a, b []uint8) bool { return len(a) > 0 && len(b) > 0 && &a[0] == &b[0] }
+
+// intersectClip returns the top clip narrowed to the area of fl.
+func (d *pageDevice) intersectClip(fl *geom.Flat, rule raster.Rule) clipMask {
+	parent := *d.topClip()
+	if parent.box.Empty() {
+		return parent
+	}
+	r, err := raster.New(fl, d.w, d.h, bandRows(d.w), rule, true)
+	if err != nil || r.Empty() {
+		if err == nil {
+			r.Release()
+		}
+		return clipMask{} // nothing is inside: everything is clipped away
+	}
+	box := parent.box.Intersect(image.Rect(r.X0, r.Y0, r.X1, r.Y1))
+	r.Release()
+	if box.Empty() {
+		return clipMask{}
+	}
+	if d.maskBytes+int64(box.Dx())*int64(box.Dy()) > maxClipMaskBytes {
+		d.fail(limitErr("memory of clip masks", d.maskBytes, maxClipMaskBytes))
+		return parent
+	}
+	mask := make([]uint8, box.Dx()*box.Dy())
+	bw := box.Dx()
+	// forCoverage applies the parent clip, so the mask is the intersection.
+	d.forCoverage(fl, rule, true, func(y, x0 int, cov []float32) {
+		m := mask[(y-box.Min.Y)*bw+(x0-box.Min.X):]
+		for i, c := range cov {
+			m[i] = uint8(c*255 + 0.5)
+		}
+	})
+	full := true
+	for _, v := range mask {
+		if v != 255 {
+			full = false
+			break
+		}
+	}
+	if full {
+		return clipMask{box: box}
+	}
+	d.maskBytes += int64(len(mask))
+	return clipMask{box: box, mask: mask}
+}

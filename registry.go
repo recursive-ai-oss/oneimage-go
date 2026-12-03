@@ -145,7 +145,7 @@ type Format struct {
 }
 
 // SniffLength is how many leading bytes Sniff functions are given.
-const SniffLength = 512
+const SniffLength = 1024
 
 var (
 	regMu   sync.RWMutex

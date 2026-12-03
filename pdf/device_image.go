@@ -1,0 +1,371 @@
+package pdf
+
+import (
+	"math"
+	"sync"
+
+	"recursiveai.org/go/onepdf/device"
+
+	"recursiveai.org/go/oneimage/internal/geom"
+	"recursiveai.org/go/oneimage/internal/raster"
+	"recursiveai.org/go/oneimage/internal/shape"
+)
+
+// picture is an image as drawn: 8-bit RGBA with straight alpha, finished
+// samples in sRGB with every mask applied.
+type picture struct {
+	w, h int
+	pix  []uint8
+}
+
+// pictureCache keeps finished pictures of one document while its pages are
+// drawn, within a pixel budget; past it the cache starts over.
+type pictureCache struct {
+	mu     sync.Mutex
+	m      map[*device.Image]*picture
+	pixels int64
+	budget int64 // 0: no bound
+}
+
+func newPictureCache(budget int64) *pictureCache {
+	return &pictureCache{m: map[*device.Image]*picture{}, budget: budget}
+}
+
+func (c *pictureCache) get(img *device.Image) *picture {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.m[img]
+}
+
+func (c *pictureCache) put(img *device.Image, p *picture) {
+	n := int64(p.w) * int64(p.h)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.budget > 0 && n > c.budget/2 {
+		return // too big to keep: built again when needed
+	}
+	if c.budget > 0 && c.pixels+n > c.budget {
+		clear(c.m)
+		c.pixels = 0
+	}
+	c.m[img] = p
+	c.pixels += n
+}
+
+// DrawImage paints an image into the unit square of the current matrix.
+func (d *pageDevice) DrawImage(img *device.Image, st *device.State) {
+	if d.err != nil || img.Width <= 0 || img.Height <= 0 {
+		return
+	}
+	pixels := int64(img.Width) * int64(img.Height)
+	if lim := d.cfg.limits.MaxImagePixels; lim > 0 && pixels > lim {
+		return // skipped without being read
+	}
+	switch img.Kind {
+	case device.ImageDecoded, device.ImageStencil:
+	default:
+		return // no decoder, an unusable dictionary or a limit: nothing is painted
+	}
+	if lim := d.cfg.limits.MaxDecodedImagePixels; lim > 0 {
+		// An image is decoded once however often the page draws it.
+		if _, seen := d.decoded[img]; !seen {
+			if d.decoded == nil {
+				d.decoded = map[*device.Image]struct{}{}
+			}
+			d.decoded[img] = struct{}{}
+			d.decodedPixels += pixels
+		}
+		if d.decodedPixels > lim {
+			d.fail(limitErr("image pixels decoded for one page", d.decodedPixels, lim))
+			return
+		}
+	}
+	m := d.matrix(st.CTM)
+	if !(math.Abs(m.Det()) > 0) {
+		return
+	}
+
+	var src rowSource
+	alpha := float32(clamp01(st.FillAlpha))
+	var w, h int
+	var pic *picture
+	var cov *coveragePlane
+	var inner *paint
+	if img.Kind == device.ImageStencil {
+		inner = d.paintFor(st.Fill, 1, st)
+		if inner == nil || len(img.Coverage) < img.Width*img.Height {
+			return
+		}
+		cov = &coveragePlane{w: img.Width, h: img.Height, pix: img.Coverage}
+		w, h = cov.w, cov.h
+	} else {
+		if pic = d.pics.get(img); pic == nil {
+			pic = d.buildPicture(img)
+			if pic == nil {
+				return
+			}
+			d.pics.put(img, pic)
+		}
+		w, h = pic.w, pic.h
+	}
+
+	// From pixels of the frame to samples of the image: the sample (i, j)
+	// is the unit square's x = i/w, y = 1 - j/h (row 0 is at the top).
+	p2d := geom.Matrix{1 / float64(w), 0, 0, -1 / float64(h), 0, 1}.Mul(m)
+	inv, ok := p2d.Invert()
+	if !ok {
+		return
+	}
+	// An image drawn much smaller than it is takes the average of the
+	// samples under a pixel: whole blocks are averaged first, then the
+	// remaining reduction is left to the bilinear sampling.
+	kx := int(math.Floor(math.Hypot(inv[0], inv[2]) + 1e-6))
+	ky := int(math.Floor(math.Hypot(inv[1], inv[3]) + 1e-6))
+	kx, ky = max(kx, 1), max(ky, 1)
+	shrinking := math.Hypot(inv[0], inv[2]) > 1.0001 || math.Hypot(inv[1], inv[3]) > 1.0001
+	if kx > 1 || ky > 1 {
+		if pic != nil {
+			pic = reducePicture(pic, kx, ky)
+		} else {
+			cov = reduceCoverage(cov, kx, ky)
+		}
+		inv = inv.Mul(geom.Matrix{1 / float64(kx), 0, 0, 1 / float64(ky), 0, 0})
+	}
+	smooth := img.Interpolate || shrinking
+
+	if pic != nil {
+		src = &pictureSource{pic: pic, inv: inv, smooth: smooth}
+	} else {
+		src = &stencilSource{cov: cov, inv: inv, smooth: smooth, paint: inner}
+	}
+
+	// The area is the image's unit square as the matrix places it.
+	var quad geom.Path
+	quad.Verbs = []geom.Verb{geom.MoveTo, geom.LineTo, geom.LineTo, geom.LineTo, geom.Close}
+	for _, c := range [4][2]float64{{0, 0}, {1, 0}, {1, 1}, {0, 1}} {
+		x, y := m.Apply(c[0], c[1])
+		quad.Pts = append(quad.Pts, x, y)
+	}
+	fl, err := shape.FillFlat(quad, geom.Identity, flatTolerance, d.w, d.h, &d.sc)
+	if err != nil {
+		return
+	}
+	p := &paint{alpha: alpha, src: src, blend: st.Blend, mask: st.SoftMask}
+	d.fillFlat(&fl, raster.NonZero, p)
+}
+
+// buildPicture converts the samples of a decoded image to sRGB and applies its
+// alpha plane. It is nil when the samples do not match the size.
+func (d *pageDevice) buildPicture(img *device.Image) *picture {
+	n := img.Width * img.Height
+	nc := img.Space.NumComps()
+	if nc < 1 || len(img.Samples) < n*nc {
+		return nil
+	}
+	w, h := img.Width, img.Height
+	rgb := d.colours.samplesToRGB(img.Space, img.Samples, w, h)
+	al := img.Alpha
+	if al != nil && (al.Width < 1 || al.Height < 1 || len(al.Pix) < al.Width*al.Height) {
+		al = nil
+	}
+	// The alpha plane may have its own size: the picture takes the larger
+	// of the two on each side and both are read by nearest sample.
+	pw, ph := w, h
+	if al != nil {
+		pw, ph = max(w, al.Width), max(h, al.Height)
+	}
+	pic := &picture{w: pw, h: ph, pix: make([]uint8, 4*pw*ph)}
+	for y := 0; y < ph; y++ {
+		sy := y * h / ph
+		ay := 0
+		if al != nil {
+			ay = y * al.Height / ph
+		}
+		for x := 0; x < pw; x++ {
+			sx := x * w / pw
+			o := 4 * (y*pw + x)
+			s := 3 * (sy*w + sx)
+			pic.pix[o], pic.pix[o+1], pic.pix[o+2] = rgb[s], rgb[s+1], rgb[s+2]
+			pic.pix[o+3] = 255
+			if al != nil {
+				pic.pix[o+3] = al.Pix[ay*al.Width+x*al.Width/pw]
+			}
+		}
+	}
+	return pic
+}
+
+// reducePicture averages blocks of kx by ky samples, weighting colours by
+// alpha so a transparent sample adds no colour.
+func reducePicture(p *picture, kx, ky int) *picture {
+	ow, oh := (p.w+kx-1)/kx, (p.h+ky-1)/ky
+	out := &picture{w: ow, h: oh, pix: make([]uint8, 4*ow*oh)}
+	for oy := 0; oy < oh; oy++ {
+		y0, y1 := oy*ky, min((oy+1)*ky, p.h)
+		for ox := 0; ox < ow; ox++ {
+			x0, x1 := ox*kx, min((ox+1)*kx, p.w)
+			var sr, sg, sb, sa uint64
+			for y := y0; y < y1; y++ {
+				row := p.pix[4*(y*p.w+x0) : 4*(y*p.w+x1)]
+				for i := 0; i < len(row); i += 4 {
+					a := uint64(row[i+3])
+					sr += uint64(row[i]) * a
+					sg += uint64(row[i+1]) * a
+					sb += uint64(row[i+2]) * a
+					sa += a
+				}
+			}
+			count := uint64((y1 - y0) * (x1 - x0))
+			o := 4 * (oy*ow + ox)
+			if sa > 0 {
+				out.pix[o] = uint8((sr + sa/2) / sa)
+				out.pix[o+1] = uint8((sg + sa/2) / sa)
+				out.pix[o+2] = uint8((sb + sa/2) / sa)
+			}
+			out.pix[o+3] = uint8((sa + count/2) / count)
+		}
+	}
+	return out
+}
+
+// coveragePlane is the stencil of an image mask: one byte of coverage a pixel.
+type coveragePlane struct {
+	w, h int
+	pix  []uint8
+}
+
+func reduceCoverage(c *coveragePlane, kx, ky int) *coveragePlane {
+	ow, oh := (c.w+kx-1)/kx, (c.h+ky-1)/ky
+	out := &coveragePlane{w: ow, h: oh, pix: make([]uint8, ow*oh)}
+	for oy := 0; oy < oh; oy++ {
+		y0, y1 := oy*ky, min((oy+1)*ky, c.h)
+		for ox := 0; ox < ow; ox++ {
+			x0, x1 := ox*kx, min((ox+1)*kx, c.w)
+			var s uint64
+			for y := y0; y < y1; y++ {
+				for _, v := range c.pix[y*c.w+x0 : y*c.w+x1] {
+					s += uint64(v)
+				}
+			}
+			count := uint64((y1 - y0) * (x1 - x0))
+			out.pix[oy*ow+ox] = uint8((s + count/2) / count)
+		}
+	}
+	return out
+}
+
+// pictureSource gives the colour of picture samples at the pixels of the frame.
+type pictureSource struct {
+	pic    *picture
+	inv    geom.Matrix // frame pixels to sample coordinates
+	smooth bool        // bilinear rather than nearest
+}
+
+func (s *pictureSource) fillRow(y, x0 int, dst []float32) {
+	p := s.pic
+	fy := float64(y) + 0.5
+	for i := 0; i < len(dst)/4; i++ {
+		sx, sy := s.inv.Apply(float64(x0+i)+0.5, fy)
+		var c [4]float32
+		if s.smooth {
+			c = bilinear(p.pix, p.w, p.h, sx, sy)
+		} else {
+			ix, iy := clampIndex(sx, p.w), clampIndex(sy, p.h)
+			q := p.pix[4*(iy*p.w+ix) : 4*(iy*p.w+ix)+4 : 4*(iy*p.w+ix)+4]
+			c = [4]float32{float32(q[0]) / 255, float32(q[1]) / 255, float32(q[2]) / 255, float32(q[3]) / 255}
+		}
+		copy(dst[4*i:4*i+4], c[:])
+	}
+}
+
+func clampIndex(v float64, n int) int {
+	if !(v > 0) {
+		return 0
+	}
+	if v >= float64(n) {
+		return n - 1
+	}
+	return int(v)
+}
+
+// bilinear reads straight-alpha RGBA samples at (sx, sy), where sample (i, j)
+// has its centre at (i+0.5, j+0.5), weighting colours by alpha; positions
+// outside the picture take the nearest edge sample.
+func bilinear(pix []uint8, w, h int, sx, sy float64) [4]float32 {
+	fx, fy := sx-0.5, sy-0.5
+	x0f, y0f := math.Floor(fx), math.Floor(fy)
+	tx, ty := float32(fx-x0f), float32(fy-y0f)
+	x0, y0 := clampInt(x0f, w), clampInt(y0f, h)
+	x1, y1 := clampInt(x0f+1, w), clampInt(y0f+1, h)
+	var acc [4]float32 // premultiplied colour, alpha
+	add := func(x, y int, wt float32) {
+		q := pix[4*(y*w+x) : 4*(y*w+x)+4 : 4*(y*w+x)+4]
+		a := float32(q[3]) * (1.0 / 255)
+		acc[0] += wt * a * float32(q[0])
+		acc[1] += wt * a * float32(q[1])
+		acc[2] += wt * a * float32(q[2])
+		acc[3] += wt * a
+	}
+	add(x0, y0, (1-tx)*(1-ty))
+	add(x1, y0, tx*(1-ty))
+	add(x0, y1, (1-tx)*ty)
+	add(x1, y1, tx*ty)
+	if !(acc[3] > 0) {
+		return [4]float32{}
+	}
+	k := 1 / (acc[3] * 255)
+	return [4]float32{acc[0] * k, acc[1] * k, acc[2] * k, min(acc[3], 1)}
+}
+
+func clampInt(v float64, n int) int {
+	if !(v > 0) {
+		return 0
+	}
+	if v >= float64(n) {
+		return n - 1
+	}
+	return int(v)
+}
+
+// stencilSource paints the paint of the graphics state through the stencil:
+// its colour where the coverage is, nothing elsewhere.
+type stencilSource struct {
+	cov    *coveragePlane
+	inv    geom.Matrix
+	smooth bool
+	paint  *paint
+}
+
+func (s *stencilSource) fillRow(y, x0 int, dst []float32) {
+	n := len(dst) / 4
+	if s.paint.src != nil {
+		s.paint.src.fillRow(y, x0, dst)
+	} else {
+		for i := 0; i < n; i++ {
+			dst[4*i], dst[4*i+1], dst[4*i+2], dst[4*i+3] = s.paint.cs[0], s.paint.cs[1], s.paint.cs[2], 1
+		}
+	}
+	c := s.cov
+	fy := float64(y) + 0.5
+	for i := 0; i < n; i++ {
+		sx, sy := s.inv.Apply(float64(x0+i)+0.5, fy)
+		var a float32
+		if s.smooth {
+			a = bilinearGray(c.pix, c.w, c.h, sx, sy)
+		} else {
+			a = float32(c.pix[clampIndex(sy, c.h)*c.w+clampIndex(sx, c.w)]) / 255
+		}
+		dst[4*i+3] *= a
+	}
+}
+
+func bilinearGray(pix []uint8, w, h int, sx, sy float64) float32 {
+	fx, fy := sx-0.5, sy-0.5
+	x0f, y0f := math.Floor(fx), math.Floor(fy)
+	tx, ty := float32(fx-x0f), float32(fy-y0f)
+	x0, y0 := clampInt(x0f, w), clampInt(y0f, h)
+	x1, y1 := clampInt(x0f+1, w), clampInt(y0f+1, h)
+	v := (1-tx)*(1-ty)*float32(pix[y0*w+x0]) + tx*(1-ty)*float32(pix[y0*w+x1]) +
+		(1-tx)*ty*float32(pix[y1*w+x0]) + tx*ty*float32(pix[y1*w+x1])
+	return v / 255
+}

@@ -1,0 +1,52 @@
+// Package pdf draws PDF pages as oneimage rasters.
+//
+// A page is an ordinary frame: [Render] opens a document and draws the
+// selected pages (every page by default) at a resolution, [RenderPage] is the
+// one-line way to a single page, and importing the package registers the
+// "pdf" format, so [oneimage.Decode] and [oneimage.Identify] read PDF files
+// like any other format:
+//
+//	pm, err := pdf.RenderPage(file, 0, 150) // page 1 at 150 dpi
+//
+// The file is read and interpreted by [recursiveai.org/go/onepdf] and drawn on
+// oneimage's rasteriser: fills and strokes with every line parameter, dashes
+// and both fill rules, path clips, images (decoded samples, stencil masks,
+// colour-key and soft masks, the Interpolate flag), and colours in Gray,
+// RGB, CMYK, Lab and ICC-based spaces through oneimage's colour engine.
+// JPEG, JPEG 2000 and JBIG2 images are decoded by this library's own
+// decoders and handed to the reader per document, so the codec switches
+// ([WithJPX], [WithJBIG2]) never reach another document or the reader's
+// process-wide set.
+//
+// # Options
+//
+// [WithDPI] sets the resolution (default [DefaultDPI]); a page is its box in
+// points times dpi/72 pixels wide and high, rounded to the nearest pixel, and
+// a page's /UserUnit and /Rotate are applied. [WithBox] chooses the crop, media,
+// bleed, trim or art box, [WithPages] the frames, [WithBackground] the colour
+// the page is drawn on (opaque white by default; a transparent background
+// gives the content alone as straight-alpha pixels), [WithAnnotations] and
+// [WithGeneratedAppearances] the annotations, and [WithPassword] the password
+// of an encrypted file. [WithRenderSize] draws a page at an exact pixel size
+// instead (the decoder uses it for render-at-size requests).
+//
+// # Limits and errors
+//
+// The file is hostile input. [Limits] bound what one page may cost to draw
+// (file bytes, image pixels, nesting, clip depth, pattern tiles and copies,
+// cached and decoded pixels), [WithFrameLimits] the rasters produced and
+// [WithDocumentLimits] what the reader may parse, decode and run. Errors
+// match [oneimage.ErrFormat] (a file that cannot be opened, even by repair, or
+// whose password is missing or wrong), [oneimage.ErrLimit] and
+// [oneimage.ErrUnsupported]; the reader's own error stays in the chain, so
+// errors.Is(err, onepdf.ErrPassword) tells a password problem apart.
+//
+// # Colour
+//
+// Gray and RGB are used as they are. CMYK goes through the library's generic
+// CMYK profile, ICC-based spaces through their own profile, with relative
+// colorimetric intent and no black point compensation, and Lab through the
+// D50 Lab space. An ICC profile that cannot serve its colour space falls
+// back to the device space with the same number of components. Pages are
+// 8-bit RGBA with straight alpha.
+package pdf
