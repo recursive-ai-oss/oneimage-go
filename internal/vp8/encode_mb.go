@@ -93,38 +93,45 @@ func quantize(coef *[16]int, first int, q [2]int32, lv *[16]int16, deq *[16]int1
 	end = first
 	// l = floor(|c|/step + bias) in 17-bit fixed point: one division per
 	// step rather than one per coefficient.
-	invDC := (1<<17 + int(q[0])/2) / int(q[0])
-	invAC := (1<<17 + int(q[1])/2) / int(q[1])
-	const rndDC, rndAC = 65536, 55050 // biasDC and biasAC in 17-bit fixed point
-	stepAC := int(q[1])
 	var run float32 // bits of the levels so far; bits keeps the value at the last nonzero level
-	for i := first; i < 16; i++ {
-		c := coef[zigzag[i]&15]
-		step, inv, rnd := stepAC, invAC, rndAC
-		if i == 0 {
-			step, inv, rnd = int(q[0]), invDC, rndDC
+	i := first
+	if i == 0 {
+		step := int(q[0])
+		mag, l := quantLevel(coef[0], (1<<17+step/2)/step, 65536) // biasDC in 17-bit fixed point
+		run += zeroOrLevelBits[mag]
+		if mag != 0 {
+			end, bits = 1, run
 		}
-		a := c
-		if a < 0 {
-			a = -a
+		lv[0], deq[0] = int16(l), int16(l*step)
+		i = 1
+	}
+	stepAC := int(q[1])
+	invAC := (1<<17 + stepAC/2) / stepAC
+	for ; i < 16; i++ {
+		r := zigzag[i] & 15
+		mag, l := quantLevel(coef[r], invAC, 55050) // biasAC in 17-bit fixed point
+		run += zeroOrLevelBits[mag]
+		if mag != 0 {
+			end, bits = i+1, run
 		}
-		l := min((a*inv+rnd)>>17, 2047)
-		if l == 0 {
-			lv[i] = 0
-			deq[zigzag[i]&15] = 0
-			run++
-			continue
-		}
-		run += levelBits[l]
-		bits = run
-		end = i + 1
-		if c < 0 {
-			l = -l
-		}
-		lv[i] = int16(l)
-		deq[zigzag[i]&15] = int16(l * step)
+		lv[i], deq[r] = int16(l), int16(l*stepAC)
 	}
 	return end, bits + 0.5
+}
+
+// zeroOrLevelBits is levelBits with a zero level costing one bit.
+var zeroOrLevelBits = func() (t [2200]float32) {
+	t = levelBits
+	t[0] = 1
+	return
+}()
+
+// quantLevel quantizes c: it returns the magnitude of the level (at most
+// 2047) and the level with c's sign, without branching on the sign.
+func quantLevel(c, inv, rnd int) (mag, signed int) {
+	m := c >> 63 // all ones when c is negative
+	mag = min((((c^m)-m)*inv+rnd)>>17, 2047)
+	return mag, (mag ^ m) - m
 }
 
 // blockBits estimates the bits of levels lv[first:end].
