@@ -16,7 +16,7 @@ if [ -n "${PDF_GOWORK:-}" ]; then
 else
   : "${ONEFONT_GO:?set PDF_GOWORK, or ONEFONT_GO and ONEPDF_GO}" "${ONEPDF_GO:?set PDF_GOWORK, or ONEFONT_GO and ONEPDF_GO}"
   mkdir -p "$root/.cache"
-  printf 'go 1.26.0\n\nuse (\n\t%s\n\t%s\n\t%s\n\t%s\n)\n' "$root" "$here" "$ONEFONT_GO" "$ONEPDF_GO" > "$root/.cache/go-pdf.work"
+  printf 'go 1.26.0\n\nuse (\n\t%s\n\t%s\n\t%s\n\t%s\n\t%s\n)\n' "$root" "$here" "$ONEFONT_GO" "$ONEPDF_GO" "$ONEPDF_GO/fonts" > "$root/.cache/go-pdf.work"
   export GOWORK=$root/.cache/go-pdf.work
 fi
 if [ -n "${ONEPDF_GO:-}" ]; then "$root/bench/seedmod.sh"; fi
