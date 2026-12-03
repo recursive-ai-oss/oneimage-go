@@ -28,6 +28,15 @@
 // registered, which comes from onepdf's fonts module; without one such text
 // keeps its widths and takes its place on the page but draws nothing.
 //
+// # Forms
+//
+// A field without an appearance stream is drawn from its value, and under the
+// form's NeedAppearances flag the appearances of text and choice fields are
+// built again from their values. Check boxes, radio buttons and push buttons
+// keep the appearance stored in the file: their artwork cannot be rebuilt from
+// the field dictionary, so ISO 32000-2 12.7.2, which asks for every field to be
+// regenerated, is followed for text and choice fields only.
+//
 // # Options
 //
 // [WithDPI] sets the resolution (default [DefaultDPI]); a page is its box in
