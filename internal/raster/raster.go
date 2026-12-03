@@ -262,7 +262,7 @@ func getEdges(n int) []edge {
 		}
 		edgePool.Put(v)
 	}
-	return make([]edge, n, max(n, 1<<10))
+	return make([]edge, n)
 }
 
 // Release hands the rasteriser's edge memory back for reuse by later shapes.

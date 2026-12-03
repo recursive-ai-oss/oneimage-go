@@ -10,6 +10,13 @@
 set -e
 group=$1
 out=$2
+# A group starts once the one-minute load average is 2 or less (at most
+# WAIT_LOAD seconds, default 300), so a group does not time the tail of the
+# one before it.
+for _ in $(seq 1 $(( ${WAIT_LOAD:-300} / 5 ))); do
+  awk '{exit !($1 <= 2)}' /proc/loadavg && break
+  sleep 5
+done
 cpu=$(grep -m1 'model name' /proc/cpuinfo | cut -d: -f2)
 {
   echo "# $(date -u +%FT%TZ) $(go version) cpu:$cpu threads: $(nproc)"
