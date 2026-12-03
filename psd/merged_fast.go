@@ -114,28 +114,9 @@ func (p *parsed) mergedRLEFast(lim Limits, ilim oneimage.Limits, unmatte bool) (
 			r, g, b := scratch[:w], scratch[rb:rb+w], scratch[2*rb:2*rb+w]
 			dst := pm.Pix8[y*w*k : (y+1)*w*k]
 			if !lay.hasAlpha {
-				for x := range r {
-					*(*[3]byte)(dst[x*3:]) = [3]byte{r[x], g[x], b[x]}
-				}
-				continue
-			}
-			a := scratch[3*rb : 3*rb+w]
-			if lut == nil {
-				for x := range r {
-					*(*[4]byte)(dst[x*4:]) = [4]byte{r[x], g[x], b[x], a[x]}
-				}
-				continue
-			}
-			for x := range r {
-				al := a[x]
-				if al == 255 {
-					*(*[4]byte)(dst[x*4:]) = [4]byte{r[x], g[x], b[x], 255}
-				} else if al == 0 {
-					*(*[4]byte)(dst[x*4:]) = [4]byte{0, 0, 0, 0}
-				} else {
-					t := &lut[al]
-					*(*[4]byte)(dst[x*4:]) = [4]byte{t[r[x]], t[g[x]], t[b[x]], al}
-				}
+				psdPackRGB(dst, r, g, b)
+			} else {
+				psdPackRGBA(dst, r, g, b, scratch[3*rb:3*rb+w], lut)
 			}
 		}
 	})
@@ -143,4 +124,43 @@ func (p *parsed) mergedRLEFast(lim Limits, ilim oneimage.Limits, unmatte bool) (
 		return nil, true, bad
 	}
 	return pm, true, nil
+}
+
+// psdPackRGB interleaves three rows into dst (three bytes a pixel).
+func psdPackRGB(dst, r, g, b []byte) {
+	n := len(r)
+	g, b = g[:n], b[:n]
+	for x := 0; x < n; x++ {
+		d := dst[:3]
+		d[0], d[1], d[2] = r[x], g[x], b[x]
+		dst = dst[3:]
+	}
+}
+
+// psdPackRGBA interleaves four rows into dst (four bytes a pixel). With a
+// table, colours are taken back from the white matte under partial alpha.
+func psdPackRGBA(dst, r, g, b, a []byte, lut *[256][256]uint8) {
+	n := len(r)
+	g, b, a = g[:n], b[:n], a[:n]
+	if lut == nil {
+		for x := 0; x < n; x++ {
+			d := dst[:4]
+			d[0], d[1], d[2], d[3] = r[x], g[x], b[x], a[x]
+			dst = dst[4:]
+		}
+		return
+	}
+	for x := 0; x < n; x++ {
+		d := dst[:4]
+		dst = dst[4:]
+		switch al := a[x]; al {
+		case 255:
+			d[0], d[1], d[2], d[3] = r[x], g[x], b[x], 255
+		case 0:
+			d[0], d[1], d[2], d[3] = 0, 0, 0, 0
+		default:
+			t := &lut[al]
+			d[0], d[1], d[2], d[3] = t[r[x]], t[g[x]], t[b[x]], al
+		}
+	}
 }
