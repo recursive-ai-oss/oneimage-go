@@ -3,7 +3,6 @@ package vp8
 import (
 	"errors"
 	"math"
-	"runtime"
 )
 
 // ErrTooLarge reports a frame whose first partition cannot be described in
@@ -220,11 +219,7 @@ func encodeFrame(src *Source, opt EncodeOptions) (*encoder, []byte, error) {
 	// upper-right neighbours reconstructed, and nothing else. Every worker
 	// goroutine encodes whole rows with its own copy of the scratch state, so
 	// the bytes are those of raster order.
-	nw := e.opt.Workers
-	if nw < 1 {
-		nw = runtime.GOMAXPROCS(0)
-	}
-	nw = max(1, min(nw, e.mbh))
+	nw := wavefrontWorkers(e.opt.Workers, e.mbw, e.mbh)
 	e.tokAbove = make([][9]uint8, e.mbw)
 	clones := make([]*encoder, nw)
 	for i := range clones {

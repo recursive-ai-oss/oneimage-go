@@ -37,10 +37,7 @@ func parallelRows(workers, n int, cost int, fn func(lo, hi int)) {
 // Rows go to workers round-robin and a row waits on the progress of the row
 // above. It falls back to raster order for small frames or one processor.
 func wavefront(workers, mbw, mbh int, fn func(mx, my int)) {
-	if workers < 1 {
-		workers = runtime.GOMAXPROCS(0)
-	}
-	workers = min(workers, mbh)
+	workers = wavefrontWorkers(workers, mbw, mbh)
 	if workers < 2 || mbw*mbh < 256 {
 		for my := 0; my < mbh; my++ {
 			for mx := 0; mx < mbw; mx++ {
@@ -70,4 +67,14 @@ func wavefront(workers, mbw, mbh int, fn func(mx, my int)) {
 		}()
 	}
 	wg.Wait()
+}
+
+// wavefrontWorkers is how many goroutines wavefront uses: each row starts two
+// macroblocks behind the one above, so a worker beyond one per six columns
+// mostly waits.
+func wavefrontWorkers(workers, mbw, mbh int) int {
+	if workers < 1 {
+		workers = runtime.GOMAXPROCS(0)
+	}
+	return max(1, min(workers, mbh, mbw/6+1))
 }
