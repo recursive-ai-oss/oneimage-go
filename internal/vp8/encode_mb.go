@@ -28,6 +28,35 @@ func fdct(in *[16]int, out *[16]int) {
 	}
 }
 
+// fdctResidual is fdct of src minus pred (both 4x4 blocks inside larger
+// planes), without forming the residual block first.
+func fdctResidual(src []byte, sstride int, pred []byte, pstride int, out *[16]int) {
+	var t [16]int
+	for i := 0; i < 4; i++ {
+		s := src[i*sstride : i*sstride+4 : i*sstride+4]
+		p := pred[i*pstride : i*pstride+4 : i*pstride+4]
+		d0, d1, d2, d3 := int(s[0])-int(p[0]), int(s[1])-int(p[1]), int(s[2])-int(p[2]), int(s[3])-int(p[3])
+		a1 := (d0 + d3) * 8
+		b1 := (d1 + d2) * 8
+		c1 := (d1 - d2) * 8
+		e1 := (d0 - d3) * 8
+		t[4*i] = a1 + b1
+		t[4*i+2] = a1 - b1
+		t[4*i+1] = (c1*2217 + e1*5352 + 14500) >> 12
+		t[4*i+3] = (e1*2217 - c1*5352 + 7500) >> 12
+	}
+	for i := 0; i < 4; i++ {
+		a1 := t[i] + t[12+i]
+		b1 := t[4+i] + t[8+i]
+		c1 := t[4+i] - t[8+i]
+		d1 := t[i] - t[12+i]
+		out[i] = (a1 + b1 + 7) >> 4
+		out[8+i] = (a1 - b1 + 7) >> 4
+		out[4+i] = (c1*2217+d1*5352+12000)>>16 + b2i(d1 != 0)
+		out[12+i] = (d1*2217 - c1*5352 + 51000) >> 16
+	}
+}
+
 func b2i(b bool) int {
 	if b {
 		return 1
@@ -199,15 +228,6 @@ func refineDC(lv, deq *[16]int16, end int, dcq int32, lambda float32, pred []byt
 	return bestEnd, bestSSD
 }
 
-// residual4 computes src-pred of a 4x4 block.
-func residual4(src []byte, sstride int, pred []byte, pstride int, out *[16]int) {
-	for r := 0; r < 4; r++ {
-		for c := 0; c < 4; c++ {
-			out[4*r+c] = int(src[r*sstride+c]) - int(pred[r*pstride+c])
-		}
-	}
-}
-
 // ssd4 is the squared error between a source block and a reconstructed one.
 func ssd4(src []byte, sstride int, rec []byte, rstride int) int {
 	s := 0
@@ -356,9 +376,7 @@ func (e *encoder) tryI16(mx, my int, mb *encMB) candidate {
 		var dcs, y2 [16]int
 		for j := 0; j < 16; j++ {
 			o := (j>>2*4+1)*ybps + (j&3)*4 + 1
-			var res [16]int
-			residual4(src[(j>>2)*4*ss+(j&3)*4:], ss, e.yw[o:], ybps, &res)
-			fdct(&res, &coefs[j])
+			fdctResidual(src[(j>>2)*4*ss+(j&3)*4:], ss, e.yw[o:], ybps, &coefs[j])
 			dcs[j] = coefs[j][0]
 		}
 		fwht(&dcs, &y2)
@@ -467,9 +485,8 @@ func (e *encoder) tryI4(mx, my int, mb *encMB, bound float32) candidate {
 		}
 		for _, m := range trials {
 			predict4(m, yw, o, ybps)
-			var res, co [16]int
-			residual4(sp, ss, yw[o:], ybps, &res)
-			fdct(&res, &co)
+			var co [16]int
+			fdctResidual(sp, ss, yw[o:], ybps, &co)
 			var lv, deq [16]int16
 			end, bits := quantize(&co, 0, q.y1, &lv, &deq)
 			var rec [16]byte
@@ -533,9 +550,8 @@ func (e *encoder) tryUV(mx, my int, mb *encMB) candidate {
 				o := (j>>1*4+1)*cbps + (j&1)*4 + 1
 				t := (j>>1)*4*8 + (j&1)*4
 				sp := src[(j>>1)*4*ss+(j&1)*4:]
-				var res, co [16]int
-				residual4(sp, ss, wb[o:], cbps, &res)
-				fdct(&res, &co)
+				var co [16]int
+				fdctResidual(sp, ss, wb[o:], cbps, &co)
 				var deq [16]int16
 				k := 16 + pl*4 + j
 				end, b := quantize(&co, 0, q.uv, &c.lv[k], &deq)
