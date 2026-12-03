@@ -158,6 +158,14 @@ machine records and every row, with allocations: [bench/RESULTS.md](bench/RESULT
 | PSD merged image, 3000×2000 | 3.04 ms | oov/psd | 4.49 ms | 0.68 |
 | Metafile render | 5.99 ms | C# library | 6.95 ms | 0.86 |
 | Flatten ten 24 MP layers | 34.61 ms | C# library | 40.85 ms | 0.85 |
+| PDF vector page, 150 dpi | 48.30 ms | pdfview | 69.99 ms | 0.69 |
+| PDF text page, 150 dpi | 13.94 ms | pdfview | 40.61 ms | 0.34 |
+| PDF image page, 150 dpi | 74.52 ms | pdfview | 105.62 ms | 0.71 |
+
+The PDF rows time bytes to pixels for page 1 against github.com/richardwilkes/pdfview, which renders a page on
+one thread; oneimage-go uses up to 8 workers per page. On one thread (`GOMAXPROCS=1`) the same pages take 169.79 ms,
+36.84 ms and 132.78 ms (vector, text, image), so the vector and image pages are slower than pdfview there; the
+table in [bench/RESULTS.md](bench/RESULTS.md) shows both.
 
 ## Where to look next
 

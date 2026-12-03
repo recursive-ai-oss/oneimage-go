@@ -1,0 +1,124 @@
+# 2026-12-03T23:43:31Z go version go1.26.8 linux/amd64 cpu: AMD Ryzen 9 7950X3D 16-Core Processor threads: 32
+# load before: 1.82 4.17 6.88
+# GOMAXPROCS=4 load: 1.82 4.17 6.88
+PASS
+ok  	recursiveai.org/go/oneimage/bench	0.003s
+# 2026-12-03T23:43:33Z go version go1.26.8 linux/amd64 cpu:  AMD Ryzen 9 7950X3D 16-Core Processor cores: 32 load: 1.82 4.17 6.88
+cpu: AMD Ryzen 9 7950X3D 16-Core Processor          
+BenchmarkPDFRender/page=vector/impl=oneimage-4         	       6	  50304701 ns/op	92667412 B/op	  227492 allocs/op
+BenchmarkPDFRender/page=vector/impl=oneimage-4         	       7	  48928350 ns/op	94981324 B/op	  228212 allocs/op
+BenchmarkPDFRender/page=vector/impl=oneimage-4         	       7	  48344530 ns/op	93930349 B/op	  227873 allocs/op
+BenchmarkPDFRender/page=vector/impl=oneimage-4         	       7	  50393758 ns/op	94161684 B/op	  227929 allocs/op
+BenchmarkPDFRender/page=vector/impl=oneimage-4         	       6	  51813032 ns/op	94071649 B/op	  227959 allocs/op
+BenchmarkPDFRender/page=text/impl=oneimage-4           	      24	  16047278 ns/op	57040892 B/op	    9210 allocs/op
+BenchmarkPDFRender/page=text/impl=oneimage-4           	      27	  14466142 ns/op	56841252 B/op	    9209 allocs/op
+BenchmarkPDFRender/page=text/impl=oneimage-4           	      24	  14424347 ns/op	57018260 B/op	    9209 allocs/op
+BenchmarkPDFRender/page=text/impl=oneimage-4           	      22	  14701502 ns/op	56924530 B/op	    9209 allocs/op
+BenchmarkPDFRender/page=text/impl=oneimage-4           	      24	  14112917 ns/op	56896697 B/op	    9208 allocs/op
+BenchmarkPDFRender/page=image/impl=oneimage-4          	       4	  77456035 ns/op	111275904 B/op	     792 allocs/op
+BenchmarkPDFRender/page=image/impl=oneimage-4          	       4	  78110688 ns/op	110552040 B/op	     768 allocs/op
+BenchmarkPDFRender/page=image/impl=oneimage-4          	       4	  77242232 ns/op	110696288 B/op	     773 allocs/op
+BenchmarkPDFRender/page=image/impl=oneimage-4          	       4	  78989234 ns/op	110984004 B/op	     776 allocs/op
+BenchmarkPDFRender/page=image/impl=oneimage-4          	       4	  78191810 ns/op	110842380 B/op	     780 allocs/op
+# load after: 2.26 4.18 6.85
+# GOMAXPROCS=8 load: 2.26 4.18 6.85
+PASS
+ok  	recursiveai.org/go/oneimage/bench	0.003s
+# 2026-12-03T23:43:43Z go version go1.26.8 linux/amd64 cpu:  AMD Ryzen 9 7950X3D 16-Core Processor cores: 32 load: 2.32 4.16 6.83
+cpu: AMD Ryzen 9 7950X3D 16-Core Processor          
+BenchmarkPDFRender/page=vector/impl=oneimage-8         	       6	  51603220 ns/op	94835514 B/op	  228084 allocs/op
+BenchmarkPDFRender/page=vector/impl=oneimage-8         	       7	  49981607 ns/op	94569699 B/op	  228008 allocs/op
+BenchmarkPDFRender/page=vector/impl=oneimage-8         	       7	  49676174 ns/op	93985963 B/op	  227915 allocs/op
+BenchmarkPDFRender/page=vector/impl=oneimage-8         	       7	  48209074 ns/op	94416746 B/op	  227986 allocs/op
+BenchmarkPDFRender/page=vector/impl=oneimage-8         	       7	  51667677 ns/op	93621486 B/op	  227740 allocs/op
+BenchmarkPDFRender/page=text/impl=oneimage-8           	      22	  14644063 ns/op	57015429 B/op	    9212 allocs/op
+BenchmarkPDFRender/page=text/impl=oneimage-8           	      26	  13756880 ns/op	57060840 B/op	    9208 allocs/op
+BenchmarkPDFRender/page=text/impl=oneimage-8           	      31	  13985042 ns/op	57090002 B/op	    9210 allocs/op
+BenchmarkPDFRender/page=text/impl=oneimage-8           	      26	  13764007 ns/op	57051251 B/op	    9210 allocs/op
+BenchmarkPDFRender/page=text/impl=oneimage-8           	      31	  14057831 ns/op	57039997 B/op	    9209 allocs/op
+BenchmarkPDFRender/page=image/impl=oneimage-8          	       5	  72233393 ns/op	111070316 B/op	     780 allocs/op
+BenchmarkPDFRender/page=image/impl=oneimage-8          	       4	  76655178 ns/op	111272786 B/op	     788 allocs/op
+BenchmarkPDFRender/page=image/impl=oneimage-8          	       4	  75409102 ns/op	111128328 B/op	     784 allocs/op
+BenchmarkPDFRender/page=image/impl=oneimage-8          	       4	  79257649 ns/op	111128828 B/op	     785 allocs/op
+BenchmarkPDFRender/page=image/impl=oneimage-8          	       4	  78730034 ns/op	111128166 B/op	     782 allocs/op
+# load after: 2.35 4.11 6.78
+# GOMAXPROCS=16 load: 2.35 4.11 6.78
+PASS
+ok  	recursiveai.org/go/oneimage/bench	0.003s
+# 2026-12-03T23:43:54Z go version go1.26.8 linux/amd64 cpu:  AMD Ryzen 9 7950X3D 16-Core Processor cores: 32 load: 2.35 4.11 6.78
+cpu: AMD Ryzen 9 7950X3D 16-Core Processor          
+BenchmarkPDFRender/page=vector/impl=oneimage-16         	       7	  51157625 ns/op	94423244 B/op	  227964 allocs/op
+BenchmarkPDFRender/page=vector/impl=oneimage-16         	       6	  50740833 ns/op	94223642 B/op	  227930 allocs/op
+BenchmarkPDFRender/page=vector/impl=oneimage-16         	       6	  50941252 ns/op	94128102 B/op	  227910 allocs/op
+BenchmarkPDFRender/page=vector/impl=oneimage-16         	       7	  50141029 ns/op	93027563 B/op	  227593 allocs/op
+BenchmarkPDFRender/page=vector/impl=oneimage-16         	       7	  48642911 ns/op	94080083 B/op	  227854 allocs/op
+BenchmarkPDFRender/page=text/impl=oneimage-16           	      22	  14766575 ns/op	57018982 B/op	    9210 allocs/op
+BenchmarkPDFRender/page=text/impl=oneimage-16           	      25	  15788386 ns/op	57050813 B/op	    9210 allocs/op
+BenchmarkPDFRender/page=text/impl=oneimage-16           	      26	  15027156 ns/op	57052473 B/op	    9209 allocs/op
+BenchmarkPDFRender/page=text/impl=oneimage-16           	      24	  14876575 ns/op	56952064 B/op	    9209 allocs/op
+BenchmarkPDFRender/page=text/impl=oneimage-16           	      24	  15647247 ns/op	56910630 B/op	    9209 allocs/op
+BenchmarkPDFRender/page=image/impl=oneimage-16          	       4	  76542125 ns/op	111272090 B/op	     790 allocs/op
+BenchmarkPDFRender/page=image/impl=oneimage-16          	       4	  76329423 ns/op	110701116 B/op	     783 allocs/op
+BenchmarkPDFRender/page=image/impl=oneimage-16          	       4	  80392360 ns/op	110840492 B/op	     779 allocs/op
+BenchmarkPDFRender/page=image/impl=oneimage-16          	       4	  75522892 ns/op	110840358 B/op	     777 allocs/op
+BenchmarkPDFRender/page=image/impl=oneimage-16          	       4	  80152878 ns/op	111128828 B/op	     783 allocs/op
+# load after: 2.15 4.01 6.72
+# C# degree 4 load: 2.15 4.01 6.72
+
+Welcome to .NET 10.0!
+---------------------
+SDK Version: 10.0.403
+
+----------------
+Installed an ASP.NET Core HTTPS development certificate.
+To trust the certificate, run 'dotnet dev-certs https --trust'
+Learn about HTTPS: https://aka.ms/dotnet-https
+
+----------------
+Write your first app: https://aka.ms/dotnet-hello-world
+Find out what's new: https://aka.ms/dotnet-whats-new
+Explore documentation: https://aka.ms/dotnet-docs
+Report issues and find source on GitHub: https://github.com/dotnet/core
+Use 'dotnet --help' to see available commands or visit: https://aka.ms/dotnet-cli
+--------------------------------------------------------------------------------------
+Checking the state of installed workloads...
+----------------
+# degree 4, 32 logical cores, .NET 10.0.14
+pdf-vector	33.77 ms	ink 1777763
+pdf-text	29.65 ms	ink 465815
+pdf-image	175.51 ms	ink 1077612
+# degree 4, 32 logical cores, .NET 10.0.14
+pdf-vector	34.63 ms	ink 1777763
+pdf-text	29.47 ms	ink 465815
+pdf-image	173.21 ms	ink 1077612
+# degree 4, 32 logical cores, .NET 10.0.14
+pdf-vector	34.90 ms	ink 1777763
+pdf-text	28.50 ms	ink 465815
+pdf-image	175.06 ms	ink 1077612
+# C# degree 8 load: 2.18 3.83 6.58
+# degree 8, 32 logical cores, .NET 10.0.14
+pdf-vector	29.05 ms	ink 1777763
+pdf-text	20.56 ms	ink 465815
+pdf-image	97.21 ms	ink 1077612
+# degree 8, 32 logical cores, .NET 10.0.14
+pdf-vector	23.78 ms	ink 1777763
+pdf-text	19.89 ms	ink 465815
+pdf-image	99.70 ms	ink 1077612
+# degree 8, 32 logical cores, .NET 10.0.14
+pdf-vector	24.85 ms	ink 1777763
+pdf-text	21.19 ms	ink 465815
+pdf-image	101.12 ms	ink 1077612
+# C# degree 16 load: 3.05 3.89 6.52
+# degree 16, 32 logical cores, .NET 10.0.14
+pdf-vector	19.27 ms	ink 1777763
+pdf-text	15.20 ms	ink 465815
+pdf-image	98.49 ms	ink 1077612
+# degree 16, 32 logical cores, .NET 10.0.14
+pdf-vector	18.90 ms	ink 1777763
+pdf-text	15.55 ms	ink 465815
+pdf-image	99.47 ms	ink 1077612
+# degree 16, 32 logical cores, .NET 10.0.14
+pdf-vector	18.06 ms	ink 1777763
+pdf-text	15.21 ms	ink 465815
+pdf-image	98.36 ms	ink 1077612
+# load after: 2.63 3.73 6.40

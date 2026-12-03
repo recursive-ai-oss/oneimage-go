@@ -14,6 +14,10 @@ is **ahead**, 0.95 to 1.05 a **tie** (it passes), over 1.05 **BEHIND**.
 - Competitors (`bench/go.mod`): the standard library; golang.org/x/image v0.24.0; github.com/disintegration/imaging v1.6.2;
   github.com/HugoSmits86/nativewebp v1.3.0; github.com/fogleman/gg v1.3.0; github.com/go-text/typesetting v0.3.5;
   github.com/mandykoh/prism v0.35.3; github.com/oov/psd; github.com/srwiley/oksvg.
+  The PDF rows are in their own module, `bench/pdf` (the competitor needs Go 1.26): github.com/richardwilkes/pdfview v0.5.0.
+  pdfview renders a page on one thread, while oneimage uses up to 8 workers per page (queued shapes are painted in
+  parallel bands; the pixels do not depend on the count). The PDF rows are judged at GOMAXPROCS 8 as the other
+  paired rows are; oneimage at GOMAXPROCS=1 is shown beside them as information.
 - Every row first checks that both sides produce the same result (identical pixels for lossless work, a bounded
   error for lossy) and only then times them; a mismatch aborts the run.
 - Paired rows: `go test -bench -benchtime 300ms -count 5` at GOMAXPROCS 8, median of the five. Floor rows: Go at
@@ -37,6 +41,15 @@ is **ahead**, 0.95 to 1.05 a **tie** (it passes), over 1.05 **BEHIND**.
 | metafile | 8 | 5.99 ms | 9.91 MiB | 6.95 ms | 0.86 | ahead |
 | layers10 | 4 | 53.32 ms | 94.11 MiB | 74.63 ms | 0.71 | ahead |
 | layers10 | 8 | 34.61 ms | 94.40 MiB | 40.85 ms | 0.85 | ahead |
+| pdf-vector | 4 | 50.30 ms | 89.71 MiB | 34.63 ms | 1.45 | information (behind) |
+| pdf-vector | 8 | 49.98 ms | 90.04 MiB | 24.85 ms | 2.01 | information (behind) |
+| pdf-vector | 16 | 50.74 ms | 89.77 MiB | 18.90 ms | 2.68 | information (behind) |
+| pdf-text | 4 | 14.47 ms | 54.29 MiB | 29.47 ms | 0.49 | information (ahead) |
+| pdf-text | 8 | 13.99 ms | 54.41 MiB | 20.56 ms | 0.68 | information (ahead) |
+| pdf-text | 16 | 15.03 ms | 54.38 MiB | 15.21 ms | 0.99 | information (tie) |
+| pdf-image | 4 | 78.11 ms | 105.71 MiB | 175.06 ms | 0.45 | information (ahead) |
+| pdf-image | 8 | 76.66 ms | 105.98 MiB | 99.70 ms | 0.77 | information (ahead) |
+| pdf-image | 16 | 76.54 ms | 105.71 MiB | 98.49 ms | 0.78 | information (ahead) |
 
 ## Paired rows (GOMAXPROCS 8)
 
@@ -117,6 +130,20 @@ shaping or bidi and is shown for information. B/op and allocs/op are oneimage's,
 | WebPDecode/img=lossless-photo | 51.30 ms | 21.07 MiB | 110 | ximage | 77.53 ms | 0.66 | ahead |
 | WebPDecode/img=lossless-ui | 12.06 ms | 13.92 MiB | 117 | ximage | 18.64 ms | 0.65 | ahead |
 | WebPDecode/img=lossy-photo | 25.14 ms | 34.65 MiB | 119 | ximage | 32.56 ms | 0.77 | ahead |
+| PDFRender/page=vector | 48.30 ms | 89.34 MiB | 227759 | pdfview | 69.99 ms | 0.69 | ahead |
+| PDFRender/page=text | 13.94 ms | 54.34 MiB | 9209 | pdfview | 40.61 ms | 0.34 | ahead |
+| PDFRender/page=image | 74.52 ms | 105.71 MiB | 783 | pdfview | 105.62 ms | 0.71 | ahead |
+
+## PDF pages on one thread (information)
+
+pdfview renders on one thread; oneimage uses up to 8 workers per page. The same pages with GOMAXPROCS=1, so the
+comparison is honest about where the time goes (medians; the pdfview column is the paired run above).
+
+| Page | oneimage, 1 thread | oneimage, 8 threads | pdfview | ratio, 1 thread |
+|---|---:|---:|---:|---:|
+| PDFRender/page=vector | 169.79 ms | 48.30 ms | 69.99 ms | 2.43 |
+| PDFRender/page=text | 36.84 ms | 13.94 ms | 40.61 ms | 0.91 |
+| PDFRender/page=image | 132.78 ms | 74.52 ms | 105.62 ms | 1.26 |
 
 ## Run records
 
@@ -126,6 +153,14 @@ shaping or bidi and is shown for information. B/op and allocs/op are oneimage's,
     # 2026-12-03T14:30:40Z go version go1.26.8 linux/amd64 cpu: AMD Ryzen 9 7950X3D 16-Core Processor threads: 32
     # load before: 1.98 3.56 4.45
     # load after: 2.26 2.91 3.92
+
+`pdf.txt` (paired group):
+
+    # 2026-12-03T23:42:19Z go version go1.26.8 linux/amd64 cpu: AMD Ryzen 9 7950X3D 16-Core Processor threads: 32
+    # load before: 1.60 4.65 7.23
+    # 2026-12-03T23:42:19Z go version go1.26.8 linux/amd64 cpu:  AMD Ryzen 9 7950X3D 16-Core Processor cores: 32 load: 1.60 4.65 7.23
+    # load after: 2.96 4.77 7.21
+    # load after: 2.96 4.77 7.21
 
 `floors.txt` (floors group):
 
@@ -142,3 +177,38 @@ shaping or bidi and is shown for information. B/op and allocs/op are oneimage's,
     # degree 8, 32 logical cores, .NET 10.0.14
     # degree 8, 32 logical cores, .NET 10.0.14
     # load after: 4.23 4.17 4.68
+
+`floors-pdf.txt` (floors group):
+
+    # 2026-12-03T23:43:31Z go version go1.26.8 linux/amd64 cpu: AMD Ryzen 9 7950X3D 16-Core Processor threads: 32
+    # load before: 1.82 4.17 6.88
+    # GOMAXPROCS=4 load: 1.82 4.17 6.88
+    # 2026-12-03T23:43:33Z go version go1.26.8 linux/amd64 cpu:  AMD Ryzen 9 7950X3D 16-Core Processor cores: 32 load: 1.82 4.17 6.88
+    # load after: 2.26 4.18 6.85
+    # GOMAXPROCS=8 load: 2.26 4.18 6.85
+    # 2026-12-03T23:43:43Z go version go1.26.8 linux/amd64 cpu:  AMD Ryzen 9 7950X3D 16-Core Processor cores: 32 load: 2.32 4.16 6.83
+    # load after: 2.35 4.11 6.78
+    # GOMAXPROCS=16 load: 2.35 4.11 6.78
+    # 2026-12-03T23:43:54Z go version go1.26.8 linux/amd64 cpu:  AMD Ryzen 9 7950X3D 16-Core Processor cores: 32 load: 2.35 4.11 6.78
+    # load after: 2.15 4.01 6.72
+    # C# degree 4 load: 2.15 4.01 6.72
+    # degree 4, 32 logical cores, .NET 10.0.14
+    # degree 4, 32 logical cores, .NET 10.0.14
+    # degree 4, 32 logical cores, .NET 10.0.14
+    # C# degree 8 load: 2.18 3.83 6.58
+    # degree 8, 32 logical cores, .NET 10.0.14
+    # degree 8, 32 logical cores, .NET 10.0.14
+    # degree 8, 32 logical cores, .NET 10.0.14
+    # C# degree 16 load: 3.05 3.89 6.52
+    # degree 16, 32 logical cores, .NET 10.0.14
+    # degree 16, 32 logical cores, .NET 10.0.14
+    # degree 16, 32 logical cores, .NET 10.0.14
+    # load after: 2.63 3.73 6.40
+
+`pdf-1thread.txt` (one thread group):
+
+    # 2026-12-03T23:43:13Z go version go1.26.8 linux/amd64 cpu: AMD Ryzen 9 7950X3D 16-Core Processor threads: 32
+    # load before: 1.97 4.36 7.00
+    # 2026-12-03T23:43:13Z go version go1.26.8 linux/amd64 cpu:  AMD Ryzen 9 7950X3D 16-Core Processor cores: 32 load: 1.97 4.36 7.00
+    # load after: 1.98 4.24 6.91
+    # load after: 1.98 4.24 6.91

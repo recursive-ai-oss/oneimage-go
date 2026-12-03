@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Builds RESULTS.md from the raw benchmark outputs in results/.
 
-Usage: results_md.py [-main f ...] [-floors f ...] > RESULTS.md
+Usage: results_md.py [-main f ...] [-floors f ...] [-single f ...] > RESULTS.md
 
 -main files are `gate.sh main` outputs (paired rows, GOMAXPROCS 8); -floors
 files are `gate.sh floors` outputs (Go rows named ...-<GOMAXPROCS>, C# rows
@@ -103,16 +103,19 @@ def read_floors(files):
 
 
 def main(argv):
-    mains, floors, cur = [], [], None
+    mains, floors, singles, cur = [], [], [], None
     for a in argv:
         if a == "-main":
             cur = mains
+        elif a == "-single":
+            cur = singles
         elif a == "-floors":
             cur = floors
         else:
             cur.append(a)
     rows, mnotes, magain = read_main(mains)
     go, cs, fnotes, fagain = read_floors(floors)
+    srows, snotes, _ = read_main(singles)
 
     behind = []
     out = []
@@ -197,6 +200,9 @@ def main(argv):
     w("  github.com/HugoSmits86/nativewebp v1.3.0; github.com/fogleman/gg v1.3.0; github.com/go-text/typesetting v0.3.5;")
     w("  github.com/mandykoh/prism v0.35.3; github.com/oov/psd; github.com/srwiley/oksvg.")
     w("  The PDF rows are in their own module, `bench/pdf` (the competitor needs Go 1.26): github.com/richardwilkes/pdfview v0.5.0.")
+    w("  pdfview renders a page on one thread, while oneimage uses up to 8 workers per page (queued shapes are painted in")
+    w("  parallel bands; the pixels do not depend on the count). The PDF rows are judged at GOMAXPROCS 8 as the other")
+    w("  paired rows are; oneimage at GOMAXPROCS=1 is shown beside them as information.")
     w("- Every row first checks that both sides produce the same result (identical pixels for lossless work, a bounded")
     w("  error for lossy) and only then times them; a mismatch aborts the run.")
     w("- Paired rows: `go test -bench -benchtime 300ms -count 5` at GOMAXPROCS 8, median of the five. Floor rows: Go at")
@@ -218,9 +224,26 @@ def main(argv):
     w("")
     w("\n".join(ptab))
     w("")
+    if srows:
+        w("## PDF pages on one thread (information)")
+        w("")
+        w("pdfview renders on one thread; oneimage uses up to 8 workers per page. The same pages with GOMAXPROCS=1, so the")
+        w("comparison is honest about where the time goes (medians; the pdfview column is the paired run above).")
+        w("")
+        w("| Page | oneimage, 1 thread | oneimage, 8 threads | pdfview | ratio, 1 thread |")
+        w("|---|---:|---:|---:|---:|")
+        for row, d in srows.items():
+            if "oneimage" not in d:
+                continue
+            t1 = statistics.median(x[0] for x in d["oneimage"])
+            p = rows.get(row, {})
+            t8 = statistics.median(x[0] for x in p["oneimage"]) if "oneimage" in p else None
+            pv = statistics.median(x[0] for x in p["pdfview"]) if "pdfview" in p else None
+            w("| %s | %.2f ms | %s | %s | %s |" % (row, t1, "%.2f ms" % t8 if t8 else "-", "%.2f ms" % pv if pv else "-", "%.2f" % (t1 / pv) if pv else "-"))
+        w("")
     w("## Run records")
     w("")
-    for title, notes in (("paired", mnotes), ("floors", fnotes)):
+    for title, notes in (("paired", mnotes), ("floors", fnotes), ("one thread", snotes)):
         cur = None
         for f, line in notes:
             if f != cur:

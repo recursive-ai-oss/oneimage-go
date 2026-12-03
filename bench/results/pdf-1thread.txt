@@ -1,0 +1,21 @@
+# 2026-12-03T23:43:13Z go version go1.26.8 linux/amd64 cpu: AMD Ryzen 9 7950X3D 16-Core Processor threads: 32
+# load before: 1.97 4.36 7.00
+# 2026-12-03T23:43:13Z go version go1.26.8 linux/amd64 cpu:  AMD Ryzen 9 7950X3D 16-Core Processor cores: 32 load: 1.97 4.36 7.00
+cpu: AMD Ryzen 9 7950X3D 16-Core Processor          
+BenchmarkPDFRender/page=vector/impl=oneimage         	       2	 169790474 ns/op	71453284 B/op	  227303 allocs/op
+BenchmarkPDFRender/page=vector/impl=oneimage         	       2	 167133702 ns/op	70566496 B/op	  226948 allocs/op
+BenchmarkPDFRender/page=vector/impl=oneimage         	       2	 175570527 ns/op	70473668 B/op	  226946 allocs/op
+BenchmarkPDFRender/page=vector/impl=oneimage         	       2	 168591188 ns/op	70726684 B/op	  227043 allocs/op
+BenchmarkPDFRender/page=vector/impl=oneimage         	       2	 171229669 ns/op	70702108 B/op	  227015 allocs/op
+BenchmarkPDFRender/page=text/impl=oneimage           	       9	  37634435 ns/op	46352360 B/op	    8942 allocs/op
+BenchmarkPDFRender/page=text/impl=oneimage           	       9	  36824945 ns/op	46928491 B/op	    8948 allocs/op
+BenchmarkPDFRender/page=text/impl=oneimage           	       9	  36957228 ns/op	46968637 B/op	    8950 allocs/op
+BenchmarkPDFRender/page=text/impl=oneimage           	       9	  36844915 ns/op	47002251 B/op	    8949 allocs/op
+BenchmarkPDFRender/page=text/impl=oneimage           	       9	  36293723 ns/op	47002286 B/op	    8950 allocs/op
+BenchmarkPDFRender/page=image/impl=oneimage          	       3	 135623153 ns/op	104942797 B/op	     337 allocs/op
+BenchmarkPDFRender/page=image/impl=oneimage          	       3	 132381075 ns/op	104942802 B/op	     337 allocs/op
+BenchmarkPDFRender/page=image/impl=oneimage          	       3	 132775908 ns/op	104942802 B/op	     337 allocs/op
+BenchmarkPDFRender/page=image/impl=oneimage          	       3	 133504462 ns/op	104942802 B/op	     337 allocs/op
+BenchmarkPDFRender/page=image/impl=oneimage          	       3	 132107775 ns/op	104942802 B/op	     337 allocs/op
+# load after: 1.98 4.24 6.91
+# load after: 1.98 4.24 6.91

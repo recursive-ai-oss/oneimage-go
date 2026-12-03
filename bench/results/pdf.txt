@@ -1,0 +1,36 @@
+# 2026-12-03T23:42:19Z go version go1.26.8 linux/amd64 cpu: AMD Ryzen 9 7950X3D 16-Core Processor threads: 32
+# load before: 1.60 4.65 7.23
+# 2026-12-03T23:42:19Z go version go1.26.8 linux/amd64 cpu:  AMD Ryzen 9 7950X3D 16-Core Processor cores: 32 load: 1.60 4.65 7.23
+cpu: AMD Ryzen 9 7950X3D 16-Core Processor          
+BenchmarkPDFRender/page=vector/impl=oneimage-8         	       7	  48001741 ns/op	92800840 B/op	  227531 allocs/op
+BenchmarkPDFRender/page=vector/impl=oneimage-8         	       7	  49899982 ns/op	94522208 B/op	  228034 allocs/op
+BenchmarkPDFRender/page=vector/impl=oneimage-8         	       7	  50689162 ns/op	92726659 B/op	  227521 allocs/op
+BenchmarkPDFRender/page=vector/impl=oneimage-8         	       7	  48298601 ns/op	93682901 B/op	  227759 allocs/op
+BenchmarkPDFRender/page=vector/impl=oneimage-8         	       7	  47797504 ns/op	94259946 B/op	  227936 allocs/op
+BenchmarkPDFRender/page=vector/impl=pdfview-8          	       5	  70138473 ns/op	21316073 B/op	   80554 allocs/op
+BenchmarkPDFRender/page=vector/impl=pdfview-8          	       5	  71611780 ns/op	21296636 B/op	   80521 allocs/op
+BenchmarkPDFRender/page=vector/impl=pdfview-8          	       5	  67732785 ns/op	21316073 B/op	   80554 allocs/op
+BenchmarkPDFRender/page=vector/impl=pdfview-8          	       5	  68296714 ns/op	21354947 B/op	   80620 allocs/op
+BenchmarkPDFRender/page=vector/impl=pdfview-8          	       5	  69991321 ns/op	21329680 B/op	   80578 allocs/op
+BenchmarkPDFRender/page=text/impl=oneimage-8           	      27	  14241534 ns/op	57110752 B/op	    9210 allocs/op
+BenchmarkPDFRender/page=text/impl=oneimage-8           	      30	  13795822 ns/op	56982517 B/op	    9210 allocs/op
+BenchmarkPDFRender/page=text/impl=oneimage-8           	      22	  14373002 ns/op	56874309 B/op	    9208 allocs/op
+BenchmarkPDFRender/page=text/impl=oneimage-8           	      25	  13860643 ns/op	56902832 B/op	    9209 allocs/op
+BenchmarkPDFRender/page=text/impl=oneimage-8           	      25	  13941945 ns/op	57012923 B/op	    9209 allocs/op
+BenchmarkPDFRender/page=text/impl=pdfview-8            	       8	  40606206 ns/op	20541203 B/op	   17231 allocs/op
+BenchmarkPDFRender/page=text/impl=pdfview-8            	       8	  39745623 ns/op	20543496 B/op	   17235 allocs/op
+BenchmarkPDFRender/page=text/impl=pdfview-8            	       8	  40726560 ns/op	20546020 B/op	   17243 allocs/op
+BenchmarkPDFRender/page=text/impl=pdfview-8            	       8	  41328067 ns/op	20541189 B/op	   17231 allocs/op
+BenchmarkPDFRender/page=text/impl=pdfview-8            	       8	  39419894 ns/op	20545923 B/op	   17241 allocs/op
+BenchmarkPDFRender/page=image/impl=oneimage-8          	       5	  73184473 ns/op	111073459 B/op	     787 allocs/op
+BenchmarkPDFRender/page=image/impl=oneimage-8          	       5	  74519600 ns/op	110844025 B/op	     783 allocs/op
+BenchmarkPDFRender/page=image/impl=oneimage-8          	       5	  72617533 ns/op	111302243 B/op	     790 allocs/op
+BenchmarkPDFRender/page=image/impl=oneimage-8          	       4	  76315820 ns/op	110841146 B/op	     781 allocs/op
+BenchmarkPDFRender/page=image/impl=oneimage-8          	       4	  76550097 ns/op	110840946 B/op	     778 allocs/op
+BenchmarkPDFRender/page=image/impl=pdfview-8           	       3	 106268276 ns/op	98749112 B/op	    1065 allocs/op
+BenchmarkPDFRender/page=image/impl=pdfview-8           	       3	 102994257 ns/op	98757309 B/op	    1069 allocs/op
+BenchmarkPDFRender/page=image/impl=pdfview-8           	       3	 103625224 ns/op	98765002 B/op	    1075 allocs/op
+BenchmarkPDFRender/page=image/impl=pdfview-8           	       3	 106505352 ns/op	98750858 B/op	    1069 allocs/op
+BenchmarkPDFRender/page=image/impl=pdfview-8           	       3	 105618608 ns/op	98746797 B/op	    1062 allocs/op
+# load after: 2.96 4.77 7.21
+# load after: 2.96 4.77 7.21
