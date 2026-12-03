@@ -74,9 +74,9 @@ func (c *lctx) fusedPlan(tr image.Rectangle, bg [4]uint8) (fusedPlanT, bool) {
 		// The arithmetic of l8state.row for a source alpha byte of 255.
 		var sa8 uint8 = 255
 		sa := float32(sa8) * (1.0 / 255)
-		sa *= op
+		sa = float32(sa * op) // rounded here so it is never fused into the sum below
 		lab := float32(da8) * (1.0 / 255)
-		ia := lab * (1 - sa)
+		ia := float32(lab * (1 - sa))
 		ao := sa + ia
 		if !(ao > 0) {
 			return fusedPlanT{}, false
@@ -90,7 +90,7 @@ func (c *lctx) fusedPlan(tr image.Rectangle, bg [4]uint8) (fusedPlanT, bool) {
 			stride: pm.Stride,
 			x0:     (tr.Min.X - n.x) * 4,
 			y0:     tr.Min.Y - n.y,
-			k:      int(w*(1<<fusedShift) + 0.5),
+			k:      int(float64(w*(1<<fusedShift)) + 0.5),
 		})
 		kf = append(kf, w)
 		da8 = l8q(ao)
@@ -119,9 +119,9 @@ func (p *fusedPlanT) planSum(kf []float64, bg [4]uint8) {
 	var wi int64
 	ws := make([]uint64, n)
 	for i := n - 1; i >= 0; i-- {
-		bound += 0.5 * suf
+		bound += float64(0.5 * suf)
 		w := kf[i] * suf
-		ws[i] = uint64(w*(1<<fusedShift) + 0.5)
+		ws[i] = uint64(float64(w*(1<<fusedShift)) + 0.5)
 		wi += int64(ws[i])
 		suf *= 1 - kf[i]
 	}

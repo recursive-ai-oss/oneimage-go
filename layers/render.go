@@ -389,7 +389,7 @@ func (c *lctx) q(v float32) float32 {
 	if v >= 1 {
 		return 1
 	}
-	return float32(int32(v*c.maxv+0.5)) * c.inv
+	return float32(int32(float32(v*c.maxv)+0.5)) * c.inv
 }
 
 // tile computes (or fetches) one tile and copies the part inside r to out.
@@ -520,12 +520,12 @@ func (c *lctx) storeSurf(s *surf, tr, r image.Rectangle, out *oneimage.Pixmap) {
 		case out.Pix8 != nil:
 			dst := out.Pix8[do : do+n]
 			for i, v := range src {
-				dst[i] = uint8(v*255 + 0.5)
+				dst[i] = uint8(float32(v*255) + 0.5)
 			}
 		case out.Pix16 != nil:
 			dst := out.Pix16[do : do+n]
 			for i, v := range src {
-				dst[i] = uint16(v*65535 + 0.5)
+				dst[i] = uint16(float32(v*65535) + 0.5)
 			}
 		default:
 			copy(out.PixF[do:do+n], src)
@@ -553,12 +553,12 @@ func (c *lctx) compute(tr image.Rectangle, key int) (*layerCached, error) {
 	case oneimage.Uint8:
 		e.px8 = make([]uint8, len(s.px))
 		for i, v := range s.px {
-			e.px8[i] = uint8(v*255 + 0.5)
+			e.px8[i] = uint8(float32(v*255) + 0.5)
 		}
 	case oneimage.Uint16:
 		e.px16 = make([]uint16, len(s.px))
 		for i, v := range s.px {
-			e.px16[i] = uint16(v*65535 + 0.5)
+			e.px16[i] = uint16(float32(v*65535) + 0.5)
 		}
 	default:
 		e.pxf = append([]float32(nil), s.px...)
@@ -784,21 +784,21 @@ func (c *lctx) blendOnto(dst, src, cov []float32, mode oneimage.BlendMode, comp 
 		}
 		dp := dst[4*i : 4*i+4 : 4*i+4]
 		if fast {
-			sa *= op
+			sa = float32(sa * op) // rounded here so it is never fused into the sum below
 			if sa <= 0 {
 				continue
 			}
 			ab := dp[3]
-			ia := ab * (1 - sa)
+			ia := float32(ab * (1 - sa))
 			ao := sa + ia
 			if ao <= 0 {
 				dp[0], dp[1], dp[2], dp[3] = 0, 0, 0, 0
 				continue
 			}
 			k := 1 / ao
-			dp[0] = c.q((sp[0]*sa + dp[0]*ia) * k)
-			dp[1] = c.q((sp[1]*sa + dp[1]*ia) * k)
-			dp[2] = c.q((sp[2]*sa + dp[2]*ia) * k)
+			dp[0] = c.q((float32(sp[0]*sa) + float32(dp[0]*ia)) * k)
+			dp[1] = c.q((float32(sp[1]*sa) + float32(dp[1]*ia)) * k)
+			dp[2] = c.q((float32(sp[2]*sa) + float32(dp[2]*ia)) * k)
 			dp[3] = c.q(ao)
 			continue
 		}
@@ -825,18 +825,18 @@ func (c *lctx) mixBack(dst, backup []float32, k float32, cov []float32) {
 	for i := 0; i < len(dst)/4; i++ {
 		kk := k
 		if cov != nil {
-			kk *= cov[i]
+			kk = float32(kk * cov[i])
 		}
 		d, b := dst[4*i:4*i+4:4*i+4], backup[4*i:4*i+4:4*i+4]
 		ra, ba := d[3], b[3]
-		a := ba + kk*(ra-ba)
+		a := ba + float32(kk*(ra-ba))
 		if a <= 0 {
 			d[0], d[1], d[2], d[3] = 0, 0, 0, 0
 			continue
 		}
 		for j := 0; j < 3; j++ {
-			pb := b[j] * ba
-			d[j] = c.q((pb + kk*(d[j]*ra-pb)) / a)
+			pb := float32(b[j] * ba)
+			d[j] = c.q((pb + float32(kk*(float32(d[j]*ra)-pb))) / a)
 		}
 		d[3] = c.q(a)
 	}
@@ -853,9 +853,9 @@ func (c *lctx) adjustInto(s *surf, n *rnode) {
 	for i, v := range s.px {
 		switch {
 		case pm.Pix8 != nil:
-			pm.Pix8[i] = uint8(v*255 + 0.5)
+			pm.Pix8[i] = uint8(float32(v*255) + 0.5)
 		case pm.Pix16 != nil:
-			pm.Pix16[i] = uint16(v*65535 + 0.5)
+			pm.Pix16[i] = uint16(float32(v*65535) + 0.5)
 		default:
 			pm.PixF[i] = v
 		}
@@ -948,7 +948,7 @@ func (c *lctx) maskCov(m *rmask, r image.Rectangle) []float32 {
 			if m.feather > 0 && !(mx >= 0 && mx < m.w && my >= 0 && my < m.h) {
 				v = out
 			}
-			cov[y*w+x] = (1 - d) + d*v
+			cov[y*w+x] = (1 - d) + float32(d*v)
 		}
 	}
 	return cov
@@ -980,7 +980,7 @@ func (c *lctx) blendPixelsU8(s *surf, n *rnode, cov []float32) bool {
 		if v >= 1 {
 			return 1
 		}
-		return float32(int32(v*maxv+0.5)) * inv
+		return float32(int32(float32(v*maxv)+0.5)) * inv
 	}
 	cnt := ov.Dx()
 	if maxv == 255 {
@@ -1010,21 +1010,21 @@ func (c *lctx) blendPixelsU8(s *surf, n *rnode, cov []float32) bool {
 			if sa <= 0 {
 				continue
 			}
-			sa *= op
+			sa = float32(sa * op) // rounded here so it is never fused into the sum below
 			if sa <= 0 {
 				continue
 			}
 			dp := dst[4*i : 4*i+4 : 4*i+4]
-			ia := dp[3] * (1 - sa)
+			ia := float32(dp[3] * (1 - sa))
 			ao := sa + ia
 			if ao <= 0 {
 				dp[0], dp[1], dp[2], dp[3] = 0, 0, 0, 0
 				continue
 			}
 			k := 1 / ao
-			dp[0] = q((float32(sb[0])*(1.0/255)*sa + dp[0]*ia) * k)
-			dp[1] = q((float32(sb[1])*(1.0/255)*sa + dp[1]*ia) * k)
-			dp[2] = q((float32(sb[2])*(1.0/255)*sa + dp[2]*ia) * k)
+			dp[0] = q((float32(float32(sb[0])*(1.0/255)*sa) + float32(dp[0]*ia)) * k)
+			dp[1] = q((float32(float32(sb[1])*(1.0/255)*sa) + float32(dp[1]*ia)) * k)
+			dp[2] = q((float32(float32(sb[2])*(1.0/255)*sa) + float32(dp[2]*ia)) * k)
 			dp[3] = q(ao)
 		}
 	}
@@ -1039,7 +1039,7 @@ func layerQ8(v float32) float32 {
 	if v >= 1 {
 		return 1
 	}
-	return float32(int32(v*255+0.5)) * (1.0 / 255)
+	return float32(int32(float32(v*255)+0.5)) * (1.0 / 255)
 }
 
 // blendRowU8Doc8 is blendPixelsU8 for one row of an 8-bit document. When the
@@ -1078,14 +1078,14 @@ func blendRowU8Doc8(dst []float32, src []uint8, cov []float32, op float32) {
 			mOut = [4]float32(dp)
 			continue
 		}
-		sa *= op
+		sa = float32(sa * op) // rounded here so it is never fused into the sum below
 		if sa <= 0 {
 			mOut = [4]float32(dp)
 			continue
 		}
 		if sa != lsa || dp[3] != lab {
 			lsa, lab = sa, dp[3]
-			ia = lab * (1 - sa)
+			ia = float32(lab * (1 - sa))
 			ao = sa + ia
 			k, qao = 0, 0
 			if ao > 0 {
@@ -1099,16 +1099,16 @@ func blendRowU8Doc8(dst []float32, src []uint8, cov []float32, op float32) {
 			continue
 		}
 		if ao == 1 {
-			dp[0] = layerQ8(float32(sb[0])*(1.0/255)*sa + dp[0]*ia)
-			dp[1] = layerQ8(float32(sb[1])*(1.0/255)*sa + dp[1]*ia)
-			dp[2] = layerQ8(float32(sb[2])*(1.0/255)*sa + dp[2]*ia)
+			dp[0] = layerQ8(float32(float32(sb[0])*(1.0/255)*sa) + float32(dp[0]*ia))
+			dp[1] = layerQ8(float32(float32(sb[1])*(1.0/255)*sa) + float32(dp[1]*ia))
+			dp[2] = layerQ8(float32(float32(sb[2])*(1.0/255)*sa) + float32(dp[2]*ia))
 			dp[3] = 1
 			mOut = [4]float32(dp)
 			continue
 		}
-		dp[0] = layerQ8((float32(sb[0])*(1.0/255)*sa + dp[0]*ia) * k)
-		dp[1] = layerQ8((float32(sb[1])*(1.0/255)*sa + dp[1]*ia) * k)
-		dp[2] = layerQ8((float32(sb[2])*(1.0/255)*sa + dp[2]*ia) * k)
+		dp[0] = layerQ8((float32(float32(sb[0])*(1.0/255)*sa) + float32(dp[0]*ia)) * k)
+		dp[1] = layerQ8((float32(float32(sb[1])*(1.0/255)*sa) + float32(dp[1]*ia)) * k)
+		dp[2] = layerQ8((float32(float32(sb[2])*(1.0/255)*sa) + float32(dp[2]*ia)) * k)
 		dp[3] = qao
 		mOut = [4]float32(dp)
 	}
