@@ -61,6 +61,26 @@ func toneWorking(p *Pixmap) (*Pixmap, func(*Pixmap) (*Pixmap, error), error) {
 	if f.Alpha != AlphaPremultiplied && f.Sample != Float16 {
 		return p, func(r *Pixmap) (*Pixmap, error) { return r, nil }, nil
 	}
+	if f == RGBA8 && pixmapOpaque8(p) {
+		// Premultiplied and straight alpha are the same bytes where alpha is 255,
+		// so an opaque image is read in place as straight RGBA, and a result that
+		// is still opaque goes back the same way. The view shares p's samples.
+		v := *p
+		v.Format = NRGBA8
+		return &v, func(r *Pixmap) (*Pixmap, error) {
+			if r.Format == NRGBA8 && pixmapOpaque8(r) {
+				v := *r
+				v.Format = RGBA8
+				return &v, nil
+			}
+			if r.Format.Alpha == AlphaStraight && r.Format.HasAlpha() {
+				t := r.Format
+				t.Alpha = AlphaPremultiplied
+				return r.Convert(t)
+			}
+			return r, nil
+		}, nil
+	}
 	g := f
 	if g.Alpha == AlphaPremultiplied {
 		g.Alpha = AlphaStraight

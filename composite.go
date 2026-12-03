@@ -77,7 +77,7 @@ func (o *compositeOp) Apply(img *Image) (*Image, error) {
 		}
 		// w is a private copy when p needed converting, so it can be drawn on
 		// directly; otherwise it is the caller's pixmap and must be cloned.
-		out := compositeRegion(ctx, o.cfg.par, w, ow, o.x, o.y, mode, comp, op, lin, w != p)
+		out := compositeRegion(ctx, o.cfg.par, w, ow, o.x, o.y, mode, comp, op, lin, w != p && !pixSharesSamples(w, p))
 		return restore(out)
 	})
 }

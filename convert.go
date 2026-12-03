@@ -4,6 +4,7 @@ import (
 	"image"
 	"image/color"
 	"sync"
+	"sync/atomic"
 
 	"recursiveai.org/go/oneimage/internal/par"
 )
@@ -232,6 +233,22 @@ func convertU8AlphaMode(p, q *Pixmap) {
 			}
 		}
 	})
+}
+
+// pixmapOpaque8 reports whether an 8-bit pixmap with alpha as its last channel
+// has alpha 255 everywhere. It stops at the first transparent row.
+func pixmapOpaque8(p *Pixmap) bool {
+	nc := p.Format.Channels()
+	w, h := p.Rect.Dx(), p.Rect.Dy()
+	var bad atomic.Bool
+	par.Rows(workersFor(0), h, int64(w)*int64(h), func(lo, hi int) {
+		for y := lo; y < hi && !bad.Load(); y++ {
+			if !u8RowOpaque(p.Pix8[y*p.Stride:y*p.Stride+w*nc], nc) {
+				bad.Store(true)
+			}
+		}
+	})
+	return !bad.Load()
 }
 
 // u8RowOpaque reports whether every alpha sample (the last of each nc) is 255.
@@ -476,4 +493,10 @@ func (p *Pixmap) copyBE(pix []uint8, stride int) {
 			out[2*i], out[2*i+1] = uint8(v>>8), uint8(v)
 		}
 	}
+}
+
+// pixSharesSamples reports whether two 8-bit pixmaps are views of the same
+// first sample.
+func pixSharesSamples(a, b *Pixmap) bool {
+	return len(a.Pix8) > 0 && len(b.Pix8) > 0 && &a.Pix8[0] == &b.Pix8[0]
 }
