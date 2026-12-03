@@ -252,6 +252,11 @@ func (d *jpegDec) scan(b []byte) error {
 			rst++
 		}
 		my, mx := mcu/mcuW, mcu%mcuW
+		if mx == 0 {
+			if err := d.cancelled(); err != nil {
+				return err
+			}
+		}
 		if single {
 			if err := sc.block(d, sc, 0, sc.comps[0], mx, my); err != nil {
 				return err

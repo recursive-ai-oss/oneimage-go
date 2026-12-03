@@ -2,11 +2,14 @@ package pdf
 
 import (
 	"bytes"
+	"context"
+	"errors"
 	"fmt"
 	"image"
 	"image/color"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 
 	"recursiveai.org/go/onepdf"
@@ -79,9 +82,8 @@ func renderedPixel(t *testing.T, pm *oneimage.Pixmap, x, y int) [3]int {
 	return [3]int{int(p[0]), int(p[1]), int(p[2])}
 }
 
-// A JPEG 2000 image whose colour is described by an embedded profile is
-// converted to sRGB by the decoder, because the reader has no way to be told
-// the profile.
+// A JPEG 2000 image whose colour is described by an embedded profile is handed
+// to the reader as an ICCBased space (ISO 32000-2 8.9.5.3) and converted there.
 func TestJPXEmbeddedProfileConverted(t *testing.T) {
 	src := readJPX(t, "jp2-srgb.jp2")
 	ref, err := jpx.Decode(src, nil)
@@ -247,4 +249,124 @@ func TestDCTColorTransform(t *testing.T) {
 	near(renderedPixel(t, render1(t, dctDoc(rgbNamed, "")), 8, 8), [3]int{255, 0, 0}, "named RGB, default")
 	near(renderedPixel(t, render1(t, dctDoc(rgbNamed, " /DecodeParms << /ColorTransform 1 >>")), 8, 8), [3]int{255, 0, 0}, "named RGB, ColorTransform 1")
 	near(renderedPixel(t, render1(t, dctDoc(rgbNamed, " /DecodeParms << /ColorTransform 0 >>")), 8, 8), [3]int{76, 85, 255}, "named RGB, ColorTransform 0")
+}
+
+// countCtx is a context that reports cancellation once Err has been asked
+// more than limit times (never when limit is 0), and counts the questions.
+type countCtx struct {
+	context.Context
+	n     atomic.Int64
+	limit int64
+}
+
+func (c *countCtx) Err() error {
+	if n := c.n.Add(1); c.limit > 0 && n > c.limit {
+		return context.Canceled
+	}
+	return nil
+}
+
+// A cancelled context stops a decode part-way: the decoder asks the context
+// as it works, and once it says no, returns its error after a fraction of the
+// questions a complete decode asks.
+func TestDecodersStopWhenContextCancelled(t *testing.T) {
+	big := image.NewNRGBA(image.Rect(0, 0, 1024, 1024))
+	for i := range big.Pix {
+		big.Pix[i] = byte(i*7 + i/1024)
+	}
+	var jbuf bytes.Buffer
+	if err := oneimage.EncodeJPEG(&jbuf, big, &oneimage.JPEGOptions{Quality: 90}); err != nil {
+		t.Fatal(err)
+	}
+	jpg := jbuf.Bytes()
+	cases := []struct {
+		name string
+		dec  ctxDecoder
+		req  *onepdf.ImageRequest
+	}{
+		{"jpeg", decodeDCTContext, &onepdf.ImageRequest{Data: jpg, ColorTransform: -1}},
+		{"jpx", decodeJPXContext, &onepdf.ImageRequest{Data: readJPX(t, "tiles-32.j2k")}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			full := &countCtx{Context: context.Background()}
+			if _, err := c.dec(full, c.req); err != nil {
+				t.Fatal(err)
+			}
+			total := full.n.Load()
+			if total < 8 {
+				t.Fatalf("a full decode asked the context %d times; too few to show an early stop", total)
+			}
+			cut := &countCtx{Context: context.Background(), limit: total / 4}
+			if _, err := c.dec(cut, c.req); !errors.Is(err, context.Canceled) {
+				t.Fatalf("err = %v, want context.Canceled", err)
+			}
+			if got := cut.n.Load(); got > total/4+8 {
+				t.Errorf("decode asked the context %d times after it was cancelled at %d (full decode: %d)", got, total/4, total)
+			}
+		})
+	}
+}
+
+// The reader calls the decoders through their context form.
+func TestDecodersTakeContext(t *testing.T) {
+	set := imageDecoders(&config{jpx: true, jbig2: true})
+	for _, f := range []string{"DCTDecode", "JPXDecode", "JBIG2Decode"} {
+		d, ok := set.Lookup(f)
+		if !ok {
+			t.Fatalf("%s not registered", f)
+		}
+		if _, ok := d.(onepdf.ContextImageDecoder); !ok {
+			t.Errorf("%s decoder does not implement ContextImageDecoder", f)
+		}
+	}
+}
+
+// The codestream's colour specification travels with the samples: an enumerated
+// space as a device space, an embedded profile as ICCBased, nothing for a file
+// that states none the reader can take.
+func TestJPXReportsItsColourSpace(t *testing.T) {
+	src := readJPX(t, "jp2-srgb.jp2")
+	got, err := decodeJPX(&onepdf.ImageRequest{Data: src})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Space == nil || got.Space.Family != "DeviceRGB" || got.Space.Components != 3 {
+		t.Errorf("enumerated sRGB: Space = %+v", got.Space)
+	}
+	tagged := jp2WithProfile(t, src, oneimage.DisplayP3().Bytes())
+	got, err = decodeJPX(&onepdf.ImageRequest{Data: tagged})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Space == nil || got.Space.Family != "ICCBased" || got.Space.Components != 3 {
+		t.Errorf("profile: Space = %+v", got.Space)
+	}
+	// The samples are the stored ones, not converted.
+	ref, _ := jpx.Decode(src, nil)
+	if int(got.Samples[0]) != int(ref.Channels[0].Pix[0]) {
+		t.Errorf("first sample %d, stored %d", got.Samples[0], ref.Channels[0].Pix[0])
+	}
+}
+
+// A target size lets the decoder drop wavelet levels, never below the target.
+func TestJPXTargetSizeReducesDecode(t *testing.T) {
+	data := readJPX(t, "rgb8.j2k")
+	info, err := jpx.Identify(data, nil)
+	if err != nil || info.MaxReduce < 2 {
+		t.Fatalf("sample: %+v, %v", info, err)
+	}
+	for _, tw := range []int{info.Width, info.Width/2 + 1, info.Width / 4, 1} {
+		th := tw * info.Height / info.Width
+		got, err := decodeJPX(&onepdf.ImageRequest{Data: data, TargetWidth: tw, TargetHeight: th})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.Width < tw || got.Height < th {
+			t.Errorf("target %dx%d: got %dx%d, smaller than the target", tw, th, got.Width, got.Height)
+		}
+		if tw <= info.Width/4 && got.Width >= info.Width {
+			t.Errorf("target %dx%d: decoded at full size %dx%d", tw, th, got.Width, got.Height)
+		}
+	}
 }

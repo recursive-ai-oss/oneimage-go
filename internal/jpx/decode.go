@@ -38,7 +38,10 @@
 // Streams that ask for more than [Limits] allow fail with [ErrLimit].
 package jpx
 
-import "math"
+import (
+	"context"
+	"math"
+)
 
 // Options selects what Decode produces.
 type Options struct {
@@ -54,6 +57,9 @@ type Options struct {
 	Strict bool
 	// Limits bounds the work; nil means DefaultLimits.
 	Limits *Limits
+	// Context, when set, stops the decode early: it is checked between tiles
+	// and between code-blocks, and the decode returns the context's error.
+	Context context.Context
 }
 
 // Rect is a pixel rectangle, X0 and Y0 inclusive, X1 and Y1 exclusive.
@@ -232,6 +238,9 @@ type Component struct {
 func (cs *codestream) decodeComponents(o *Options, reduce int, region Rect) ([]*Component, []*plane, bool, error) {
 	s := &cs.siz
 	strict := o != nil && o.Strict
+	if o != nil {
+		cs.ctx = o.Context
+	}
 	minDx, minDy := s.comps[0].dx, s.comps[0].dy
 	for _, c := range s.comps {
 		minDx, minDy = min(minDx, c.dx), min(minDy, c.dy)
@@ -290,6 +299,9 @@ func (cs *codestream) decodeComponents(o *Options, reduce int, region Rect) ([]*
 		var skip func(*tileDecoder) bool
 		if region.set() {
 			skip = func(td *tileDecoder) bool { return !td.touches(region, reduce, minDx, minDy) }
+		}
+		if err := cs.cancelled(); err != nil {
+			return nil, nil, false, err
 		}
 		td, err := cs.newTileDecoderIf(idx, ti, reduce, strict, skip)
 		if err != nil {

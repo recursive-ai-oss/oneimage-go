@@ -98,6 +98,9 @@ func (jpegDecoder) DecodeRows(data []byte, req *DecodeRequest, frame, rows int, 
 	ri := d.restart
 	rst := 0
 	for m := 0; m < d.mcusY && yNext < region.Max.Y; m++ {
+		if err := d.cancelled(); err != nil {
+			return true, err
+		}
 		if nm == winMCU {
 			// Drop the MCU rows nothing needs any more.
 			keep := winMCU

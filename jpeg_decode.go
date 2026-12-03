@@ -197,6 +197,15 @@ func (d *jpegDec) segment() ([]byte, error) {
 // parseHeader reads markers up to the first scan (or the end), for Identify.
 func (d *jpegDec) parseHeader() error { return d.parse(true) }
 
+// cancelled returns the caller's context error once it is done: a long scan
+// stops within an MCU row of the cancellation.
+func (d *jpegDec) cancelled() error {
+	if d.req == nil || d.req.Context == nil {
+		return nil
+	}
+	return d.req.Context.Err()
+}
+
 // decode parses the whole file, decoding scans as they come, and returns the
 // pixels.
 func (d *jpegDec) decode() (*Pixmap, error) {
