@@ -6,8 +6,10 @@ import (
 	"errors"
 	"image"
 	"io"
+	"sync"
 
 	"recursiveai.org/go/oneimage"
+	"recursiveai.org/go/oneimage/internal/par"
 )
 
 func image16rect(w, h int) image.Rectangle { return image.Rect(0, 0, w, h) }
@@ -297,7 +299,11 @@ func (p *parsed) mergedSamples(lim Limits, ilim oneimage.Limits) (*samples, erro
 		}
 		planes, err = decodePlanes(p.par, need, big, func(c int) ([]byte, error) {
 			out := make([]byte, plane)
-			cp := starts[c]
+			// Row offsets first (the counts were checked above), then row
+			// bands on several goroutines; the error of the lowest failing
+			// row is the one returned.
+			offs := make([]int64, h.h+1)
+			offs[0] = starts[c]
 			for y := 0; y < h.h; y++ {
 				i := int64(c*h.h+y) * int64(cs)
 				var n int64
@@ -306,10 +312,24 @@ func (p *parsed) mergedSamples(lim Limits, ilim oneimage.Limits) (*samples, erro
 				} else {
 					n = int64(binary.BigEndian.Uint16(d[i:]))
 				}
-				if err := unpackBits(out[int64(y)*int64(rb):int64(y+1)*int64(rb)], d[cp:cp+n]); err != nil {
-					return nil, err
+				offs[y+1] = offs[y] + n
+			}
+			var mu sync.Mutex
+			badRow, bad := h.h, error(nil)
+			par.Rows(max(1, parWorkers(p.par)/need), h.h, plane, func(lo, hi int) {
+				for y := lo; y < hi; y++ {
+					if err := unpackBits(out[int64(y)*int64(rb):int64(y+1)*int64(rb)], d[offs[y]:offs[y+1]]); err != nil {
+						mu.Lock()
+						if y < badRow {
+							badRow, bad = y, err
+						}
+						mu.Unlock()
+						return
+					}
 				}
-				cp += n
+			})
+			if bad != nil {
+				return nil, bad
 			}
 			return out, nil
 		})

@@ -7,6 +7,7 @@ import (
 	"sync"
 
 	"recursiveai.org/go/oneimage"
+	"recursiveai.org/go/oneimage/internal/par"
 )
 
 // samples is the decoded content of one raster: its colour channels (as
@@ -195,68 +196,88 @@ func (s *samples) labToRGB() ([][]byte, int, error) {
 }
 
 // interleave packs planes (nil entries become fill) into one pixmap of k
-// channels at the given sample depth.
+// channels at the given sample depth. Row bands are packed on several
+// goroutines; each writes only its own pixels.
 func interleave(planes [][]byte, w, h, depth int, f oneimage.PixelFormat, fill []float32) *oneimage.Pixmap {
-	n := w * h
 	pm := oneimage.NewPixmap(image16rect(w, h), f)
 	k := len(planes)
-	switch depth {
-	case 8:
-		for c, p := range planes {
-			if p == nil {
-				v := uint8(fill[c]*255 + 0.5)
-				for i := 0; i < n; i++ {
-					pm.Pix8[i*k+c] = v
+	par.Rows(0, h, int64(w)*int64(h)*int64(k), func(lo, hi int) {
+		i0, i1 := lo*w, hi*w
+		switch depth {
+		case 8:
+			if k == 4 && planes[0] != nil && planes[1] != nil && planes[2] != nil && planes[3] != nil {
+				// The usual RGBA case: one four-byte store per pixel.
+				p0, p1, p2, p3 := planes[0][i0:i1], planes[1][i0:i1], planes[2][i0:i1], planes[3][i0:i1]
+				dst := pm.Pix8[i0*4 : i1*4]
+				for i := range p0 {
+					*(*[4]byte)(dst[i*4:]) = [4]byte{p0[i], p1[i], p2[i], p3[i]}
 				}
-				continue
+				break
 			}
-			p = p[:n]
-			dst := pm.Pix8[c:]
-			switch k {
-			case 1:
-				copy(pm.Pix8, p)
-			case 2:
-				for i, v := range p {
-					dst[i*2] = v
+			if k == 3 && planes[0] != nil && planes[1] != nil && planes[2] != nil {
+				p0, p1, p2 := planes[0][i0:i1], planes[1][i0:i1], planes[2][i0:i1]
+				dst := pm.Pix8[i0*3 : i1*3]
+				for i := range p0 {
+					*(*[3]byte)(dst[i*3:]) = [3]byte{p0[i], p1[i], p2[i]}
 				}
-			case 3:
-				for i, v := range p {
-					dst[i*3] = v
+				break
+			}
+			for c, p := range planes {
+				if p == nil {
+					v := uint8(fill[c]*255 + 0.5)
+					for i := i0; i < i1; i++ {
+						pm.Pix8[i*k+c] = v
+					}
+					continue
 				}
-			default:
-				for i, v := range p {
-					dst[i*4] = v
+				p = p[i0:i1]
+				dst := pm.Pix8[i0*k+c : i1*k]
+				switch k {
+				case 1:
+					copy(pm.Pix8[i0:i1], p)
+				case 2:
+					for i, v := range p {
+						dst[i*2] = v
+					}
+				case 3:
+					for i, v := range p {
+						dst[i*3] = v
+					}
+				default:
+					for i, v := range p {
+						dst[i*4] = v
+					}
+				}
+			}
+		case 16:
+			for c, p := range planes {
+				if p == nil {
+					v := uint16(fill[c]*65535 + 0.5)
+					for i := i0; i < i1; i++ {
+						pm.Pix16[i*k+c] = v
+					}
+					continue
+				}
+				p = p[:w*h*2]
+				for i := i0; i < i1; i++ {
+					pm.Pix16[i*k+c] = binary.BigEndian.Uint16(p[i*2:])
+				}
+			}
+		default:
+			for c, p := range planes {
+				if p == nil {
+					for i := i0; i < i1; i++ {
+						pm.PixF[i*k+c] = fill[c]
+					}
+					continue
+				}
+				p = p[:w*h*4]
+				for i := i0; i < i1; i++ {
+					pm.PixF[i*k+c] = f32at(p, i)
 				}
 			}
 		}
-	case 16:
-		for c, p := range planes {
-			if p == nil {
-				v := uint16(fill[c]*65535 + 0.5)
-				for i := 0; i < n; i++ {
-					pm.Pix16[i*k+c] = v
-				}
-				continue
-			}
-			p = p[:n*2]
-			for i := 0; i < n; i++ {
-				pm.Pix16[i*k+c] = binary.BigEndian.Uint16(p[i*2:])
-			}
-		}
-	default:
-		for c, p := range planes {
-			if p == nil {
-				for i := 0; i < n; i++ {
-					pm.PixF[i*k+c] = fill[c]
-				}
-				continue
-			}
-			p = p[:n*4]
-			for i := 0; i < n; i++ {
-				pm.PixF[i*k+c] = f32at(p, i)
-			}
-		}
-	}
+	})
 	return pm
 }
 
@@ -317,10 +338,19 @@ func (s *samples) pixmap(rgba, unmatte bool) (*oneimage.Pixmap, error) {
 // unmatteWhite turns colours blended with white into straight colours:
 // (stored - white*(1-a)) / a, with colour 0 under zero alpha.
 func unmatteWhite(pm *oneimage.Pixmap, colors int) {
+	h := pm.Rect.Dy()
+	par.Rows(0, h, int64(len(pm.Pix8)+len(pm.Pix16)), func(lo, hi int) {
+		unmatteRows(pm, colors, lo, hi)
+	})
+}
+
+// unmatteRows is unmatteWhite for rows lo to hi.
+func unmatteRows(pm *oneimage.Pixmap, colors, lo, hi int) {
 	k := pm.Format.Channels()
+	w := pm.Rect.Dx()
 	switch {
 	case pm.Pix8 != nil:
-		for i := 0; i+k <= len(pm.Pix8); i += k {
+		for i := lo * w * k; i+k <= min(len(pm.Pix8), hi*w*k); i += k {
 			a := int(pm.Pix8[i+k-1])
 			if a == 255 {
 				continue
@@ -335,7 +365,7 @@ func unmatteWhite(pm *oneimage.Pixmap, colors int) {
 			}
 		}
 	case pm.Pix16 != nil:
-		for i := 0; i+k <= len(pm.Pix16); i += k {
+		for i := lo * w * k; i+k <= min(len(pm.Pix16), hi*w*k); i += k {
 			a := float64(pm.Pix16[i+k-1]) / 65535
 			if a == 1 {
 				continue
@@ -350,7 +380,7 @@ func unmatteWhite(pm *oneimage.Pixmap, colors int) {
 			}
 		}
 	case pm.PixF != nil:
-		for i := 0; i+k <= len(pm.PixF); i += k {
+		for i := lo * w * k; i+k <= min(len(pm.PixF), hi*w*k); i += k {
 			a := pm.PixF[i+k-1]
 			if a >= 1 {
 				continue

@@ -499,8 +499,11 @@ func unpackBits(dst, src []byte) error {
 			}
 			b := src[i]
 			i++
-			for k := 0; k < c; k++ {
-				dst[o+k] = b
+			r := dst[o : o+c]
+			r[0] = b
+			// Fill by doubling: copy what is already written over what is not.
+			for n := 1; n < len(r); n *= 2 {
+				copy(r[n:], r[:n])
 			}
 			o += c
 		}
