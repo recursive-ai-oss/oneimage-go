@@ -15,9 +15,13 @@ import (
 
 // surface is the raster a page is drawn on: 8-bit RGBA with straight alpha,
 // rows top to bottom, no padding.
+//
+// A group's surface covers only part of the page: (ox, oy) is the frame pixel
+// its first pixel stands for, so painting always uses frame coordinates.
 type surface struct {
-	w, h int
-	pix  []uint8
+	w, h   int
+	ox, oy int
+	pix    []uint8
 }
 
 func newSurface(w, h int) *surface { return &surface{w: w, h: h, pix: make([]uint8, 4*w*h)} }
@@ -280,7 +284,7 @@ func (p *paint) simple() bool { return p.blend == device.BlendNormal && p.mask =
 // compositeRow lays the paint over row y from column x0 with the coverage
 // cov: the one place pixels of a shape reach the surface.
 func (d *pageDevice) compositeRow(y, x0 int, cov []float32, p *paint) {
-	if !p.simple() {
+	if !p.simple() || d.g.special {
 		d.compositeAdvanced(y, x0, cov, p)
 		return
 	}
@@ -289,7 +293,8 @@ func (d *pageDevice) compositeRow(y, x0 int, cov []float32, p *paint) {
 
 func (d *pageDevice) compositeSimple(s *surface, y, x0 int, cov []float32, p *paint) {
 	n := len(cov)
-	row := s.pix[(y*s.w+x0)*4 : (y*s.w+x0+n)*4]
+	o := ((y-s.oy)*s.w + x0 - s.ox) * 4
+	row := s.pix[o : o+n*4]
 	if p.src == nil {
 		shape.SolidRow(row, cov, &p.cs, p.alpha)
 		return
