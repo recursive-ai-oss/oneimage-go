@@ -165,6 +165,12 @@ func (e *encoder) chooseFilter() (int, bool) {
 	// Every level is judged on its own copy of the frame, so the levels of
 	// a round are measured side by side; the winner is then picked in the
 	// same order a sequential search would use.
+	//
+	// Big frames are judged on every step-th macroblock row only: a row's
+	// filtering reads and writes at most four pixel rows above it, so rows
+	// that far apart are independent, and the sample ranks the levels as the
+	// whole frame does for a fraction of the work.
+	step := max(1, min(4, e.mbh/6))
 	sse := func(level int) float64 {
 		filters := make([]mbFilter, len(e.mbs))
 		for i := range e.mbs {
@@ -176,9 +182,13 @@ func (e *encoder) chooseFilter() (int, bool) {
 		f.U = append([]byte(nil), e.f.U...)
 		f.V = append([]byte(nil), e.f.V...)
 		if level > 0 {
-			applyLoopFilter(e.opt.Workers, &f, e.mbw, e.mbh, filters, false)
+			if step == 1 {
+				applyLoopFilter(e.opt.Workers, &f, e.mbw, e.mbh, filters, false)
+			} else {
+				applyLoopFilterRows(&f, e.mbw, e.mbh, filters, step)
+			}
 		}
-		return e.errorOf(&f)
+		return e.errorOf(&f, step)
 	}
 	round := func(levels []int) []float64 {
 		out := make([]float64, len(levels))
@@ -224,22 +234,33 @@ func (e *encoder) chooseFilter() (int, bool) {
 // autoFilter is the FilterStrength value that asks for the PSNR search.
 const autoFilter = -1
 
-func (e *encoder) errorOf(f *Frame) float64 {
+// errorOf is the squared error of f against the source: over the whole frame
+// when step is 1, otherwise over the sampled macroblock rows (see
+// sampledRow) and the three pixel rows above each that the filter can reach.
+func (e *encoder) errorOf(f *Frame, step int) float64 {
 	var s float64
-	sq := func(a, b []byte, w, h, as, bs int) {
-		for y := 0; y < h; y++ {
-			ra := a[y*as : y*as+w]
-			rb := b[y*bs : y*bs+w]
-			for x := range ra {
-				d := int(ra[x]) - int(rb[x])
-				s += float64(d * d)
+	sq := func(a, b []byte, w, h, as, bs, mbRows int) {
+		for my := 0; my*mbRows < h; my++ {
+			if !sampledRow(my, step) {
+				continue
+			}
+			y0, y1 := max(0, my*mbRows-3), min(h, (my+1)*mbRows)
+			for y := y0; y < y1; y++ {
+				ra := a[y*as : y*as+w]
+				rb := b[y*bs : y*bs+w]
+				var rs int
+				for x := range ra {
+					d := int(ra[x]) - int(rb[x])
+					rs += d * d
+				}
+				s += float64(rs)
 			}
 		}
 	}
-	sq(f.Y, e.src.Y, e.w, e.h, f.YStride, e.src.YStride)
+	sq(f.Y, e.src.Y, e.w, e.h, f.YStride, e.src.YStride, 16)
 	cw, ch := (e.w+1)>>1, (e.h+1)>>1
-	sq(f.U, e.src.U, cw, ch, f.UVStride, e.src.UVStride)
-	sq(f.V, e.src.V, cw, ch, f.UVStride, e.src.UVStride)
+	sq(f.U, e.src.U, cw, ch, f.UVStride, e.src.UVStride, 8)
+	sq(f.V, e.src.V, cw, ch, f.UVStride, e.src.UVStride, 8)
 	return s
 }
 

@@ -18,7 +18,7 @@ func testSource(w, h int, seed int64) *Source {
 			rgba[o+3] = 255
 		}
 	}
-	return NewSource(rgba, 4*w, w, h, false)
+	return NewSource(rgba, 4*w, w, h, false, 0)
 }
 
 func psnrYUV(a *Source, f *Frame) float64 {

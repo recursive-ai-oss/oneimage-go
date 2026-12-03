@@ -361,7 +361,7 @@ func (e *webpEnc) encodeFrame(f *Pixmap, x, y, w, h int) (*webpFrameData, error)
 		}
 		writeChunk(&buf, ccALPH, encodeAlphaPlane(alpha, w, h, e.effort, workersFor(e.par)))
 	}
-	src := vp8.NewSource(rgba, 4*w, w, h, hasAlpha)
+	src := vp8.NewSource(rgba, 4*w, w, h, hasAlpha, workersFor(e.par))
 	data, err := e.encodeLossy(src, rgba, w, h)
 	if err != nil {
 		if errors.Is(err, vp8.ErrTooLarge) {

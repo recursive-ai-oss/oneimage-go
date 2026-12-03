@@ -155,3 +155,21 @@ func treeCost(t []int8, probs []uint8, value int) float32 {
 	}
 	return c
 }
+
+// bModePaths holds the tree path of every subblock mode, so the mode search
+// prices a mode without walking the tree.
+var bModePaths = func() (p [10][]treeStep) {
+	for m := range p {
+		p[m], _ = treePath(bModeTree[:], m, 0, nil)
+	}
+	return
+}()
+
+// bModeCost is the cost in bits of coding subblock mode m with probs.
+func bModeCost(probs []uint8, m int) float32 {
+	var c float32
+	for _, s := range bModePaths[m] {
+		c += bitCost(probs[s.prob], s.bit)
+	}
+	return c
+}

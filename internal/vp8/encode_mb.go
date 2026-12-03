@@ -91,40 +91,40 @@ func lvBits(v int) float32 {
 // together with an estimate of the bits the block takes.
 func quantize(coef *[16]int, first int, q [2]int32, lv *[16]int16, deq *[16]int16) (end int, bits float32) {
 	end = first
+	// l = floor(|c|/step + bias) in 17-bit fixed point: one division per
+	// step rather than one per coefficient.
+	invDC := (1<<17 + int(q[0])/2) / int(q[0])
+	invAC := (1<<17 + int(q[1])/2) / int(q[1])
+	const rndDC, rndAC = 65536, 55050 // biasDC and biasAC in 17-bit fixed point
+	stepAC := int(q[1])
+	var run float32 // bits of the levels so far; bits keeps the value at the last nonzero level
 	for i := first; i < 16; i++ {
-		r := zigzag[i]
-		c := coef[r]
-		step := q[1]
-		bias := biasAC
+		c := coef[zigzag[i]&15]
+		step, inv, rnd := stepAC, invAC, rndAC
 		if i == 0 {
-			step, bias = q[0], biasDC
+			step, inv, rnd = int(q[0]), invDC, rndDC
 		}
 		a := c
 		if a < 0 {
 			a = -a
 		}
-		l := int((float32(a) + float32(step)*float32(bias)) / float32(step))
-		if l > 2047 {
-			l = 2047
+		l := min((a*inv+rnd)>>17, 2047)
+		if l == 0 {
+			lv[i] = 0
+			deq[zigzag[i]&15] = 0
+			run++
+			continue
 		}
+		run += levelBits[l]
+		bits = run
+		end = i + 1
 		if c < 0 {
 			l = -l
 		}
 		lv[i] = int16(l)
-		deq[r] = int16(l * int(step))
-		if l != 0 {
-			end = i + 1
-		}
+		deq[zigzag[i]&15] = int16(l * step)
 	}
-	for i := first; i < end; i++ {
-		if lv[i] == 0 {
-			bits++
-		} else {
-			bits += lvBits(int(lv[i]))
-		}
-	}
-	bits += 0.5
-	return
+	return end, bits + 0.5
 }
 
 // blockBits estimates the bits of levels lv[first:end].
@@ -202,10 +202,10 @@ func residual4(src []byte, sstride int, pred []byte, pstride int, out *[16]int) 
 func ssd4(src []byte, sstride int, rec []byte, rstride int) int {
 	s := 0
 	for r := 0; r < 4; r++ {
-		for c := 0; c < 4; c++ {
-			d := int(src[r*sstride+c]) - int(rec[r*rstride+c])
-			s += d * d
-		}
+		a := src[r*sstride : r*sstride+4 : r*sstride+4]
+		b := rec[r*rstride : r*rstride+4 : r*rstride+4]
+		d0, d1, d2, d3 := int(a[0])-int(b[0]), int(a[1])-int(b[1]), int(a[2])-int(b[2]), int(a[3])-int(b[3])
+		s += d0*d0 + d1*d1 + d2*d2 + d3*d3
 	}
 	return s
 }
@@ -427,8 +427,34 @@ func (e *encoder) tryI4(mx, my int, mb *encMB) candidate {
 		var bestLv [16]int16
 		var bestEnd int
 		var bestMode uint8
-		for mi := 0; mi < nmodes; mi++ {
-			m := order[mi]
+		// Rank the modes by how well their bare prediction matches the
+		// source plus the cost of naming the mode, and run the full
+		// transform-and-quantize trial only on the best few.
+		trials := order[:nmodes]
+		var picked [i4Trials]uint8
+		if e.opt.Effort < 5 && nmodes > i4Trials {
+			var sc [i4Trials]float32
+			np := 0
+			for mi := 0; mi < nmodes; mi++ {
+				m := order[mi]
+				predict4(m, yw, o, ybps)
+				v := q.lambda * (float32(satd4(sp, ss, yw[o:], ybps))*satdK/float32(q.y1[1]) + bModeCost(probs, int(m)))
+				k := np
+				if np < i4Trials {
+					np++
+				} else if v >= sc[i4Trials-1] {
+					continue
+				} else {
+					k = i4Trials - 1
+				}
+				for ; k > 0 && sc[k-1] > v; k-- {
+					sc[k], picked[k] = sc[k-1], picked[k-1]
+				}
+				sc[k], picked[k] = v, m
+			}
+			trials = picked[:]
+		}
+		for _, m := range trials {
 			predict4(m, yw, o, ybps)
 			var res, co [16]int
 			residual4(sp, ss, yw[o:], ybps, &res)
@@ -442,7 +468,7 @@ func (e *encoder) tryI4(mx, my int, mb *encMB) candidate {
 			var rec [16]byte
 			recon4(yw, o, ybps, &deq, end, &rec)
 			ssd := ssd4(sp, ss, rec[:], 4)
-			score := float32(ssd) + q.lambda*(bits+treeCost(bModeTree[:], probs, int(m)))
+			score := float32(ssd) + q.lambda*(bits+bModeCost(probs, int(m)))
 			if score < bestScore {
 				bestScore, bestRec, bestLv, bestEnd, bestMode = score, rec, lv, end, m
 			}
@@ -458,6 +484,9 @@ func (e *encoder) tryI4(mx, my int, mb *encMB) candidate {
 	c.score = total
 	return c
 }
+
+// i4Trials is how many subblock modes get the full trial below effort 5.
+const i4Trials = 3
 
 // tryUV picks the chroma mode shared by both planes.
 func (e *encoder) tryUV(mx, my int, mb *encMB) candidate {
@@ -510,3 +539,27 @@ func (e *encoder) tryUV(mx, my int, mb *encMB) candidate {
 	}
 	return best
 }
+
+// satd4 is the sum of the absolute 4x4 Hadamard coefficients of src minus
+// pred: a cheap stand-in for the bits the block's residual will take.
+func satd4(src []byte, sstride int, pred []byte, pstride int) int {
+	var d [16]int
+	for r := 0; r < 4; r++ {
+		for c := 0; c < 4; c++ {
+			d[4*r+c] = int(src[r*sstride+c]) - int(pred[r*pstride+c])
+		}
+	}
+	var t [16]int
+	for i := 0; i < 4; i++ {
+		a, b, c, e := d[4*i], d[4*i+1], d[4*i+2], d[4*i+3]
+		t[4*i], t[4*i+1], t[4*i+2], t[4*i+3] = a+b+c+e, a+b-c-e, a-b-c+e, a-b+c-e
+	}
+	s := 0
+	for i := 0; i < 4; i++ {
+		a, b, c, e := t[i], t[4+i], t[8+i], t[12+i]
+		s += iabs(a+b+c+e) + iabs(a+b-c-e) + iabs(a-b-c+e) + iabs(a-b+c-e)
+	}
+	return s
+}
+
+const satdK = 0.5

@@ -44,52 +44,57 @@ type EncodeOptions struct {
 // NewSource converts RGBA pixels (straight alpha, rows stride bytes apart) to
 // padded YUV 4:2:0. Chroma averages the four pixels of each 2x2 block, weighted
 // by alpha when weightAlpha is set so transparent pixels do not bleed colour.
-func NewSource(rgba []byte, stride, w, h int, weightAlpha bool) *Source {
+func NewSource(rgba []byte, stride, w, h int, weightAlpha bool, workers int) *Source {
 	mbw, mbh := (w+15)>>4, (h+15)>>4
 	s := &Source{Width: w, Height: h, YStride: mbw * 16, UVStride: mbw * 8}
 	s.Y = make([]byte, s.YStride*mbh*16)
 	s.U = make([]byte, s.UVStride*mbh*8)
 	s.V = make([]byte, s.UVStride*mbh*8)
-	px := func(x, y int) (r, g, b, a int) {
-		if x >= w {
-			x = w - 1
-		}
-		if y >= h {
-			y = h - 1
-		}
-		p := rgba[y*stride+x*4:]
-		return int(p[0]), int(p[1]), int(p[2]), int(p[3])
-	}
-	for y := 0; y < mbh*16; y++ {
-		for x := 0; x < mbw*16; x++ {
-			r, g, b, _ := px(x, y)
-			s.Y[y*s.YStride+x] = byte((16839*r + 33059*g + 6420*b + 1<<15 + 16<<16) >> 16)
-		}
-	}
-	for y := 0; y < mbh*8; y++ {
-		for x := 0; x < mbw*8; x++ {
-			var rs, gs, bs, as int
-			for k := 0; k < 4; k++ {
-				r, g, b, a := px(2*x+k&1, 2*y+k>>1)
-				if weightAlpha {
-					rs, gs, bs, as = rs+r*a, gs+g*a, bs+b*a, as+a
-				} else {
-					rs, gs, bs, as = rs+r, gs+g, bs+b, as+1
-				}
+	// Rows are independent, so bands go to separate goroutines.
+	parallelRows(workers, mbh*16, w*h, func(lo, hi int) {
+		for y := lo; y < hi; y++ {
+			row := rgba[min(y, h-1)*stride:]
+			out := s.Y[y*s.YStride : (y+1)*s.YStride]
+			for x := 0; x < w; x++ {
+				p := row[x*4 : x*4+3 : x*4+3]
+				out[x] = byte((16839*int(p[0]) + 33059*int(p[1]) + 6420*int(p[2]) + 1<<15 + 16<<16) >> 16)
 			}
-			if as == 0 { // fully transparent block: use the plain average
-				for k := 0; k < 4; k++ {
-					r, g, b, _ := px(2*x+k&1, 2*y+k>>1)
-					rs, gs, bs = rs+r, gs+g, bs+b
-				}
-				as = 4
+			// The padding repeats the last pixel.
+			for x := w; x < len(out); x++ {
+				out[x] = out[w-1]
 			}
-			// as scales the sums; bring them to a sum of four pixels.
-			rs, gs, bs = rs*4/as, gs*4/as, bs*4/as
-			s.U[y*s.UVStride+x] = clip255((-9719*rs - 19081*gs + 28800*bs + 128<<18 + 1<<17) >> 18)
-			s.V[y*s.UVStride+x] = clip255((28800*rs - 24116*gs - 4684*bs + 128<<18 + 1<<17) >> 18)
 		}
-	}
+	})
+	parallelRows(workers, mbh*8, w*h/2, func(lo, hi int) {
+		for y := lo; y < hi; y++ {
+			r0 := rgba[min(2*y, h-1)*stride:]
+			r1 := rgba[min(2*y+1, h-1)*stride:]
+			for x := 0; x < mbw*8; x++ {
+				x0, x1 := min(2*x, w-1)*4, min(2*x+1, w-1)*4
+				var rs, gs, bs, as int
+				for _, p := range [4][]byte{r0[x0 : x0+4 : x0+4], r0[x1 : x1+4 : x1+4], r1[x0 : x0+4 : x0+4], r1[x1 : x1+4 : x1+4]} {
+					r, g, b := int(p[0]), int(p[1]), int(p[2])
+					if weightAlpha {
+						a := int(p[3])
+						rs, gs, bs, as = rs+r*a, gs+g*a, bs+b*a, as+a
+					} else {
+						rs, gs, bs, as = rs+r, gs+g, bs+b, as+1
+					}
+				}
+				if as == 0 { // fully transparent block: use the plain average
+					rs, gs, bs = 0, 0, 0
+					for _, p := range [4][]byte{r0[x0 : x0+4 : x0+4], r0[x1 : x1+4 : x1+4], r1[x0 : x0+4 : x0+4], r1[x1 : x1+4 : x1+4]} {
+						rs, gs, bs = rs+int(p[0]), gs+int(p[1]), bs+int(p[2])
+					}
+					as = 4
+				}
+				// as scales the sums; bring them to a sum of four pixels.
+				rs, gs, bs = rs*4/as, gs*4/as, bs*4/as
+				s.U[y*s.UVStride+x] = clip255((-9719*rs - 19081*gs + 28800*bs + 128<<18 + 1<<17) >> 18)
+				s.V[y*s.UVStride+x] = clip255((28800*rs - 24116*gs - 4684*bs + 128<<18 + 1<<17) >> 18)
+			}
+		}
+	})
 	return s
 }
 

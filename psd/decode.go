@@ -164,6 +164,12 @@ func (d Decoder) Decode(data []byte, req *oneimage.DecodeRequest) (*oneimage.Ima
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+	if pm, ok, err := p.mergedRLEFast(d.Limits.Resolved(), lim, !d.KeepMatte); ok || err != nil {
+		if err != nil {
+			return nil, err
+		}
+		return p.mergedImage(pm), nil
+	}
 	s, err := p.mergedSamples(d.Limits.Resolved(), lim)
 	if errors.Is(err, errNoComposite) {
 		return d.fromLayers(ctx, data, lim, par)
@@ -176,13 +182,18 @@ func (d Decoder) Decode(data []byte, req *oneimage.DecodeRequest) (*oneimage.Ima
 	if err != nil {
 		return nil, err
 	}
+	return p.mergedImage(pm), nil
+}
+
+// mergedImage wraps the merged raster with the file's details and metadata.
+func (p *parsed) mergedImage(pm *oneimage.Pixmap) *oneimage.Image {
 	img := &oneimage.Image{Format: Name, Frames: []oneimage.Frame{{Image: pm}},
 		Details: &Details{ColorMode: p.hdr.mode, SourceBitDepth: p.hdr.depth, Large: p.hdr.large, Channels: p.hdr.channels,
 			Profile: validProfile(p.hdr.mode, iccOf(p.resources))}}
 	img.Metadata.ICC = iccOf(p.resources)
 	img.Metadata.XMP = resourceData(p.resources, 1060)
 	img.Metadata.Exif = exifTIFF(resourceData(p.resources, 1058))
-	return img, nil
+	return img
 }
 
 // exifTIFF returns the TIFF stream of an Exif resource (which holds it bare,
@@ -231,11 +242,22 @@ func (d Decoder) fromLayers(ctx context.Context, data []byte, lim oneimage.Limit
 
 // mergedSamples decodes the image data section: the colour channels and,
 // for a negative layer count, the transparency channel.
-func (p *parsed) mergedSamples(lim Limits, ilim oneimage.Limits) (*samples, error) {
+// mergedLayout is what the image data section declares, checked against the
+// limits before anything is allocated.
+type mergedLayout struct {
+	need     int // channels read: the colour channels plus transparency
+	hasAlpha bool
+	code     int    // compression code
+	data     []byte // the data after the code
+	rb       int    // bytes per row of one channel
+	plane    int64  // bytes of one channel
+}
+
+func (p *parsed) mergedLayout(lim Limits, ilim oneimage.Limits) (mergedLayout, error) {
 	h := p.hdr
 	base := baseChannels(h.mode)
 	if h.channels < base {
-		return nil, fmtErr("the header declares %d channels, fewer than the colour mode needs", h.channels)
+		return mergedLayout{}, fmtErr("the header declares %d channels, fewer than the colour mode needs", h.channels)
 	}
 	need := base
 	hasAlpha := p.alphaFirst && h.channels > base && h.mode != ModeBitmap
@@ -244,24 +266,34 @@ func (p *parsed) mergedSamples(lim Limits, ilim oneimage.Limits) (*samples, erro
 	}
 	d := p.image
 	if len(d) < 2 {
-		return nil, errNoComposite
+		return mergedLayout{}, errNoComposite
 	}
 	code := int(binary.BigEndian.Uint16(d))
 	d = d[2:]
 	rb := rowBytes(h.w, h.depth)
 	plane := int64(rb) * int64(h.h)
 	if plane > lim.MaxChannelBytes {
-		return nil, limitErr("channel bytes", plane, lim.MaxChannelBytes)
+		return mergedLayout{}, limitErr("channel bytes", plane, lim.MaxChannelBytes)
 	}
 	if plane*int64(need) > lim.MaxDecodedChannelBytes {
-		return nil, limitErr("decoded channel bytes", plane*int64(need), lim.MaxDecodedChannelBytes)
+		return mergedLayout{}, limitErr("decoded channel bytes", plane*int64(need), lim.MaxDecodedChannelBytes)
 	}
 	if err := ilim.CheckFrameBytes(Name, h.w, h.h, need*max(h.depth/8, 1)); err != nil {
+		return mergedLayout{}, err
+	}
+	return mergedLayout{need, hasAlpha, code, d, rb, plane}, nil
+}
+
+func (p *parsed) mergedSamples(lim Limits, ilim oneimage.Limits) (*samples, error) {
+	h := p.hdr
+	base := baseChannels(h.mode)
+	lay, err := p.mergedLayout(lim, ilim)
+	if err != nil {
 		return nil, err
 	}
+	need, hasAlpha, code, d, rb, plane := lay.need, lay.hasAlpha, lay.code, lay.data, lay.rb, lay.plane
 	big := int64(h.w)*int64(h.h) >= 1<<18
 	var planes [][]byte
-	var err error
 	switch code {
 	case 0:
 		if int64(len(d)) < plane*int64(need) {
