@@ -2,7 +2,7 @@
 # One publishable group on a quiet machine: records the CPU, core count and load
 # before, during and after, and runs the rows with several repetitions.
 # Usage (from the repository root, with nodeenv.sh sourced):
-#   bench/floors/gate.sh main out.txt        # every paired row
+#   bench/floors/gate.sh main out.txt        # every paired row (BENCH=regexp narrows it)
 #   bench/floors/gate.sh floors out.txt      # floor rows, Go side and C# side, at degrees 4, 8, 16
 set -e
 group=$1
@@ -14,7 +14,7 @@ cpu=$(grep -m1 'model name' /proc/cpuinfo | cut -d: -f2)
 } | tee "$out"
 case "$group" in
 main)
-  (cd bench && GOMAXPROCS=${GOMAXPROCS:-8} go test -run '^$' -bench . -benchtime 300ms -count 5 -timeout 3000s .) | tee -a "$out"
+  (cd bench && GOMAXPROCS=${GOMAXPROCS:-8} go test -run '^$' -bench "${BENCH:-.}" -benchtime 300ms -count 5 -timeout 3000s .) | tee -a "$out"
   ;;
 floors)
   for p in 4 8 16; do
