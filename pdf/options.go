@@ -159,8 +159,9 @@ func WithGeneratedAppearances(on bool) Option { return func(c *config) { c.gener
 func WithBackground(bg color.NRGBA) Option { return func(c *config) { c.background = bg } }
 
 // WithPassword gives the password of an encrypted document: the user or the
-// owner password. Without it the empty user password is tried. A missing or
-// wrong password is an error matching [oneimage.ErrFormat] and
+// owner password. Without it the empty user password is tried, and when the
+// password given does not open the document the empty one is tried too. A
+// document none of them opens is an error matching [oneimage.ErrFormat] and
 // [onepdf.ErrPassword].
 func WithPassword(password string) Option { return func(c *config) { c.password = password } }
 

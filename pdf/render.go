@@ -35,15 +35,6 @@ func Open(data []byte, opts ...Option) (*Document, error) {
 		return nil, limitErr("file size in bytes", int64(len(data)), lim)
 	}
 	doc, err := onepdf.OpenBytes(data, cfg.openOptions()...)
-	if errors.Is(err, onepdf.ErrPassword) && cfg.password != "" {
-		// A password the file does not need is no reason to refuse it: a
-		// document with an empty user password opens without one.
-		cfg2 := cfg
-		cfg2.password = ""
-		if d2, err2 := onepdf.OpenBytes(data, cfg2.openOptions()...); err2 == nil {
-			doc, err = d2, nil
-		}
-	}
 	if err != nil {
 		return nil, mapErr(err)
 	}
