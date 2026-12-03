@@ -36,7 +36,7 @@ func TestRow8CMYKKernelMatchesGeneric(t *testing.T) {
 		}
 		g.eval(&in, &out)
 		for c := 0; c < 3; c++ {
-			if w := uint8(out[c]*255 + 0.5); got[i*3+c] != w {
+			if w := uint8(float32(out[c]*255) + 0.5); got[i*3+c] != w {
 				t.Fatalf("pixel %d channel %d: kernel %d, generic %d", i, c, got[i*3+c], w)
 			}
 		}

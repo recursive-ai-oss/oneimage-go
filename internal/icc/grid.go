@@ -46,7 +46,7 @@ func (t *Transform) getGrid() *grid {
 		last := float32(g.n - 1)
 		for c := 0; c < g.nin; c++ {
 			for v := 0; v < 256; v++ {
-				x := float32(v) * (1.0 / 255) * last
+				x := float32(float32(float32(v)*(1.0/255)) * last)
 				i := int(x)
 				if i > g.n-2 {
 					i = g.n - 2
@@ -109,7 +109,7 @@ func (g *grid) eval(p *[4]float32, out *[4]float32) {
 	var fr [4]float32
 	last := float32(g.n - 1)
 	for d := 0; d < g.nin; d++ {
-		x := p[d] * last
+		x := float32(p[d] * last)
 		i := int(x)
 		if i > g.n-2 {
 			i = g.n - 2
@@ -126,7 +126,7 @@ func (g *grid) eval(p *[4]float32, out *[4]float32) {
 	g.tetra(idx[0]*g.stride[0]+base, fr[1], fr[2], fr[3], &lo)
 	g.tetra((idx[0]+1)*g.stride[0]+base, fr[1], fr[2], fr[3], &hi)
 	for k := 0; k < g.nout; k++ {
-		out[k] = lo[k] + (hi[k]-lo[k])*fr[0]
+		out[k] = lo[k] + float32((hi[k]-lo[k])*fr[0])
 	}
 }
 
@@ -141,22 +141,22 @@ func (g *grid) tetra(o int, fx, fy, fz float32, out *[4]float32) {
 		switch {
 		case fx >= fy && fy >= fz:
 			c100, c110 := d[o+s0+k], d[o+s0+s1+k]
-			v = c000 + fx*(c100-c000) + fy*(c110-c100) + fz*(c111-c110)
+			v = c000 + float32(fx*(c100-c000)) + float32(fy*(c110-c100)) + float32(fz*(c111-c110))
 		case fx >= fz && fz > fy:
 			c100, c101 := d[o+s0+k], d[o+s0+s2+k]
-			v = c000 + fx*(c100-c000) + fz*(c101-c100) + fy*(c111-c101)
+			v = c000 + float32(fx*(c100-c000)) + float32(fz*(c101-c100)) + float32(fy*(c111-c101))
 		case fz > fx && fx >= fy:
 			c001, c101 := d[o+s2+k], d[o+s0+s2+k]
-			v = c000 + fz*(c001-c000) + fx*(c101-c001) + fy*(c111-c101)
+			v = c000 + float32(fz*(c001-c000)) + float32(fx*(c101-c001)) + float32(fy*(c111-c101))
 		case fy > fx && fx >= fz:
 			c010, c110 := d[o+s1+k], d[o+s0+s1+k]
-			v = c000 + fy*(c010-c000) + fx*(c110-c010) + fz*(c111-c110)
+			v = c000 + float32(fy*(c010-c000)) + float32(fx*(c110-c010)) + float32(fz*(c111-c110))
 		case fy >= fz && fz > fx:
 			c010, c011 := d[o+s1+k], d[o+s1+s2+k]
-			v = c000 + fy*(c010-c000) + fz*(c011-c010) + fx*(c111-c011)
+			v = c000 + float32(fy*(c010-c000)) + float32(fz*(c011-c010)) + float32(fx*(c111-c011))
 		default:
 			c001, c011 := d[o+s2+k], d[o+s1+s2+k]
-			v = c000 + fz*(c001-c000) + fy*(c011-c001) + fx*(c111-c011)
+			v = c000 + float32(fz*(c001-c000)) + float32(fy*(c011-c001)) + float32(fx*(c111-c011))
 		}
 		out[k] = v
 	}
@@ -186,7 +186,7 @@ func (t *Transform) Row8Fast(dst []uint8, ds int, src []uint8, ss int, n int) {
 		g.eval(&p, &out)
 		d := dst[i*ds : i*ds+g.nout]
 		for c := range d {
-			d[c] = uint8(out[c]*255 + 0.5)
+			d[c] = uint8(float32(out[c]*255) + 0.5)
 		}
 	}
 }
@@ -209,7 +209,7 @@ func (t *Transform) Row16Fast(dst []uint16, ds int, src []uint16, ss int, n int)
 		g.eval(&p, &out)
 		d := dst[i*ds : i*ds+g.nout]
 		for c := range d {
-			d[c] = uint16(out[c]*65535 + 0.5)
+			d[c] = uint16(float32(out[c]*65535) + 0.5)
 		}
 	}
 }
@@ -257,18 +257,18 @@ func (g *grid) row8x4to3(dst []uint8, ds int, src []uint8, ss int, n int) {
 			pc := d[o+c : o+c+3 : o+c+3]
 			if half == 0 {
 				for k := 0; k < 3; k++ {
-					r[k] = p0[k] + w1*(pa[k]-p0[k]) + w2*(pb[k]-pa[k]) + w3*(pc[k]-pb[k])
+					r[k] = p0[k] + float32(w1*(pa[k]-p0[k])) + float32(w2*(pb[k]-pa[k])) + float32(w3*(pc[k]-pb[k]))
 				}
 			} else {
 				for k := 0; k < 3; k++ {
-					h := p0[k] + w1*(pa[k]-p0[k]) + w2*(pb[k]-pa[k]) + w3*(pc[k]-pb[k])
-					r[k] = r[k] + (h-r[k])*f0
+					h := p0[k] + float32(w1*(pa[k]-p0[k])) + float32(w2*(pb[k]-pa[k])) + float32(w3*(pc[k]-pb[k]))
+					r[k] = r[k] + float32((h-r[k])*f0)
 				}
 			}
 		}
 		o := dst[i*ds : i*ds+3 : i*ds+3]
-		o[0] = uint8(r[0]*255 + 0.5)
-		o[1] = uint8(r[1]*255 + 0.5)
-		o[2] = uint8(r[2]*255 + 0.5)
+		o[0] = uint8(float32(r[0]*255) + 0.5)
+		o[1] = uint8(float32(r[1]*255) + 0.5)
+		o[2] = uint8(float32(r[2]*255) + 0.5)
 	}
 }
