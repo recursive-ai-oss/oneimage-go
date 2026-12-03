@@ -23,7 +23,13 @@ FLOORS = [  # (Go benchmark name prefix, C# row name, label)
     ("ICCCMYK", "icc-cmyk", "CMYK to sRGB through a LUT profile"),
     ("MetafileRender", "metafile", "metafile render"),
     ("LayerFlatten10", "layers10", "flatten ten 24 MP layers"),
+    ("PDFRender/page=vector/impl=oneimage", "pdf-vector", "PDF vector page at 150 dpi"),
+    ("PDFRender/page=text/impl=oneimage", "pdf-text", "PDF text page at 150 dpi"),
+    ("PDFRender/page=image/impl=oneimage", "pdf-image", "PDF image page at 150 dpi"),
 ]
+# Rows that have a pure-Go competitor are judged against it; their C# figures
+# are shown for information.
+INFO_FLOORS = {"pdf-vector", "pdf-text", "pdf-image"}
 BAR_DEGREES = (4, 8)
 INFO_IMPL = {"xfont"}
 
@@ -123,7 +129,7 @@ def main(argv):
             b = statistics.median(x[1] for x in go[(row, deg)])
             c = statistics.median(cs[(row, deg)])
             r = t / c
-            if deg in BAR_DEGREES:
+            if deg in BAR_DEGREES and row not in INFO_FLOORS:
                 v = verdict(r)
                 if v == "BEHIND":
                     behind.append("%s at degree %d: %.2f ms against C# %.2f ms (ratio %.2f)" % (label, deg, t, c, r))
@@ -190,6 +196,7 @@ def main(argv):
     w("- Competitors (`bench/go.mod`): the standard library; golang.org/x/image v0.24.0; github.com/disintegration/imaging v1.6.2;")
     w("  github.com/HugoSmits86/nativewebp v1.3.0; github.com/fogleman/gg v1.3.0; github.com/go-text/typesetting v0.3.5;")
     w("  github.com/mandykoh/prism v0.35.3; github.com/oov/psd; github.com/srwiley/oksvg.")
+    w("  The PDF rows are in their own module, `bench/pdf` (the competitor needs Go 1.26): github.com/richardwilkes/pdfview v0.5.0.")
     w("- Every row first checks that both sides produce the same result (identical pixels for lossless work, a bounded")
     w("  error for lossy) and only then times them; a mismatch aborts the run.")
     w("- Paired rows: `go test -bench -benchtime 300ms -count 5` at GOMAXPROCS 8, median of the five. Floor rows: Go at")

@@ -8,6 +8,10 @@
 //
 //	pm, err := pdf.RenderPage(file, 0, 150) // page 1 at 150 dpi
 //
+// Package [oneimage] holds the pixel model, the other formats and the
+// operations a page can go through; [oneimage.Thumbnail] and [oneimage.Convert]
+// draw a page at its final size instead of drawing it large and reducing it.
+//
 // The file is read and interpreted by [recursiveai.org/go/onepdf] and drawn on
 // oneimage's rasteriser: fills and strokes with every line parameter, dashes
 // and both fill rules, path clips, images (decoded samples, stencil masks,

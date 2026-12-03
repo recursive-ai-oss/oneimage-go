@@ -10,5 +10,6 @@
   <ItemGroup>
     <PackageReference Include="RecursiveAI.OneImage" Version="1.11.2" />
     <PackageReference Include="RecursiveAI.OneImage.Metafile" Version="1.11.2" />
+    <PackageReference Include="RecursiveAI.OneImage.Pdf" Version="1.11.2" />
   </ItemGroup>
 </Project>

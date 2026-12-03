@@ -1,11 +1,13 @@
 // Floor timings for the rows that have no pure-Go competitor: the published
 // C# package does the same task on the same machine, through its public API.
 // Usage: dotnet run -c Release -- <input dir> <degree> [row ...]
-// Rows: webp-lossy-400x300, webp-lossy-2000x1500, icc-cmyk, metafile, layers10.
+// Rows: webp-lossy-400x300, webp-lossy-2000x1500, icc-cmyk, metafile, layers10,
+// pdf-vector, pdf-text, pdf-image (page 1 at 150 dpi from bytes to pixels).
 using System.Diagnostics;
 using OneImage;
 using OneImage.Layers;
 using OneImage.Metafile;
+using OneImage.Pdf;
 
 static class Floors
 {
@@ -74,6 +76,22 @@ static class Floors
             int drawn = 0;
             foreach (var p in dst) if (p.A != 0) drawn++;
             Console.WriteLine($"metafile\t{t:F2} ms\tdrawn {drawn}");
+        }
+
+        foreach (var page in new[] { "vector", "text", "image" })
+        {
+            if (!want("pdf-" + page)) continue;
+            byte[] pdf = File.ReadAllBytes(Path.Combine(dir, page + ".pdf"));
+            var config = new ImageConfiguration().Add(new PdfFormat(new PdfRenderOptions { Dpi = 150 }));
+            var dst = new Rgba32[1275 * 1650];
+            double t = Time(() =>
+            {
+                Image im = Image.Load(pdf, new LoadOptions { Configuration = config });
+                im.Frames[0].ToImage().CopyPixelsTo(dst, new ImageRect(0, 0, 1275, 1650));
+            });
+            int ink = 0;
+            foreach (var p in dst) if (p.R != 255 || p.G != 255 || p.B != 255) ink++;
+            Console.WriteLine($"pdf-{page}\t{t:F2} ms\tink {ink}");
         }
 
         if (want("layers10"))

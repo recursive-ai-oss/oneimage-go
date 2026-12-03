@@ -35,8 +35,11 @@
 //
 // The layered-document model (layers, masks, styles, on-demand rendering) is
 // in the subpackage oneimage/layers, SVG in oneimage/svg, rich text in
-// oneimage/text, Photoshop files in oneimage/psd and Windows metafiles in
-// oneimage/metafile.
+// oneimage/text, Photoshop files in oneimage/psd, Windows metafiles in
+// oneimage/metafile and PDF pages in oneimage/pdf (importing it registers the
+// "pdf" format, so [Decode] reads PDF files too). oneimage/web serves resized
+// images over HTTP and oneimage/stdreg registers the decoders with the
+// standard library's image package.
 //
 // # Opening files
 //

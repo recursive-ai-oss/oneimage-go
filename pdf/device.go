@@ -83,9 +83,14 @@ type pageDevice struct {
 
 	err error // first fatal error (a limit); painting stops once set
 
-	sc   shape.Scratch
-	cov  []float32
-	rowb []float32
+	sc shape.Scratch
+	rz raster.Scratch // the rasteriser's buffers, kept from shape to shape
+	// live and full are the blocks of the row being painted that may hold
+	// coverage and that hold coverage 1 (raster.Rasterizer.Live and Full);
+	// set only while forCoverageIn calls its callback, nil when not known.
+	live, full []uint64
+	cov        []float32
+	rowb       []float32
 
 	colours *colourCache
 	pics    *pictureCache
@@ -279,7 +284,17 @@ func (d *pageDevice) forCoverageIn(fl *geom.Flat, rule raster.Rule, c *clipMask,
 		}
 		return
 	}
-	defer r.Release()
+	// The accumulation buffer is as large as the rows of a band times the
+	// shape's width and is all zero between shapes, so one page's thousands of
+	// shapes share it instead of each allocating and clearing its own.
+	// A nested call (a paint that draws shapes itself) finds it taken and
+	// allocates its own.
+	r.SetScratch(d.rz)
+	d.rz = raster.Scratch{}
+	defer func() {
+		d.rz = r.Scratch()
+		r.Release()
+	}()
 	if r.Empty() {
 		return
 	}
@@ -306,7 +321,17 @@ func (d *pageDevice) forCoverageIn(fl *geom.Flat, rule raster.Rule, c *clipMask,
 					row[i] *= float32(v) * (1.0 / 255)
 				}
 			}
+			// The liveness bits are counted from the shape's own left edge, so
+			// they describe the row only when it starts there. A clip mask
+			// changes the coverage, so blocks of coverage 1 are no longer known.
+			if lo == r.X0 {
+				d.live = r.Live(y - y0)
+				if mask == nil {
+					d.full = r.Full(y - y0)
+				}
+			}
 			fn(y, lo, row)
+			d.live, d.full = nil, nil
 		}
 	}
 }
@@ -351,6 +376,10 @@ func (d *pageDevice) compositeSimple(s *surface, y, x0 int, cov []float32, p *pa
 	o := ((y-s.oy)*s.w + x0 - s.ox) * 4
 	row := s.pix[o : o+n*4]
 	if p.src == nil {
+		if d.live != nil && s == d.surf {
+			shape.SolidLive(row, cov, d.live, d.full, &p.cs, p.alpha)
+			return
+		}
 		shape.SolidRow(row, cov, &p.cs, p.alpha)
 		return
 	}

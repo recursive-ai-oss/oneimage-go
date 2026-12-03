@@ -3,6 +3,7 @@
 !/.gitignore
 !/.github
 !/README.md
+!/CHANGELOG.md
 !/LICENSE-MIT
 !/LICENSE-APACHE
 !/go.mod

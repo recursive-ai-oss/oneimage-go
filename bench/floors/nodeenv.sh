@@ -15,4 +15,5 @@ use (
 	$ONEPDF_GO
 )
 EOW
-export GOWORK=$W/.cache/go.work
+export GOWORK=$W/.cache/go.work ONEFONT_GO ONEPDF_GO
+"$W/bench/seedmod.sh"

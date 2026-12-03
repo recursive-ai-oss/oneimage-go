@@ -8,6 +8,7 @@ export GOTOOLCHAIN=${GOTOOLCHAIN:-local}
 IN=$(realpath -m "${FLOOR_IN:-.cache/floor-in}")
 mkdir -p "$IN"
 [ -f "$IN/drawing.emf" ] || GOWORK=off go run ./cmd/corpus -out "$IN" >/dev/null
+[ -f "$IN/vector.pdf" ] || bash pdf/run.sh corpus "$IN"
 cd floors/csharp
 DEGREE=${1:-4}
 shift || true
