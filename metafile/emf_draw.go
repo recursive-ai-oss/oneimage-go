@@ -234,10 +234,22 @@ func (e *emfInterp) boxShape(typ int) {
 	}
 }
 
+// maxArcSweep is the longest sweep one arc is built for: 16 full turns.
+const maxArcSweep = 32 * math.Pi
+
 // arcSegments appends the cubic Béziers of an elliptical arc to pb, from
 // parametric angle a0 sweeping by sweep radians (positive is clockwise on
 // screen, y down). The pen is assumed to be at the arc's start.
+//
+// The sweep of ANGLEARC and similar records is a 32-bit float the file
+// controls: a non-finite value draws nothing and a huge one is cut to 16 full
+// turns, which paints the same curve over itself, so the work follows the
+// record and not the number it holds.
 func arcSegments(pb *OutlineBuilder, cx, cy, rx, ry, a0, sweep float64) {
+	if math.IsNaN(sweep) || math.IsInf(sweep, 0) || math.IsNaN(a0) || math.IsInf(a0, 0) {
+		return
+	}
+	sweep = max(-maxArcSweep, min(maxArcSweep, sweep))
 	n := int(math.Ceil(math.Abs(sweep)/(math.Pi/2) - 1e-9))
 	if n < 1 {
 		n = 1
@@ -245,7 +257,7 @@ func arcSegments(pb *OutlineBuilder, cx, cy, rx, ry, a0, sweep float64) {
 	d := sweep / float64(n)
 	k := 4.0 / 3.0 * math.Tan(d/4)
 	a := a0
-	for i := 0; i < n; i++ {
+	for i := 0; i < n && pb.Err() == nil; i++ {
 		b := a + d
 		c1, s1 := math.Cos(a), math.Sin(a)
 		c2, s2 := math.Cos(b), math.Sin(b)

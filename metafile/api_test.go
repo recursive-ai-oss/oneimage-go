@@ -3,6 +3,11 @@ package metafile
 import (
 	"errors"
 	"image/color"
+	"math"
+	"os"
+	"runtime"
+	"strconv"
+	"strings"
 	"testing"
 
 	"recursiveai.org/go/oneimage"
@@ -113,4 +118,54 @@ func TestFillRuleIsTheRootType(t *testing.T) {
 	if r != oneimage.FillEvenOdd || NonZero != oneimage.FillNonZero {
 		t.Fatal("fill rules differ from the root's")
 	}
+}
+
+// The sweep of an arc is a float the file controls. A huge or non-finite one
+// must cost a bounded number of segments, not a loop over the number's size.
+func TestArcSweepWorkIsBounded(t *testing.T) {
+	for _, sweep := range []float64{1e30, -1e30, math.Inf(1), math.NaN(), 1e9} {
+		b := newOutlineBuilder(0)
+		b.MoveTo(Point{X: 1})
+		arcSegments(b, 0, 0, 1, 1, 0, sweep)
+		if n := len(b.pts); n > 1+3*int(maxArcSweep/(math.Pi/2))+3 {
+			t.Errorf("sweep %v made %d points", sweep, n)
+		}
+	}
+	// A builder at its limit stops the loop at once.
+	b := newOutlineBuilder(4)
+	b.MoveTo(Point{})
+	arcSegments(b, 0, 0, 1, 1, 0, 6)
+	if b.Err() == nil || len(b.pts) > 4 {
+		t.Errorf("limit not honoured: %v, %d points", b.Err(), len(b.pts))
+	}
+}
+
+// Fuzz findings: an ANGLEARC record, bare and inside a WMF's embedded EMF,
+// with a sweep of about 1e30 degrees. Parsing stays within a few steps' work.
+func TestAngleArcHugeSweepFiles(t *testing.T) {
+	for _, name := range []string{"FuzzEMFPlus/angle-arc-huge-sweep", "FuzzWMF/embedded-angle-arc-huge-sweep"} {
+		data := loadFuzzSeed(t, "testdata/fuzz/"+name)
+		var m0, m1 runtime.MemStats
+		runtime.ReadMemStats(&m0)
+		_, _ = Parse(data, WithLimits(Limits{MaxWork: 1 << 22}))
+		runtime.ReadMemStats(&m1)
+		if got := m1.TotalAlloc - m0.TotalAlloc; got > 4<<20 {
+			t.Errorf("%s allocated %d bytes", name, got)
+		}
+	}
+}
+
+// loadFuzzSeed reads a corpus file holding one []byte value.
+func loadFuzzSeed(t *testing.T, path string) []byte {
+	t.Helper()
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.SplitN(string(b), "\n", 3)
+	s, err := strconv.Unquote(strings.TrimSuffix(strings.TrimPrefix(lines[1], "[]byte("), ")"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return []byte(s)
 }
