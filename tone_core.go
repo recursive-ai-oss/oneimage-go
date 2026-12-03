@@ -2,6 +2,7 @@ package oneimage
 
 import (
 	"context"
+	"encoding/binary"
 	"fmt"
 	"image"
 	"math"
@@ -364,9 +365,14 @@ func toneLUTPixmap(ctx context.Context, par int, p *Pixmap, chain []*lutOp) (*Pi
 	if !used {
 		return p, nil
 	}
+	h, wd := w.Rect.Dy(), w.Rect.Dx()
+	nc := w.Format.Channels()
+	if w.Format.Sample == Uint8 && w.Stride == wd*nc && w.Format.Valid() {
+		// One pass from the source into the result, instead of a copy followed
+		// by a pass over the copy.
+		return toneLUT8(ctx, par, w, steps, cc, restore)
+	}
 	out := w.Clone()
-	h, wd := out.Rect.Dy(), out.Rect.Dx()
-	nc := out.Format.Channels()
 	switch out.Format.Sample {
 	case Uint8:
 		var tab [3][256]uint8
@@ -485,4 +491,57 @@ func (o *pixOp) Apply(img *Image) (*Image, error) {
 
 func toneBad(format string, a ...any) error {
 	return fmt.Errorf("%w: "+format, append([]any{ErrOperation}, a...)...)
+}
+
+// toneLUT8 maps a tightly packed 8-bit pixmap through the per-channel curves
+// in one pass. Alpha (the channel after the colour channels) is copied.
+func toneLUT8(ctx context.Context, par int, w *Pixmap, steps [3][]toneCurveFn, cc int, restore func(*Pixmap) (*Pixmap, error)) (*Pixmap, error) {
+	h, wd := w.Rect.Dy(), w.Rect.Dx()
+	nc := w.Format.Channels()
+	var tab [3][256]uint8
+	invert := nc == 4 && cc == 3
+	for c := 0; c < cc; c++ {
+		for i := range tab[c] {
+			idx := i
+			for _, f := range steps[c] {
+				idx = toneRound(f(float64(idx)/255), 255)
+			}
+			tab[c][i] = uint8(idx)
+			invert = invert && idx == 255-i
+		}
+	}
+	out := &Pixmap{Rect: w.Rect, Format: w.Format, Stride: w.Stride, Pix8: make([]uint8, len(w.Pix8))}
+	opRows(ctx, h, resizeWorkers(par, h, int64(wd)*int64(h)), func(lo, hi int) {
+		for y := lo; y < hi; y++ {
+			src := w.Pix8[y*w.Stride : y*w.Stride+wd*nc]
+			dst := out.Pix8[y*out.Stride : y*out.Stride+wd*nc]
+			switch {
+			case invert:
+				// 255-v is v xor 255: two pixels per word, alpha left alone.
+				i := 0
+				for ; i+8 <= len(src) && i+8 <= len(dst); i += 8 {
+					binary.LittleEndian.PutUint64(dst[i:], binary.LittleEndian.Uint64(src[i:])^0x00FFFFFF00FFFFFF)
+				}
+				for ; i+4 <= len(src) && i+4 <= len(dst); i += 4 {
+					dst[i], dst[i+1], dst[i+2], dst[i+3] = src[i]^255, src[i+1]^255, src[i+2]^255, src[i+3]
+				}
+			case nc == 4 && cc == 3:
+				for i := 0; i+4 <= len(src) && i+4 <= len(dst); i += 4 {
+					s, d := src[i:i+4:i+4], dst[i:i+4:i+4]
+					d[0], d[1], d[2], d[3] = tab[0][s[0]], tab[1][s[1]], tab[2][s[2]], s[3]
+				}
+			default:
+				for i := 0; i+nc <= len(src); i += nc {
+					for c := 0; c < nc; c++ {
+						if c < cc {
+							dst[i+c] = tab[c][src[i+c]]
+						} else {
+							dst[i+c] = src[i+c]
+						}
+					}
+				}
+			}
+		}
+	})
+	return restore(out)
 }
