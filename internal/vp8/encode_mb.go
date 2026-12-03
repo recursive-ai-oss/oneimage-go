@@ -194,7 +194,7 @@ func recon4(pred []byte, po, ps int, deq *[16]int16, end int, out *[16]byte) {
 // refineDC tries the DC level one step either side of the quantized one and
 // keeps the cheapest by distortion plus rate. It returns the new end and
 // leaves the reconstruction of the kept levels in best, with its squared error.
-func refineDC(lv, deq *[16]int16, end int, dcq int32, lambda float32, pred []byte, po, ps int, src []byte, ss int, best *[16]byte) (int, int) {
+func refineDC(lv, deq *[16]int16, end int, dc int, dcq int32, lambda float32, pred []byte, po, ps int, src []byte, ss int, best *[16]byte) (int, int) {
 	var rec [16]byte
 	bestLv := lv[0]
 	bestEnd := end
@@ -202,7 +202,18 @@ func refineDC(lv, deq *[16]int16, end int, dcq int32, lambda float32, pred []byt
 	bestSSD := ssd4(src, ss, best[:], 4)
 	bestJ := float32(bestSSD) + lambda*blockBits(lv, 0, end)
 	orig := lv[0]
-	for _, d := range [2]int16{-1, 1} {
+	// Only the neighbour on the side of the unquantized value is tried: the
+	// other one is the farther of the two from it.
+	dirs := [2]int16{-1, 1}
+	if diff := dc - int(orig)*int(dcq); diff > 0 {
+		dirs = [2]int16{1, 1}
+	} else if diff < 0 {
+		dirs = [2]int16{-1, -1}
+	}
+	for k, d := range dirs {
+		if k == 1 && dirs[0] == dirs[1] {
+			break
+		}
 		l := orig + d
 		if l > 2047 || l < -2047 {
 			continue
@@ -492,7 +503,7 @@ func (e *encoder) tryI4(mx, my int, mb *encMB, bound float32) candidate {
 			var rec [16]byte
 			var ssd int
 			if e.opt.Effort >= 4 {
-				end, ssd = refineDC(&lv, &deq, end, q.y1[0], q.lambda, yw, o, ybps, sp, ss, &rec)
+				end, ssd = refineDC(&lv, &deq, end, co[0], q.y1[0], q.lambda, yw, o, ybps, sp, ss, &rec)
 				bits = blockBits(&lv, 0, end)
 			} else {
 				recon4(yw, o, ybps, &deq, end, &rec)
@@ -558,7 +569,7 @@ func (e *encoder) tryUV(mx, my int, mb *encMB) candidate {
 				var rec [16]byte
 				if e.opt.Effort >= 3 {
 					var sd int
-					end, sd = refineDC(&c.lv[k], &deq, end, q.uv[0], q.lambda, tmp[:], t, 8, sp, ss, &rec)
+					end, sd = refineDC(&c.lv[k], &deq, end, co[0], q.uv[0], q.lambda, tmp[:], t, 8, sp, ss, &rec)
 					b = blockBits(&c.lv[k], 0, end)
 					ssd += sd
 				} else {
