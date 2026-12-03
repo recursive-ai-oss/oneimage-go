@@ -18,6 +18,15 @@
 // ([WithJPX], [WithJBIG2]) never reach another document or the reader's
 // process-wide set.
 //
+// # Text
+//
+// Text is drawn from glyph outlines in every render mode, text clips included,
+// and Type 3 glyphs as the content they are. Fonts the document embeds are
+// drawn as they are. A font it does not embed (Arial, Times New Roman, the
+// standard 14) has glyphs only when the reader has a substitute font provider
+// registered, which comes from onepdf's fonts module; without one such text
+// keeps its widths and takes its place on the page but draws nothing.
+//
 // # Options
 //
 // [WithDPI] sets the resolution (default [DefaultDPI]); a page is its box in
