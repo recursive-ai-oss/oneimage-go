@@ -5,6 +5,7 @@ import (
 	"errors"
 	"image"
 	"image/color"
+	"io"
 	"testing"
 
 	"recursiveai.org/go/oneimage"
@@ -284,21 +285,48 @@ func TestBMPDepthFollowsFormat(t *testing.T) {
 	if got := int(whole.Bytes()[28]); got != 32 {
 		t.Fatalf("opaque NRGBA written at %d bits, want 32", got)
 	}
-	var streamed bytes.Buffer
-	bw, err := oneimage.NewBMPWriter(&streamed, 5, 4, oneimage.NRGBA8, nil, oneimage.Metadata{})
+	streamed := &seekBuf{}
+	bw, err := oneimage.NewBMPWriter(streamed, 5, 4, oneimage.NRGBA8, nil, oneimage.Metadata{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The default is the bottom-up form, so the bands come from the bottom.
-	for y := 4; y > 0; y -= 2 {
-		if err := bw.WriteRows(src.SubImage(image.Rect(0, y-2, 5, y))); err != nil {
+	// Bands come top to bottom; the writer seeks to each one's place.
+	for y := 0; y < 4; y += 2 {
+		if err := bw.WriteRows(src.SubImage(image.Rect(0, y, 5, y+2))); err != nil {
 			t.Fatal(err)
 		}
 	}
 	if err := bw.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if !bytes.Equal(whole.Bytes(), streamed.Bytes()) {
+	if !bytes.Equal(whole.Bytes(), streamed.b) {
 		t.Fatal("one *BMPOptions{} gives different bytes from EncodeBMP and the writer")
 	}
+}
+
+// seekBuf is an in-memory io.WriteSeeker.
+type seekBuf struct {
+	b   []byte
+	pos int
+}
+
+func (s *seekBuf) Write(p []byte) (int, error) {
+	if end := s.pos + len(p); end > len(s.b) {
+		s.b = append(s.b, make([]byte, end-len(s.b))...)
+	}
+	copy(s.b[s.pos:], p)
+	s.pos += len(p)
+	return len(p), nil
+}
+
+func (s *seekBuf) Seek(off int64, whence int) (int64, error) {
+	switch whence {
+	case io.SeekStart:
+		s.pos = int(off)
+	case io.SeekCurrent:
+		s.pos += int(off)
+	case io.SeekEnd:
+		s.pos = len(s.b) + int(off)
+	}
+	return int64(s.pos), nil
 }

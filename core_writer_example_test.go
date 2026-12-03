@@ -69,12 +69,12 @@ func ExampleTIFFWriter() {
 	// 16 8
 }
 
-// A BMP written a band at a time to any writer. The default file is bottom-up,
-// so the bands come from the bottom of the image; set TopDown to send them from
-// the top.
+// A top-down BMP written a band at a time to any writer. Bands always come
+// from the top of the image; the default bottom-up file needs an
+// io.WriteSeeker instead.
 func ExampleBMPWriter() {
 	var buf bytes.Buffer
-	bw, err := oneimage.NewBMPWriter(&buf, 8, 6, oneimage.RGB8, &oneimage.BMPOptions{BitsPerPixel: 24}, oneimage.Metadata{})
+	bw, err := oneimage.NewBMPWriter(&buf, 8, 6, oneimage.RGB8, &oneimage.BMPOptions{BitsPerPixel: 24, TopDown: true}, oneimage.Metadata{})
 	if err != nil {
 		fmt.Println(err)
 		return

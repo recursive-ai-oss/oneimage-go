@@ -19,8 +19,8 @@ type BMPOptions struct {
 	StripMetadata bool
 	// TopDown stores the rows from the top and writes the height as a negative
 	// number. The default is the usual bottom-up order. Every common reader
-	// handles both. [BMPWriter] honours it too, which decides the order in
-	// which it takes its bands.
+	// handles both. [BMPWriter] honours it too: a top-down file can be
+	// streamed to any io.Writer, a bottom-up one needs an io.WriteSeeker.
 	TopDown bool
 }
 

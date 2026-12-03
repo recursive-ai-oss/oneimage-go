@@ -187,7 +187,7 @@ func (p *Pixmap) ConvertColor(src, dst *Profile, opts ...ColorOption) (*Pixmap, 
 // Convert converts p, whose colour model must be that of the transform's
 // source profile.
 func (t *ColorTransform) Convert(p *Pixmap) (*Pixmap, error) {
-	return t.convertCtx(nil, p)
+	return t.convertCtx(context.Background(), p)
 }
 
 // convertCtx is Convert that stops between blocks of rows once ctx (nil for

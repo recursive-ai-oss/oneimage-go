@@ -388,8 +388,8 @@ func TestStreamingWritersShareOneShape(t *testing.T) {
 			return
 		}
 	}
-	var pngBuf, jpgBuf, bmpBuf bytes.Buffer
-	tiffBuf := &bytesSeeker{}
+	var pngBuf, jpgBuf bytes.Buffer
+	bmpBuf, tiffBuf := &bytesSeeker{}, &bytesSeeker{}
 	pw, err := NewPNGWriter(&pngBuf, 16, 12, NRGBA8, nil, Metadata{})
 	if err != nil {
 		t.Fatal(err)
@@ -398,7 +398,7 @@ func TestStreamingWritersShareOneShape(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	bw, err := NewBMPWriter(&bmpBuf, 16, 12, NRGBA8, nil, Metadata{})
+	bw, err := NewBMPWriter(bmpBuf, 16, 12, NRGBA8, nil, Metadata{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -429,7 +429,7 @@ func TestStreamingWritersShareOneShape(t *testing.T) {
 			t.Errorf("%s second Close: %v", name, err)
 		}
 	}
-	for name, data := range map[string][]byte{"png": pngBuf.Bytes(), "jpeg": jpgBuf.Bytes(), "bmp": bmpBuf.Bytes(), "tiff": tiffBuf.buf} {
+	for name, data := range map[string][]byte{"png": pngBuf.Bytes(), "jpeg": jpgBuf.Bytes(), "bmp": bmpBuf.buf, "tiff": tiffBuf.buf} {
 		img, err := DecodeBytes(data)
 		if err != nil || img.Width() != 16 || img.Height() != 12 {
 			t.Errorf("%s decodes as %v, %v", name, img, err)
@@ -437,19 +437,19 @@ func TestStreamingWritersShareOneShape(t *testing.T) {
 	}
 	// 0 bits per pixel: 32 for a format with alpha, 24 without.
 	for f, want := range map[PixelFormat]int{NRGBA8: 32, RGB8: 24} {
-		var b bytes.Buffer
-		w, _ := NewBMPWriter(&b, 2, 2, f, nil, Metadata{})
+		b := &bytesSeeker{}
+		w, _ := NewBMPWriter(b, 2, 2, f, nil, Metadata{})
 		if err := w.WriteBands(func(yield func(*Pixmap, error) bool) { yield(NewPixmap(image.Rect(0, 0, 2, 2), f), nil) }); err != nil {
 			t.Fatal(err)
 		}
 		w.Close()
-		if got := int(b.Bytes()[28]); got != want {
+		if got := int(b.buf[28]); got != want {
 			t.Errorf("%v: %d bits per pixel, want %d", f, got, want)
 		}
 	}
 	// Closing early reports the same error each time.
 	var b bytes.Buffer
-	w, _ := NewBMPWriter(&b, 2, 2, RGB8, nil, Metadata{})
+	w, _ := NewBMPWriter(&b, 2, 2, RGB8, &BMPOptions{TopDown: true}, Metadata{})
 	e1, e2 := w.Close(), w.Close()
 	if !errors.Is(e1, ErrOperation) || e1 != e2 {
 		t.Errorf("early Close: %v then %v", e1, e2)
