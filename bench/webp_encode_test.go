@@ -37,18 +37,17 @@ func BenchmarkWebPEncodeLossless(b *testing.B) {
 		b.Run("case="+src.name+"/impl=nativewebp", func(b *testing.B) {
 			b.SetBytes(int64(w * h * 4))
 			b.ReportAllocs()
-			b.ReportMetric(float64(nat.Len()), "out-bytes")
 			for b.Loop() {
 				var buf bytes.Buffer
 				if err := nativewebp.Encode(&buf, src.img, nil); err != nil {
 					b.Fatal(err)
 				}
 			}
+			b.ReportMetric(float64(nat.Len()), "out-bytes")
 		})
 		b.Run("case="+src.name+"/impl=oneimage", func(b *testing.B) {
 			b.SetBytes(int64(w * h * 4))
 			b.ReportAllocs()
-			b.ReportMetric(float64(len(one)), "out-bytes")
 			opts := &oneimage.WebPOptions{Lossless: true}
 			for b.Loop() {
 				var buf bytes.Buffer
@@ -56,6 +55,7 @@ func BenchmarkWebPEncodeLossless(b *testing.B) {
 					b.Fatal(err)
 				}
 			}
+			b.ReportMetric(float64(len(one)), "out-bytes")
 		})
 	}
 }

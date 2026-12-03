@@ -350,7 +350,7 @@ func (e *webpEnc) encodeFrame(f *Pixmap, x, y, w, h int) (*webpFrameData, error)
 			p := rgba[4*i:]
 			pix[i] = uint32(p[3])<<24 | uint32(p[0])<<16 | uint32(p[1])<<8 | uint32(p[2])
 		}
-		writeChunk(&buf, ccVP8L, vp8l.Encode(pix, w, h, vp8l.Options{Effort: e.effort}))
+		writeChunk(&buf, ccVP8L, vp8l.Encode(pix, w, h, vp8l.Options{Effort: e.effort, Workers: workersFor(e.par)}))
 		fd.chunks = buf.Bytes()
 		return fd, nil
 	}
@@ -359,7 +359,7 @@ func (e *webpEnc) encodeFrame(f *Pixmap, x, y, w, h int) (*webpFrameData, error)
 		for i := range alpha {
 			alpha[i] = rgba[4*i+3]
 		}
-		writeChunk(&buf, ccALPH, encodeAlphaPlane(alpha, w, h, e.effort))
+		writeChunk(&buf, ccALPH, encodeAlphaPlane(alpha, w, h, e.effort, workersFor(e.par)))
 	}
 	src := vp8.NewSource(rgba, 4*w, w, h, hasAlpha)
 	data, err := e.encodeLossy(src, rgba, w, h)
@@ -397,7 +397,7 @@ func smoothTransparent(rgba []byte, w, h int) {
 
 // encodeAlphaPlane builds the payload of an ALPH chunk: a header byte and the
 // plane, losslessly compressed with the best prediction filter (or raw).
-func encodeAlphaPlane(a []byte, w, h, effort int) []byte {
+func encodeAlphaPlane(a []byte, w, h, effort, workers int) []byte {
 	best := append([]byte{0}, a...) // raw
 	filters := []byte{0, 1, 2, 3}
 	if effort == 0 {
@@ -409,7 +409,7 @@ func encodeAlphaPlane(a []byte, w, h, effort int) []byte {
 		for i, v := range pl {
 			pix[i] = 0xff000000 | uint32(v)<<8
 		}
-		s := vp8l.EncodeStream(pix, w, h, vp8l.Options{Effort: effort})
+		s := vp8l.EncodeStream(pix, w, h, vp8l.Options{Effort: effort, Workers: workers})
 		if len(s)+1 < len(best) {
 			best = append([]byte{f<<2 | 1}, s...)
 		}

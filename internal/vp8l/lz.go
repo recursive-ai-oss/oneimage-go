@@ -1,6 +1,10 @@
 package vp8l
 
-import "math/bits"
+import (
+	"math/bits"
+
+	"recursiveai.org/go/oneimage/internal/par"
+)
 
 const (
 	maxMatch   = 4096
@@ -58,15 +62,40 @@ func hashPixels(a, b uint32) uint32 {
 	return (a*0x9e3779b1 ^ b*0x85ebca77) >> (32 - hashBits)
 }
 
-// tokenize finds backward references and colour cache hits.
-func tokenize(pix []uint32, w, cacheBits, chain int, lazy bool) []token {
-	n := len(pix)
-	toks := make([]token, 0, n/2+16)
-	var cache []uint32
-	shift := uint(32 - cacheBits)
-	if cacheBits > 0 {
-		cache = make([]uint32, 1<<cacheBits)
+// match is one backward reference: length pixels at pos copied from dist
+// pixels back.
+type match struct{ pos, length, dist int32 }
+
+// findMatches searches for backward references. The search looks only at the
+// pixels, so the result serves every colour cache size.
+func findMatches(pix []uint32, w, chain int, lazy bool, workers int) []match {
+	if len(pix) <= matchBand {
+		return findBand(pix, w, chain, lazy, 0)
 	}
+	// Long images are searched in fixed bands that do not see each other, so
+	// the bands can run side by side and the result depends only on the size.
+	nb := (len(pix) + matchBand - 1) / matchBand
+	parts := make([][]match, nb)
+	par.Rows(workers, nb, int64(len(pix))*64, func(lo, hi int) {
+		for b := lo; b < hi; b++ {
+			start := b * matchBand
+			parts[b] = findBand(pix[start:min(start+matchBand, len(pix))], w, chain, lazy, int32(start))
+		}
+	})
+	var out []match
+	for _, p := range parts {
+		out = append(out, p...)
+	}
+	return out
+}
+
+// matchBand is the number of pixels one independent match search covers.
+const matchBand = 1 << 18
+
+// findBand is the search over one band; positions are reported plus base.
+func findBand(pix []uint32, w, chain int, lazy bool, base int32) []match {
+	n := len(pix)
+	var out []match
 	ring := 1
 	for ring < n && ring < 1<<20 {
 		ring <<= 1
@@ -140,59 +169,72 @@ func tokenize(pix []uint32, w, cacheBits, chain int, lazy bool) []token {
 		}
 		return bestLen, bestDist
 	}
-	emitLiteral := func(i int) {
-		p := pix[i]
-		if cacheBits > 0 {
-			idx := (p * 0x1e35a7bd) >> shift
-			if cache[idx] == p {
-				toks = append(toks, token{kind: 1, a: idx})
-				return
-			}
-			cache[idx] = p
-		}
-		toks = append(toks, token{kind: 0, a: p})
-	}
 	for i := 0; i < n; {
 		l, d := find(i)
 		if l > 0 && lazy && l < 32 && i+1 < n {
 			insert(i)
 			l2, _ := find(i + 1)
 			if l2 > l+1 {
-				emitLiteral(i)
 				i++
 				continue
 			}
 			// i was inserted already; the loop below must not insert it twice.
-			toks = append(toks, token{kind: 2, a: uint32(l), d: uint32(distCode(d, w))})
+			out = append(out, match{base + int32(i), int32(l), int32(d)})
 			for k := 1; k < l; k++ {
 				insert(i + k)
-			}
-			if cacheBits > 0 {
-				for k := 0; k < l; k++ {
-					p := pix[i+k]
-					cache[(p*0x1e35a7bd)>>shift] = p
-				}
 			}
 			i += l
 			continue
 		}
 		if l > 0 {
-			toks = append(toks, token{kind: 2, a: uint32(l), d: uint32(distCode(d, w))})
+			out = append(out, match{base + int32(i), int32(l), int32(d)})
 			for k := 0; k < l; k++ {
 				insert(i + k)
-			}
-			if cacheBits > 0 {
-				for k := 0; k < l; k++ {
-					p := pix[i+k]
-					cache[(p*0x1e35a7bd)>>shift] = p
-				}
 			}
 			i += l
 			continue
 		}
 		insert(i)
-		emitLiteral(i)
 		i++
+	}
+	return out
+}
+
+// tokensFor turns pixels and their matches into tokens for one colour cache
+// size: pixels outside matches are literals or cache hits.
+func tokensFor(pix []uint32, w, cacheBits int, ms []match) []token {
+	n := len(pix)
+	toks := make([]token, 0, n/2+16)
+	var cache []uint32
+	shift := uint(32 - cacheBits)
+	if cacheBits > 0 {
+		cache = make([]uint32, 1<<cacheBits)
+	}
+	k := 0
+	for i := 0; i < n; {
+		if k < len(ms) && int(ms[k].pos) == i {
+			l := int(ms[k].length)
+			toks = append(toks, token{kind: 2, a: uint32(l), d: uint32(distCode(int(ms[k].dist), w))})
+			if cacheBits > 0 {
+				for _, p := range pix[i : i+l] {
+					cache[(p*0x1e35a7bd)>>shift] = p
+				}
+			}
+			i += l
+			k++
+			continue
+		}
+		p := pix[i]
+		i++
+		if cacheBits > 0 {
+			idx := (p * 0x1e35a7bd) >> shift
+			if cache[idx] == p {
+				toks = append(toks, token{kind: 1, a: idx})
+				continue
+			}
+			cache[idx] = p
+		}
+		toks = append(toks, token{kind: 0, a: p})
 	}
 	return toks
 }
@@ -200,7 +242,13 @@ func tokenize(pix []uint32, w, cacheBits, chain int, lazy bool) []token {
 // writeImage entropy-codes an image (sub-images and the main image share the
 // layout of section 3.7): colour cache, [meta prefix flag], prefix codes, data.
 func (e *encoder) writeImage(bw *bitWriter, pix []uint32, w, h, cacheBits, chain int, lazy, main bool) {
-	toks := tokenize(pix, w, cacheBits, chain, lazy)
+	ms := findMatches(pix, w, chain, lazy, 1)
+	e.writeTokens(bw, pix, w, cacheBits, ms, main)
+}
+
+// writeTokens is writeImage with the matches already found.
+func (e *encoder) writeTokens(bw *bitWriter, pix []uint32, w, cacheBits int, ms []match, main bool) {
+	toks := tokensFor(pix, w, cacheBits, ms)
 	greenSize := numLiteralCodes + numLengthCodes
 	if cacheBits > 0 {
 		greenSize += 1 << cacheBits

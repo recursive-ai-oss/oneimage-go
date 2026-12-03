@@ -1,11 +1,20 @@
 package vp8l
 
-import "math/bits"
+import (
+	"math/bits"
+	"runtime"
+	"sync"
+
+	"recursiveai.org/go/oneimage/internal/par"
+)
 
 // Options controls the lossless encoder.
 type Options struct {
 	// Effort is 0 (fastest) to 6 (smallest output).
 	Effort int
+	// Workers caps the goroutines used; 0 means runtime.GOMAXPROCS. The output
+	// does not depend on it.
+	Workers int
 }
 
 // Encode writes a lossless bitstream (header included) for ARGB pixels, one
@@ -40,10 +49,73 @@ func EncodeStream(pix []uint32, w, h int, opt Options) []byte {
 	if opt.Effort > 6 {
 		opt.Effort = 6
 	}
-	e := &encoder{w: w, h: h, orig: pix, effort: opt.Effort}
+	e := &encoder{w: w, h: h, orig: pix, effort: opt.Effort, workers: opt.Workers}
+	cands := e.candidates()
+	// Candidates that differ only in colour cache size share their transforms
+	// and their backward references, so each such group is prepared once.
+	type group struct {
+		key config
+		idx []int
+	}
+	var groups []group
+	for i, c := range cands {
+		k := c
+		k.cacheBits = 0
+		found := false
+		for gi := range groups {
+			if groups[gi].key == k {
+				groups[gi].idx = append(groups[gi].idx, i)
+				found = true
+				break
+			}
+		}
+		if !found {
+			groups = append(groups, group{k, []int{i}})
+		}
+	}
+	workers := opt.Workers
+	if workers < 1 {
+		workers = runtime.GOMAXPROCS(0)
+	}
+	if len(pix) < 1<<14 {
+		workers = 1
+	}
+	e.inner = max(1, workers/len(groups))
+	results := make([][]byte, len(cands))
+	runGroup := func(g group) {
+		var bw bitWriter
+		px, pw := e.transform(&bw, g.key)
+		ms := findMatches(px, pw, g.key.chain, g.key.lazy, e.inner)
+		var wg sync.WaitGroup
+		for _, ci := range g.idx {
+			c := bitWriter{buf: append([]byte(nil), bw.buf...), val: bw.val, n: bw.n}
+			write := func() {
+				e.writeTokens(&c, px, pw, cands[ci].cacheBits, ms, true)
+				results[ci] = c.flush()
+			}
+			if workers > 1 && len(g.idx) > 1 {
+				wg.Add(1)
+				go func() { defer wg.Done(); write() }()
+			} else {
+				write()
+			}
+		}
+		wg.Wait()
+	}
+	if workers > 1 && len(groups) > 1 {
+		var wg sync.WaitGroup
+		for _, g := range groups {
+			wg.Add(1)
+			go func() { defer wg.Done(); runGroup(g) }()
+		}
+		wg.Wait()
+	} else {
+		for _, g := range groups {
+			runGroup(g)
+		}
+	}
 	var best []byte
-	for _, c := range e.candidates() {
-		out := e.encodeWith(c)
+	for _, out := range results {
 		if best == nil || len(out) < len(best) {
 			best = out
 		}
@@ -52,9 +124,11 @@ func EncodeStream(pix []uint32, w, h int, opt Options) []byte {
 }
 
 type encoder struct {
-	w, h   int
-	orig   []uint32
-	effort int
+	w, h    int
+	orig    []uint32
+	effort  int
+	workers int // goroutine cap of the whole encode
+	inner   int // goroutines each candidate group may use
 
 	palette []uint32 // set when the image has at most 256 colours
 }
@@ -135,10 +209,9 @@ func (e *encoder) findPalette() {
 	e.palette = list
 }
 
-// encodeWith writes the stream (without the five-byte header) for one
-// configuration.
-func (e *encoder) encodeWith(c config) []byte {
-	bw := &bitWriter{}
+// transform writes the transforms of one configuration and returns the image
+// the entropy coder then sees and its width.
+func (e *encoder) transform(bw *bitWriter, c config) ([]uint32, int) {
 	pix := e.orig
 	w := e.w
 	switch {
@@ -160,8 +233,7 @@ func (e *encoder) encodeWith(c config) []byte {
 		}
 	}
 	bw.put(0, 1) // no more transforms
-	e.writeImage(bw, pix, w, e.h, c.cacheBits, c.chain, c.lazy, true)
-	return bw.flush()
+	return pix, w
 }
 
 func sortPalette(p []uint32) {
@@ -253,47 +325,49 @@ func (e *encoder) applyPredictor(bw *bitWriter, pix []uint32, tb uint) []uint32 
 		res[y*w] = sub(pix[y*w], pix[(y-1)*w])
 	}
 	tile := 1 << tb
-	for ty := 0; ty < th; ty++ {
-		for tx := 0; tx < tw; tx++ {
-			x0, y0 := tx*tile, ty*tile
-			x1, y1 := min(x0+tile, w), min(y0+tile, h)
-			if x0 == 0 {
-				x0 = 1
-			}
-			if y0 == 0 {
-				y0 = 1
-			}
-			best, bestCost := uint32(0), uint64(1<<62)
-			nm := 14
-			if e.effort == 0 {
-				nm = 0
-			}
-			if nm == 0 {
-				best = 11
-			}
-			for m := 0; m < nm; m++ {
-				var cost uint64
+	par.Rows(e.inner, th, int64(len(pix))*14, func(lo, hi int) {
+		for ty := lo; ty < hi; ty++ {
+			for tx := 0; tx < tw; tx++ {
+				x0, y0 := tx*tile, ty*tile
+				x1, y1 := min(x0+tile, w), min(y0+tile, h)
+				if x0 == 0 {
+					x0 = 1
+				}
+				if y0 == 0 {
+					y0 = 1
+				}
+				best, bestCost := uint32(0), uint64(1<<62)
+				nm := 14
+				if e.effort == 0 {
+					nm = 0
+				}
+				if nm == 0 {
+					best = 11
+				}
+				for m := 0; m < nm; m++ {
+					var cost uint64
+					for y := y0; y < y1; y++ {
+						for x := x0; x < x1; x++ {
+							i := y*w + x
+							p := predict(uint32(m), pix[i-1], pix[i-w], pix[i-w+1], pix[i-w-1])
+							cost += residualCost(sub(pix[i], p))
+						}
+					}
+					if cost < bestCost {
+						best, bestCost = uint32(m), cost
+					}
+				}
+				modes[ty*tw+tx] = best
 				for y := y0; y < y1; y++ {
 					for x := x0; x < x1; x++ {
 						i := y*w + x
-						p := predict(uint32(m), pix[i-1], pix[i-w], pix[i-w+1], pix[i-w-1])
-						cost += residualCost(sub(pix[i], p))
+						p := predict(best, pix[i-1], pix[i-w], pix[i-w+1], pix[i-w-1])
+						res[i] = sub(pix[i], p)
 					}
-				}
-				if cost < bestCost {
-					best, bestCost = uint32(m), cost
-				}
-			}
-			modes[ty*tw+tx] = best
-			for y := y0; y < y1; y++ {
-				for x := x0; x < x1; x++ {
-					i := y*w + x
-					p := predict(best, pix[i-1], pix[i-w], pix[i-w+1], pix[i-w-1])
-					res[i] = sub(pix[i], p)
 				}
 			}
 		}
-	}
+	})
 	bw.put(1, 1)
 	bw.put(predictorTransform, 2)
 	bw.put(uint32(tb-2), 3)
@@ -334,50 +408,52 @@ func (e *encoder) applyCross(bw *bitWriter, pix []uint32, tb uint) []uint32 {
 	elems := make([]uint32, tw*th)
 	out := make([]uint32, len(pix))
 	tile := 1 << tb
-	for ty := 0; ty < th; ty++ {
-		for tx := 0; tx < tw; tx++ {
-			x0, y0 := tx*tile, ty*tile
-			x1, y1 := min(x0+tile, w), min(y0+tile, h)
-			// cost of the red channel for a g2r value
-			costR := func(g2r int8) uint64 {
-				var c uint64
+	par.Rows(e.inner, th, int64(len(pix))*48, func(lo, hi int) {
+		for ty := lo; ty < hi; ty++ {
+			for tx := 0; tx < tw; tx++ {
+				x0, y0 := tx*tile, ty*tile
+				x1, y1 := min(x0+tile, w), min(y0+tile, h)
+				// cost of the red channel for a g2r value
+				costR := func(g2r int8) uint64 {
+					var c uint64
+					for y := y0; y < y1; y++ {
+						for x := x0; x < x1; x++ {
+							p := pix[y*w+x]
+							r := byte(int(p>>16&0xff) - deltaCT(g2r, int8(p>>8)))
+							c += uint64(costTab[r])
+						}
+					}
+					return c
+				}
+				costB := func(g2b, r2b int8) uint64 {
+					var c uint64
+					for y := y0; y < y1; y++ {
+						for x := x0; x < x1; x++ {
+							p := pix[y*w+x]
+							b := byte(int(p&0xff) - deltaCT(g2b, int8(p>>8)) - deltaCT(r2b, int8(p>>16)))
+							c += uint64(costTab[b])
+						}
+					}
+					return c
+				}
+				g2r := search(func(v int8) uint64 { return costR(v) }, 0)
+				g2b := search(func(v int8) uint64 { return costB(v, 0) }, 0)
+				r2b := search(func(v int8) uint64 { return costB(g2b, v) }, 0)
+				elems[ty*tw+tx] = 0xff000000 | uint32(uint8(r2b))<<16 | uint32(uint8(g2b))<<8 | uint32(uint8(g2r))
 				for y := y0; y < y1; y++ {
 					for x := x0; x < x1; x++ {
 						p := pix[y*w+x]
-						r := byte(int(p>>16&0xff) - deltaCT(g2r, int8(p>>8)))
-						c += uint64(costTab[r])
+						g := int8(p >> 8)
+						r := int(p >> 16 & 0xff)
+						b := int(p & 0xff)
+						nr := r - deltaCT(g2r, g)
+						nb := b - deltaCT(g2b, g) - deltaCT(r2b, int8(r))
+						out[y*w+x] = p&0xff00ff00 | uint32(nr&0xff)<<16 | uint32(nb&0xff)
 					}
-				}
-				return c
-			}
-			costB := func(g2b, r2b int8) uint64 {
-				var c uint64
-				for y := y0; y < y1; y++ {
-					for x := x0; x < x1; x++ {
-						p := pix[y*w+x]
-						b := byte(int(p&0xff) - deltaCT(g2b, int8(p>>8)) - deltaCT(r2b, int8(p>>16)))
-						c += uint64(costTab[b])
-					}
-				}
-				return c
-			}
-			g2r := search(func(v int8) uint64 { return costR(v) }, 0)
-			g2b := search(func(v int8) uint64 { return costB(v, 0) }, 0)
-			r2b := search(func(v int8) uint64 { return costB(g2b, v) }, 0)
-			elems[ty*tw+tx] = 0xff000000 | uint32(uint8(r2b))<<16 | uint32(uint8(g2b))<<8 | uint32(uint8(g2r))
-			for y := y0; y < y1; y++ {
-				for x := x0; x < x1; x++ {
-					p := pix[y*w+x]
-					g := int8(p >> 8)
-					r := int(p >> 16 & 0xff)
-					b := int(p & 0xff)
-					nr := r - deltaCT(g2r, g)
-					nb := b - deltaCT(g2b, g) - deltaCT(r2b, int8(r))
-					out[y*w+x] = p&0xff00ff00 | uint32(nr&0xff)<<16 | uint32(nb&0xff)
 				}
 			}
 		}
-	}
+	})
 	bw.put(1, 1)
 	bw.put(crossColorTransform, 2)
 	bw.put(uint32(tb-2), 3)
