@@ -9,6 +9,7 @@ import (
 
 	"recursiveai.org/go/oneimage/internal/boolean"
 	"recursiveai.org/go/oneimage/internal/geom"
+	"recursiveai.org/go/oneimage/internal/par"
 	"recursiveai.org/go/oneimage/internal/raster"
 )
 
@@ -216,6 +217,24 @@ func (j *drawJob) run(r, clip *raster.Rasterizer) {
 	nw := r.X1 - r.X0
 	bh := r.BH
 	first, end := r.Bands()
+	if clip == nil && j.isSolid && end-first > 1 && int64(nw)*int64(r.Y1-r.Y0) >= 1<<13 {
+		// A solid brush keeps no state between rows, and bands cover separate
+		// rows, so bands can be painted side by side. Each worker has its own
+		// rasteriser scratch, coverage buffer and row buffers.
+		par.Rows(workersFor(0), end-first, int64(nw)*int64(r.Y1-r.Y0)*8, func(lo, hi int) {
+			rc, jc := *r, *j
+			rc.ResetScratch()
+			jc.pt, jc.bd = nil, nil
+			cov := make([]float32, bh*nw)
+			for b := first + lo; b < first+hi; b++ {
+				y0, y1 := rc.Rows(b, cov)
+				for y := y0; y < y1; y++ {
+					jc.row(y, rc.X0, cov[(y-y0)*nw:(y-y0+1)*nw])
+				}
+			}
+		})
+		return
+	}
 	cov := make([]float32, bh*nw)
 	var ccov []float32
 	var cfirst, cend, cnw int
@@ -336,6 +355,17 @@ func (j *drawJob) rowFast(y, x, n int, cov, pt []float32) {
 		d := row[4*i : 4*i+4 : 4*i+4]
 		if as >= 1 && c >= 1 {
 			d[0], d[1], d[2], d[3] = q8(cs[0]), q8(cs[1]), q8(cs[2]), 255
+			continue
+		}
+		if d[3] == 0 {
+			// Over a transparent pixel the result is the source colour at
+			// alpha c*as; the general formula below reaches the same bytes
+			// through a multiply and a divide by the same factor.
+			a := c * as
+			if !(a > 0) {
+				continue
+			}
+			d[0], d[1], d[2], d[3] = q8(cs[0]), q8(cs[1]), q8(cs[2]), q8(a)
 			continue
 		}
 		ab := float32(d[3]) * (1.0 / 255)

@@ -440,3 +440,7 @@ func (r *Rasterizer) rowsCentre(edges []edge, y0, rows, nw int, out []float32) {
 		}
 	}
 }
+
+// ResetScratch drops the buffers Rows reuses, so a shallow copy of r can run
+// Rows on another goroutine while sharing the (read-only) edge lists.
+func (r *Rasterizer) ResetScratch() { r.acc, r.xs = nil, nil }
