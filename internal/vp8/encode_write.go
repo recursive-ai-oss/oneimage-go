@@ -171,16 +171,35 @@ func (e *encoder) chooseFilter() (int, bool) {
 	// that far apart are independent, and the sample ranks the levels as the
 	// whole frame does for a fraction of the work.
 	step := max(1, min(8, e.mbh/6))
-	sse := func(level int) float64 {
+	// Each level of a round works in its own slot's planes, which the next
+	// round reuses. Only the sampled strips are copied (the filter reads up
+	// to four pixel rows above a macroblock row), so the stale rest is never
+	// read.
+	type slotPlanes struct{ y, u, v []byte }
+	slots := make([]slotPlanes, 8)
+	sse := func(slot, level int) float64 {
 		filters := make([]mbFilter, len(e.mbs))
 		for i := range e.mbs {
 			mb := &e.mbs[i]
 			filters[i] = makeFilter(level, e.opt.Sharpness, mb.ymode == bPred || mb.nonzero)
 		}
+		sp := &slots[slot]
+		if sp.y == nil {
+			sp.y, sp.u, sp.v = make([]byte, len(e.f.Y)), make([]byte, len(e.f.U)), make([]byte, len(e.f.V))
+		}
 		f := *e.f
-		f.Y = append([]byte(nil), e.f.Y...)
-		f.U = append([]byte(nil), e.f.U...)
-		f.V = append([]byte(nil), e.f.V...)
+		f.Y, f.U, f.V = sp.y, sp.u, sp.v
+		copyStrips := func(dst, src []byte, stride, mbRows int) {
+			for my := 0; my*mbRows*stride < len(src); my++ {
+				if step == 1 || sampledRow(my, step) {
+					lo, hi := max(0, my*mbRows-4)*stride, min(len(src), (my+1)*mbRows*stride)
+					copy(dst[lo:hi], src[lo:hi])
+				}
+			}
+		}
+		copyStrips(f.Y, e.f.Y, f.YStride, 16)
+		copyStrips(f.U, e.f.U, f.UVStride, 8)
+		copyStrips(f.V, e.f.V, f.UVStride, 8)
 		if level > 0 {
 			if step == 1 {
 				applyLoopFilter(e.opt.Workers, &f, e.mbw, e.mbh, filters, false)
@@ -194,14 +213,14 @@ func (e *encoder) chooseFilter() (int, bool) {
 		out := make([]float64, len(levels))
 		if e.opt.Workers == 1 {
 			for i, l := range levels {
-				out[i] = sse(l)
+				out[i] = sse(i, l)
 			}
 			return out
 		}
 		var wg sync.WaitGroup
 		for i, l := range levels {
 			wg.Add(1)
-			go func() { defer wg.Done(); out[i] = sse(l) }()
+			go func() { defer wg.Done(); out[i] = sse(i, l) }()
 		}
 		wg.Wait()
 		return out
