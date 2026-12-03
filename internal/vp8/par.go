@@ -70,11 +70,11 @@ func wavefront(workers, mbw, mbh int, fn func(mx, my int)) {
 }
 
 // wavefrontWorkers is how many goroutines wavefront uses: each row starts two
-// macroblocks behind the one above, so a worker beyond one per six columns
-// mostly waits.
+// macroblocks behind the one above, so a worker beyond one per two columns has
+// no row it can start.
 func wavefrontWorkers(workers, mbw, mbh int) int {
 	if workers < 1 {
 		workers = runtime.GOMAXPROCS(0)
 	}
-	return max(1, min(workers, mbh, mbw/6+1))
+	return max(1, min(workers, mbh, mbw/2+1))
 }
