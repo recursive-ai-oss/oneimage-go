@@ -33,7 +33,8 @@ func Outline(text string, o *Options) (oneimage.Path, error) {
 // The draw options (opacity, blend, composition, anti-aliasing, linear light)
 // apply to every fill and stroke. COLR colour glyphs are painted with their
 // own colours unless Options.ColorFonts says otherwise; their foreground
-// layers take the brush.
+// layers take the brush. o is read during the call and not kept; a nil o or
+// one without a Font is an error wrapping [oneimage.ErrOperation].
 func Draw(dst *oneimage.Pixmap, text string, o *Options, brush oneimage.Brush, pen *oneimage.Pen, opts ...oneimage.DrawOption) error {
 	l, err := newLayout(text, o)
 	if err != nil {

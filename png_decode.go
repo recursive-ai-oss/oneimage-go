@@ -81,7 +81,7 @@ func (pngDecoder) Decode(data []byte, req *DecodeRequest) (*Image, error) {
 	if err != nil {
 		return nil, err
 	}
-	w := &pngWork{f: f, lim: lim, frameLimit: req.FrameLimit}
+	w := &pngWork{f: f, lim: lim, par: workersFor(req.Parallelism), frameLimit: req.FrameLimit}
 	img := &Image{Format: pngName, Metadata: f.meta}
 	pi := f.info
 	img.Details = &pi
@@ -103,6 +103,8 @@ func (pngDecoder) Decode(data []byte, req *DecodeRequest) (*Image, error) {
 type pngWork struct {
 	f   *pngFile
 	lim Limits
+	// par is the goroutine cap of the call (see DecodeRequest.Parallelism).
+	par int
 	zr  *flate.Reader
 	// frameLimit, when positive, stops an animation after that many frames.
 	frameLimit int
@@ -493,7 +495,7 @@ func (w *pngWork) decodeImage(h pngHeader, segs [][]byte, segSize int, expand, k
 			}
 			return nil
 		}
-		if !h.interlaced && lim.workers() > 1 && int64(ph)*int64(rowBytes+1) >= pngPipelineMin {
+		if !h.interlaced && w.par > 1 && int64(ph)*int64(rowBytes+1) >= pngPipelineMin {
 			if err := pngPipeline(zr, ph, rowBytes, bpp, w.mapReadErr, process); err != nil {
 				return nil, err
 			}

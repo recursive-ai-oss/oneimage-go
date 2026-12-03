@@ -52,7 +52,6 @@ func thumbnailData(data []byte, width, height int, c *opConfig) (*Image, error) 
 	dec.req.Limits = c.limits
 	dec.par = c.par
 	dec.req.Parallelism = workersFor(c.par)
-	dec.req.Limits.par = dec.req.Parallelism
 	scale := 1
 	var srcW, srcH int
 	if f, ok := Detect(data); ok && f.Decoder != nil && f.Decoder.Capabilities()&CapScale != 0 && c.fit == FitContain {

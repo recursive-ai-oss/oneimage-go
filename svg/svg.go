@@ -69,6 +69,7 @@ import (
 	"io"
 	"math"
 	"strings"
+	"sync/atomic"
 
 	"recursiveai.org/go/oneimage"
 	"recursiveai.org/go/oneimage/internal/flate"
@@ -91,6 +92,14 @@ func errLimit(what string, v, max int64) error {
 // one off removes a safety bound, so do it only for documents you trust (see
 // [UnrestrictedLimits]). Every bound is checked before the allocation or work
 // it guards, and breaking one returns an error matching [oneimage.ErrLimit].
+//
+// The text and image budgets belong to a render, not to the document and not
+// to a band: every render starts them afresh, and a render of more than 4
+// million pixels, which is drawn in bands, charges them once. The bands after
+// the first redraw the same text and images for their own rows, so such a
+// render may repeat that work up to ceil(width*height/4M) times without
+// counting it again; a document that fits the limits in one band fits them
+// in all.
 type Limits struct {
 	// MaxDocumentBytes bounds the document, and the output of gzip. Default 32 MiB.
 	MaxDocumentBytes int
@@ -119,8 +128,10 @@ type Limits struct {
 	MaxCSSRules int
 	// MaxCSSMatchSteps bounds selector matching work. Default 100 million.
 	MaxCSSMatchSteps int
-	// MaxTextCharacters bounds the characters of text, copies made by use
-	// included. Default 1 million.
+	// MaxTextCharacters bounds the characters of text in one render, copies
+	// made by use included. Default 1 million. A render that splits into
+	// bands (more than 4 million pixels) counts once, as a one-band render of
+	// the same document does; see [Limits] on what the later bands cost.
 	MaxTextCharacters int
 	// MaxInstances bounds the elements drawn through use, symbol, markers,
 	// patterns, masks and clip paths. Default 500,000.
@@ -133,7 +144,9 @@ type Limits struct {
 	// MaxImageDepth bounds nested image documents. Default 3.
 	MaxImageDepth int
 	// MaxImageBytes bounds one data: payload; MaxTotalImageBytes all of them
-	// in a document. Defaults 16 MiB and 64 MiB.
+	// in one render, nested documents included. Defaults 16 MiB and 64 MiB.
+	// Both are counted per render: a render that splits into bands counts the
+	// payloads once, as a one-band render does.
 	MaxImageBytes, MaxTotalImageBytes int
 	// MaxFilterPixels bounds one filter region in device pixels. Default 64 million.
 	MaxFilterPixels int
@@ -229,11 +242,20 @@ type config struct {
 	colour     *colourHolder
 }
 
-// sharedBudget is what nested image documents share with their parent.
+// sharedBudget is what nested image documents share with their parent, and
+// what the bands of one render share: atomic, so the total a render is held to
+// never depends on how its work is scheduled.
 type sharedBudget struct {
-	imageBytes int64
-	segments   int64
-	textChars  int64
+	imageBytes atomic.Int64
+	segments   atomic.Int64
+	textChars  atomic.Int64
+}
+
+// newBudget returns a budget that already holds the given path segments.
+func newBudget(segments int64) *sharedBudget {
+	b := &sharedBudget{}
+	b.segments.Store(segments)
+	return b
 }
 
 // Option configures parsing and rendering: [Parse], [Read], [Identify],
@@ -254,31 +276,31 @@ type renderOptionFunc func(*renderConfig)
 
 func (f renderOptionFunc) applyRender(c *renderConfig) { f(c) }
 
-// CommonOption is an option that is both an [Option] and a [RenderOption]:
+// BackgroundOption is an option that is both an [Option] and a [RenderOption]:
 // [WithBackground] returns one, so it can be set for every render of a
 // document at [Parse] or for one call of [Document.Render].
-type CommonOption interface {
+type BackgroundOption interface {
 	Option
 	RenderOption
 }
 
-type commonOption struct {
+type backgroundOption struct {
 	opt optionFunc
 	ren renderOptionFunc
 }
 
-func (o commonOption) applyOption(c *config)       { o.opt(c) }
-func (o commonOption) applyRender(c *renderConfig) { o.ren(c) }
+func (o backgroundOption) applyOption(c *config)       { o.opt(c) }
+func (o backgroundOption) applyRender(c *renderConfig) { o.ren(c) }
 
 // WithBackground draws the render over an opaque or translucent colour
 // instead of leaving it transparent where nothing is drawn: the document is
 // composited source-over onto c. The default is none (fully transparent
 // black). Given to [Parse] or [Read] it applies to every render of the
 // document; given to [Document.Render] it applies to that call and wins.
-func WithBackground(c stdcolor.Color) CommonOption {
+func WithBackground(c stdcolor.Color) BackgroundOption {
 	r, g, b, a := c.RGBA()
 	p := [4]float32{float32(r) / 65535, float32(g) / 65535, float32(b) / 65535, float32(a) / 65535}
-	return commonOption{
+	return backgroundOption{
 		opt: func(cfg *config) { cfg.bg = p },
 		ren: func(rc *renderConfig) { rc.bg = p },
 	}
@@ -612,9 +634,8 @@ func (d *Document) prepare() error {
 }
 
 func (c *config) countSegments(n int) error {
-	c.budget.segments += int64(n)
-	if c.budget.segments > int64(c.limits.MaxPathSegments) {
-		return errLimit("path segments", c.budget.segments, int64(c.limits.MaxPathSegments))
+	if v := c.budget.segments.Add(int64(n)); v > int64(c.limits.MaxPathSegments) {
+		return errLimit("path segments", v, int64(c.limits.MaxPathSegments))
 	}
 	return nil
 }

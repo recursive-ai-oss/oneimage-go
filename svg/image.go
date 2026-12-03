@@ -190,9 +190,8 @@ func (r *renderer) drawImage(n *node, c *rctx) error {
 	if len(payload) > r.lim.MaxImageBytes {
 		return errLimit("image bytes", int64(len(payload)), int64(r.lim.MaxImageBytes))
 	}
-	r.budget.imageBytes += int64(len(payload))
-	if r.budget.imageBytes > int64(r.lim.MaxTotalImageBytes) {
-		return errLimit("total image bytes", r.budget.imageBytes, int64(r.lim.MaxTotalImageBytes))
+	if v := r.budget.imageBytes.Add(int64(len(payload))); v > int64(r.lim.MaxTotalImageBytes) {
+		return errLimit("total image bytes", v, int64(r.lim.MaxTotalImageBytes))
 	}
 	x := r.attrLen(n, "x", 'x', c.st, c.vp, 0)
 	y := r.attrLen(n, "y", 'y', c.st, c.vp, 0)

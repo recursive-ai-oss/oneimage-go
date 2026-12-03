@@ -46,8 +46,8 @@ type tiffDecoder struct{}
 func (tiffDecoder) Capabilities() Capabilities { return CapRegion }
 
 // tiffOpen parses the container and validates every directory.
-func tiffOpen(data []byte, lim Limits, keepIndexed bool) (*tiffFile, []*tiffPage, error) {
-	f, first, err := parseTIFFHeader(data, lim)
+func tiffOpen(data []byte, lim Limits, par int, keepIndexed bool) (*tiffFile, []*tiffPage, error) {
+	f, first, err := parseTIFFHeader(data, lim, par)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -81,7 +81,7 @@ func tiffInfoOf(f *tiffFile, pages []*tiffPage) *TIFFInfo {
 
 func (tiffDecoder) Identify(data []byte, lim Limits) (Info, error) {
 	lim = lim.Resolved()
-	f, pages, err := tiffOpen(data, lim, false)
+	f, pages, err := tiffOpen(data, lim, 1, false)
 	if err != nil {
 		return Info{}, err
 	}
@@ -102,7 +102,7 @@ func (tiffDecoder) Identify(data []byte, lim Limits) (Info, error) {
 
 func (tiffDecoder) Decode(data []byte, req *DecodeRequest) (*Image, error) {
 	lim := req.Limits.Resolved()
-	f, pages, err := tiffOpen(data, lim, req.KeepIndexed)
+	f, pages, err := tiffOpen(data, lim, workersFor(req.Parallelism), req.KeepIndexed)
 	if err != nil {
 		return nil, err
 	}

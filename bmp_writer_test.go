@@ -5,6 +5,7 @@ import (
 	"errors"
 	"image"
 	"io"
+	"slices"
 	"testing"
 )
 
@@ -12,43 +13,53 @@ type discardCount struct{ n int }
 
 func (d *discardCount) Write(p []byte) (int, error) { d.n += len(p); return len(p), nil }
 
-// The writer's bytes are the whole-image encoder's top-down bytes.
+// The writer's bytes are the whole-image encoder's, in both forms: top-down
+// bands from the top, bottom-up bands from the bottom.
 func TestBMPWriterEqualsEncoder(t *testing.T) {
 	icc := Metadata{ICC: bytes.Repeat([]byte{9}, 77)}
-	for _, bpp := range []int{0, 24, 32} {
-		for _, meta := range []Metadata{{}, icc} {
-			for _, w := range []int{1, 5, 31, 64} {
-				src := writerTestPixmap(w, 23, NRGBA8, 4)
-				o := &BMPOptions{BitsPerPixel: bpp, TopDown: true}
-				// With bpp 0 the encoder picks 32 bits for pixels with alpha, and the
-				// writer for a format with alpha: the same here.
-				eo := *o
-				var want bytes.Buffer
-				if err := bmpTestEncodeMeta(&want, src, &eo, meta); err != nil {
-					t.Fatal(err)
-				}
-				var got bytes.Buffer
-				bw, err := NewBMPWriter(&got, w, 23, NRGBA8, o, meta)
-				if err != nil {
-					t.Fatal(err)
-				}
-				for y := 0; y < 23; y += 4 {
-					if err := bw.WriteRows(src.SubImage(image.Rect(0, y, w, min(y+4, 23)))); err != nil {
+	for _, topDown := range []bool{true, false} {
+		for _, bpp := range []int{0, 24, 32} {
+			for _, meta := range []Metadata{{}, icc} {
+				for _, w := range []int{1, 5, 31, 64} {
+					src := writerTestPixmap(w, 23, NRGBA8, 4)
+					o := &BMPOptions{BitsPerPixel: bpp, TopDown: topDown}
+					// With bpp 0 the encoder picks 32 bits for pixels with alpha, and the
+					// writer for a format with alpha: the same here.
+					eo := *o
+					var want bytes.Buffer
+					if err := bmpTestEncodeMeta(&want, src, &eo, meta); err != nil {
 						t.Fatal(err)
 					}
-				}
-				if err := bw.Close(); err != nil {
-					t.Fatal(err)
-				}
-				if !bytes.Equal(got.Bytes(), want.Bytes()) {
-					t.Fatalf("bpp %d width %d icc %d: %d bytes written, encoder %d, and they differ", bpp, w, len(meta.ICC), got.Len(), want.Len())
-				}
-				dec, err := DecodeBytes(got.Bytes())
-				if err != nil {
-					t.Fatal(err)
-				}
-				if dec.Bounds().Dx() != w || dec.Bounds().Dy() != 23 {
-					t.Fatalf("decoded %v", dec.Bounds())
+					var got bytes.Buffer
+					bw, err := NewBMPWriter(&got, w, 23, NRGBA8, o, meta)
+					if err != nil {
+						t.Fatal(err)
+					}
+					var bands []image.Rectangle
+					for y := 0; y < 23; y += 4 {
+						bands = append(bands, image.Rect(0, y, w, min(y+4, 23)))
+					}
+					if !topDown {
+						slices.Reverse(bands)
+					}
+					for _, r := range bands {
+						if err := bw.WriteRows(src.SubImage(r)); err != nil {
+							t.Fatal(err)
+						}
+					}
+					if err := bw.Close(); err != nil {
+						t.Fatal(err)
+					}
+					if !bytes.Equal(got.Bytes(), want.Bytes()) {
+						t.Fatalf("topDown %v bpp %d width %d icc %d: %d bytes written, encoder %d, and they differ", topDown, bpp, w, len(meta.ICC), got.Len(), want.Len())
+					}
+					dec, err := DecodeBytes(got.Bytes())
+					if err != nil {
+						t.Fatal(err)
+					}
+					if dec.Bounds().Dx() != w || dec.Bounds().Dy() != 23 {
+						t.Fatalf("decoded %v", dec.Bounds())
+					}
 				}
 			}
 		}

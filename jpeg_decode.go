@@ -87,6 +87,7 @@ func (p *jpegICC) assemble() []byte {
 type jpegDec struct {
 	data []byte
 	lim  Limits
+	par  int // goroutine cap of the call
 	req  *DecodeRequest
 	pos  int
 
@@ -134,8 +135,8 @@ type jpegDec struct {
 	def *jpegDefer
 }
 
-func newJPEGDec(data []byte, lim Limits, req *DecodeRequest) *jpegDec {
-	d := &jpegDec{data: data, lim: lim, req: req}
+func newJPEGDec(data []byte, lim Limits, par int, req *DecodeRequest) *jpegDec {
+	d := &jpegDec{data: data, lim: lim, par: workersFor(par), req: req}
 	for i := range d.dcU {
 		d.dcU[i] = 1
 		d.acKx[i] = 5

@@ -56,9 +56,11 @@ type DecodeRequest struct {
 	// only to decoders with CapScale. When a Region is also set it is in
 	// full-size coordinates, and the result is the scaled region.
 	ScaleDenominator int
-	// RenderSize asks vector formats to rasterise at this size in pixels. The
-	// zero value means the format's own size. Sent only to decoders with
-	// CapRenderSize.
+	// RenderSize asks vector formats to rasterise at this size in pixels. Both
+	// sides zero means the format's own size; one zero side follows the
+	// natural aspect ratio ([FitRenderSize] resolves it, and every renderer
+	// should use it). The core rejects a negative side with [ErrOperation].
+	// Sent only to decoders with CapRenderSize.
 	RenderSize image.Point
 	// Parallelism is the most goroutines this decode may use (the call's
 	// [WithParallelism], resolved: at least 1). It changes speed only.
@@ -264,8 +266,11 @@ func WithScale(n int) DecodeOption {
 	return decodeOptFunc(func(c *decodeConfig) { c.req.ScaleDenominator = n })
 }
 
-// WithRenderSize rasterises resolution-independent formats at w by h pixels;
-// raster formats ignore it.
+// WithRenderSize rasterises resolution-independent formats (SVG, metafiles)
+// at w by h pixels; raster formats ignore it. Both sides zero (the default) is
+// the picture's natural size; one zero side follows the natural aspect ratio;
+// a negative side fails the decode with [ErrOperation]. [FitRenderSize] states
+// the rule.
 func WithRenderSize(w, h int) DecodeOption {
 	return decodeOptFunc(func(c *decodeConfig) { c.req.RenderSize = image.Point{X: w, Y: h} })
 }
@@ -285,7 +290,6 @@ func newDecodeConfig(opts []DecodeOption) *decodeConfig {
 	}
 	c.req.Limits = c.req.Limits.Resolved()
 	c.req.Parallelism = workersFor(c.par)
-	c.req.Limits.par = c.req.Parallelism
 	return c
 }
 
@@ -438,6 +442,8 @@ func decodeBytes(data []byte, c *decodeConfig) (*Image, error) {
 	}
 	if caps&CapRenderSize == 0 {
 		req.RenderSize = image.Point{}
+	} else if req.RenderSize.X < 0 || req.RenderSize.Y < 0 {
+		return nil, fmt.Errorf("%w: render size %dx%d must not be negative", ErrOperation, req.RenderSize.X, req.RenderSize.Y)
 	}
 	var img *Image
 	if rad, ok := f.Decoder.(ReaderAtDecoder); ok && data == nil && c.ra != nil {

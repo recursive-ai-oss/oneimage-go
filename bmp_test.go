@@ -24,7 +24,15 @@ func equalRGBA(t *testing.T, a, b image.Image) {
 func TestBMPRoundTrip(t *testing.T) {
 	for _, alpha := range []bool{false, true} {
 		for _, size := range [][2]int{{1, 1}, {3, 5}, {17, 4}, {64, 33}} {
-			src := noisy(size[0], size[1], alpha, 7)
+			var src image.Image = noisy(size[0], size[1], alpha, 7)
+			if !alpha {
+				// A pixel format without alpha is written at 24 bits.
+				rgb, err := oneimage.FromImage(src).Convert(oneimage.RGB8)
+				if err != nil {
+					t.Fatal(err)
+				}
+				src = rgb
+			}
 			var buf bytes.Buffer
 			if err := oneimage.EncodeBMP(&buf, src, nil); err != nil {
 				t.Fatal(err)
@@ -262,4 +270,35 @@ func BenchmarkBMP(b *testing.B) {
 			oneimage.EncodeBMP(&bytes.Buffer{}, src, nil)
 		}
 	})
+}
+
+// BitsPerPixel 0 follows the pixel format, not the pixels: an NRGBA image
+// whose pixels are all opaque is still written at 32 bits, as the streaming
+// writer writes it.
+func TestBMPDepthFollowsFormat(t *testing.T) {
+	src := noisy(5, 4, false, 3)
+	var whole bytes.Buffer
+	if err := oneimage.EncodeBMP(&whole, src, nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := int(whole.Bytes()[28]); got != 32 {
+		t.Fatalf("opaque NRGBA written at %d bits, want 32", got)
+	}
+	var streamed bytes.Buffer
+	bw, err := oneimage.NewBMPWriter(&streamed, 5, 4, oneimage.NRGBA8, nil, oneimage.Metadata{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The default is the bottom-up form, so the bands come from the bottom.
+	for y := 4; y > 0; y -= 2 {
+		if err := bw.WriteRows(src.SubImage(image.Rect(0, y-2, 5, y))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := bw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(whole.Bytes(), streamed.Bytes()) {
+		t.Fatal("one *BMPOptions{} gives different bytes from EncodeBMP and the writer")
+	}
 }

@@ -186,13 +186,19 @@ func TestWorkersFor(t *testing.T) {
 	if got := resizeWorkers(2, 100, 1<<30); got != 2 {
 		t.Errorf("resizeWorkers(2, ...) = %d, want 2", got)
 	}
-	if c := newDecodeConfig([]DecodeOption{WithParallelism(4)}); c.req.Parallelism != 4 || c.req.Limits.workers() != 4 {
-		t.Errorf("decode request parallelism = %d, limits %d, want 4", c.req.Parallelism, c.req.Limits.workers())
+	if c := newDecodeConfig([]DecodeOption{WithParallelism(4)}); c.req.Parallelism != 4 {
+		t.Errorf("decode request parallelism = %d, want 4", c.req.Parallelism)
 	}
 	if c := newDecodeConfig(nil); c.req.Parallelism != 3 {
 		t.Errorf("default decode parallelism = %d, want the process-wide 3", c.req.Parallelism)
 	}
-	// A call's limits are not touched by its parallelism.
+	// A call's limits are not touched by its parallelism: the same limits
+	// resolved under different parallelism compare equal.
+	a := newDecodeConfig([]DecodeOption{WithParallelism(2)}).req.Limits
+	b := newDecodeConfig([]DecodeOption{WithParallelism(7)}).req.Limits
+	if a != b {
+		t.Errorf("limits differ with parallelism: %+v vs %+v", a, b)
+	}
 	lim := Limits{MaxDimension: 77}
 	if got := newDecodeConfig([]DecodeOption{WithLimits(lim), WithParallelism(2)}); got.req.Limits.MaxDimension != 77 {
 		t.Errorf("limits lost: %+v", got.req.Limits)
