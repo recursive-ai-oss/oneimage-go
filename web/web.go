@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"image/color"
+	"io/fs"
 	"log/slog"
 	"net/http"
 	"runtime"
@@ -37,12 +38,15 @@ const (
 type Processed struct {
 	// Path is the request's URL path; Commands the commands, Canonical their
 	// canonical string.
-	Path      string
-	Commands  Commands
+	Path string
+	// Commands are the parsed commands, with presets expanded.
+	Commands Commands
+	// Canonical is the canonical command string, the cache key's second part.
 	Canonical string
 	// Format is the output format, Bytes the encoded size.
 	Format string
-	Bytes  int
+	// Bytes is the encoded size in bytes.
+	Bytes int
 	// Duration is the time from the start of processing to the encoded image.
 	Duration time.Duration
 }
@@ -262,7 +266,9 @@ func WithPresets(presets map[string]string) Option {
 // else; every other command is ignored, so the set of possible results is the
 // presets times the files. It is the right setting for a public site that does
 // not sign its URLs.
-func WithPresetsOnly() Option { return func(p *Processor) error { p.presetsOnly = true; return nil } }
+func WithPresetsOnly(on bool) Option {
+	return func(p *Processor) error { p.presetsOnly = on; return nil }
+}
 
 // WithRegistry makes the processor read and write through r instead of the
 // default formats, so a deployment can add a codec (see [oneimage.Registry])
@@ -312,22 +318,29 @@ func WithDefaultUpscale(on bool) Option {
 	return func(p *Processor) error { p.upscale = on; return nil }
 }
 
-// WithImageSharpDefaults sets the defaults of ImageSharp.Web: a width and a
-// height without a fit crop, and images are enlarged.
-func WithImageSharpDefaults() Option {
+// WithCompatibleCommands sets the defaults other image middleware uses (their
+// command spellings are always understood): with it a width and a height
+// without a fit crop to fill the box, and images are enlarged; without it
+// (the default) such a request fits inside the box and is not enlarged.
+func WithCompatibleCommands(on bool) Option {
 	return func(p *Processor) error {
-		p.defaultFit, p.upscale = oneimage.FitCover, true
+		if on {
+			p.defaultFit, p.upscale = oneimage.FitCover, true
+		} else {
+			p.defaultFit, p.upscale = oneimage.FitContain, false
+		}
 		return nil
 	}
 }
 
-// WithRejectUnknown answers 400 to a request with commands that also carries a
-// parameter this package does not know; by default unknown parameters are
-// ignored and take no part in the cache key. Names in ignore (compared
-// ignoring ASCII case) belong to other middleware and are never rejected.
-func WithRejectUnknown(ignore ...string) Option {
+// WithRejectUnknown, when on is true, answers 400 to a request with commands
+// that also carries a parameter this package does not know; by default
+// unknown parameters are ignored and take no part in the cache key. Names in
+// ignore (compared ignoring ASCII case) belong to other middleware and are
+// never rejected. With on false the option turns rejection off again.
+func WithRejectUnknown(on bool, ignore ...string) Option {
 	return func(p *Processor) error {
-		p.reject = true
+		p.reject = on
 		for _, n := range ignore {
 			p.ignored[webFold(n)] = true
 		}
@@ -360,7 +373,9 @@ func WithAllowedFormats(formats ...string) Option {
 // WithProcessAll also re-encodes requests without commands (default: only
 // requests with commands are processed, the rest go to the next handler).
 // Size limits then apply to every image.
-func WithProcessAll() Option { return func(p *Processor) error { p.processAll = true; return nil } }
+func WithProcessAll(on bool) Option {
+	return func(p *Processor) error { p.processAll = on; return nil }
+}
 
 // WithCacheSalt changes every cache key at once: use it to invalidate the
 // cache after changing a hook.
@@ -422,15 +437,18 @@ func WithResponseHook(f func(w http.ResponseWriter, r *http.Request)) Option {
 	return func(p *Processor) error { p.prepareHook = f; return nil }
 }
 
-// WithErrorLog receives failures that do not change the response: a cache that
-// could not be read or written, a processing panic.
-func WithErrorLog(f func(error)) Option {
-	return func(p *Processor) error { p.errorHook = f; return nil }
-}
-
-// WithLogger reports the failures of [WithErrorLog] to l at the error level.
+// WithLogger receives failures that do not change the response (a cache that
+// could not be read or written, a processing panic) at the error level. The
+// default is to drop them.
 func WithLogger(l *slog.Logger) Option {
-	return WithErrorLog(func(err error) { l.Error("oneimage web", "error", err) })
+	return func(p *Processor) error {
+		if l == nil {
+			p.errorHook = nil
+			return nil
+		}
+		p.errorHook = func(err error) { l.Error("oneimage web", "error", err) }
+		return nil
+	}
 }
 
 // ParseQuery reads the commands of a raw query string with this processor's
@@ -688,7 +706,7 @@ func (p *Processor) find(r *http.Request) (Source, bool, error) {
 		if err == nil {
 			return s, true, nil
 		}
-		if !errors.Is(err, ErrNotFound) {
+		if !errors.Is(err, fs.ErrNotExist) {
 			return Source{}, false, err
 		}
 	}

@@ -15,7 +15,7 @@ func TestEnumText(t *testing.T) {
 		zero func() encoding.TextUnmarshaler
 		bad  enum
 	}{
-		{[]enum{SHA256, SHA384, SHA512}, func() encoding.TextUnmarshaler { return new(Algorithm) }, Algorithm(99)},
+		{[]enum{HMACSHA256, HMACSHA384, HMACSHA512}, func() encoding.TextUnmarshaler { return new(Algorithm) }, Algorithm(99)},
 	}
 	for _, c := range cases {
 		for _, v := range c.vals {

@@ -26,7 +26,8 @@ type CacheEntry struct {
 	// SourceModTime and SourceSize identify the source version the entry was
 	// made from. A request whose source differs reprocesses.
 	SourceModTime time.Time
-	SourceSize    int64
+	// SourceSize is the source's size in bytes.
+	SourceSize int64
 	// Created is when the entry was stored; Set fills it in when zero.
 	Created time.Time
 }
@@ -36,7 +37,9 @@ type CacheEntry struct {
 // nothing returns ok false and a nil error; an error means the store itself
 // failed, and the processor then treats it as a miss.
 type Cache interface {
+	// Get returns the entry stored under hash.
 	Get(ctx context.Context, hash string) (e CacheEntry, ok bool, err error)
+	// Set stores e under hash, replacing an entry already there.
 	Set(ctx context.Context, hash string, e CacheEntry) error
 }
 
@@ -77,9 +80,9 @@ type DiskCache struct {
 // DiskCacheOption configures [NewDiskCache].
 type DiskCacheOption func(*DiskCache) error
 
-// CacheHashLength sets how many hex characters of the hash name an entry,
+// WithHashLength sets how many hex characters of the hash name an entry,
 // from 12 to 64. The default is 32.
-func CacheHashLength(n int) DiskCacheOption {
+func WithHashLength(n int) DiskCacheOption {
 	return func(c *DiskCache) error {
 		if n < 12 || n > 64 {
 			return errors.New("web: cache hash length must be 12 to 64")
@@ -89,9 +92,9 @@ func CacheHashLength(n int) DiskCacheOption {
 	}
 }
 
-// CacheFolderDepth sets the number of nested folders, from 0 to 8. The
+// WithFolderDepth sets the number of nested folders, from 0 to 8. The
 // default is 2.
-func CacheFolderDepth(n int) DiskCacheOption {
+func WithFolderDepth(n int) DiskCacheOption {
 	return func(c *DiskCache) error {
 		if n < 0 || n > 8 {
 			return errors.New("web: cache folder depth must be 0 to 8")
@@ -101,9 +104,9 @@ func CacheFolderDepth(n int) DiskCacheOption {
 	}
 }
 
-// CacheFolderNameLength sets the characters in each folder's name, from 1 to
+// WithFolderNameLength sets the characters in each folder's name, from 1 to
 // 8. The default is 2.
-func CacheFolderNameLength(n int) DiskCacheOption {
+func WithFolderNameLength(n int) DiskCacheOption {
 	return func(c *DiskCache) error {
 		if n < 1 || n > 8 {
 			return errors.New("web: cache folder name length must be 1 to 8")

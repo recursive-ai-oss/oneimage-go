@@ -47,7 +47,7 @@ func FuzzParseQuery(f *testing.F) {
 func FuzzSignedQuery(f *testing.F) {
 	f.Add("/a.png", "w=1&hmac=00")
 	f.Add("/a b.png", "&&hmac=&hmac=")
-	s := web.NewSigner([]byte("0123456789abcdef0123456789abcdef"), web.SHA512)
+	s := web.NewSigner([]byte("0123456789abcdef0123456789abcdef"), web.HMACSHA512)
 	f.Fuzz(func(t *testing.T, path, query string) {
 		s.Verify(path, query) // never panics, whatever the input
 		if strings.ContainsAny(path, "?#%") || strings.Contains(query, "#") || strings.Contains(strings.ToLower(query), "hmac") {

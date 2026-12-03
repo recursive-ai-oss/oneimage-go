@@ -15,21 +15,21 @@ import (
 // Algorithm is the hash behind a signed URL's HMAC (RFC 2104).
 type Algorithm uint8
 
-// The supported algorithms. SHA256, the zero value, is the default.
+// The supported algorithms. HMACSHA256, the zero value, is the default.
 const (
-	SHA256 Algorithm = iota
-	SHA384
-	SHA512
+	HMACSHA256 Algorithm = iota
+	HMACSHA384
+	HMACSHA512
 )
 
 // String returns the algorithm's lower-case name: "sha256", "sha384" or "sha512".
 func (a Algorithm) String() string {
 	switch a {
-	case SHA256:
+	case HMACSHA256:
 		return "sha256"
-	case SHA384:
+	case HMACSHA384:
 		return "sha384"
-	case SHA512:
+	case HMACSHA512:
 		return "sha512"
 	}
 	return fmt.Sprintf("Algorithm(%d)", uint8(a))
@@ -40,29 +40,29 @@ func (a Algorithm) String() string {
 func ParseAlgorithm(s string) (Algorithm, error) {
 	switch webFold(strings.ReplaceAll(s, "-", "")) {
 	case "sha256":
-		return SHA256, nil
+		return HMACSHA256, nil
 	case "sha384":
-		return SHA384, nil
+		return HMACSHA384, nil
 	case "sha512":
-		return SHA512, nil
+		return HMACSHA512, nil
 	}
 	return 0, fmt.Errorf("web: unknown HMAC algorithm %q", s)
 }
 
 func (a Algorithm) newHash() func() hash.Hash {
 	switch a {
-	case SHA384:
+	case HMACSHA384:
 		return sha512.New384
-	case SHA512:
+	case HMACSHA512:
 		return sha512.New
 	}
 	return sha256.New
 }
 
-// Token returns the HMAC of value under key as lower-case hex. Keys longer
+// hmacToken returns the HMAC of value under key as lower-case hex. Keys longer
 // than the hash's block are hashed first, as RFC 2104 says. An unknown
 // algorithm falls back to SHA-256.
-func Token(value string, key []byte, alg Algorithm) string {
+func hmacToken(value string, key []byte, alg Algorithm) string {
 	m := hmac.New(alg.newHash(), key)
 	m.Write([]byte(value))
 	return hex.EncodeToString(m.Sum(nil))
@@ -94,7 +94,7 @@ func NewSigner(key []byte, alg Algorithm) *Signer {
 func (s *Signer) Enabled() bool { return s != nil && len(s.key) > 0 }
 
 // Token returns the lower-case hex token for the signed text value.
-func (s *Signer) Token(value string) string { return Token(value, s.key, s.alg) }
+func (s *Signer) Token(value string) string { return hmacToken(value, s.key, s.alg) }
 
 // Sign appends the hmac parameter to a root-relative URL such as
 // "/photos/cat.jpg?width=400". The path is signed in decoded form, as the

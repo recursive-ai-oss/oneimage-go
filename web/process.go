@@ -8,6 +8,7 @@ import (
 	"image"
 	"image/color"
 	"io"
+	"io/fs"
 	"strings"
 	"time"
 
@@ -62,7 +63,7 @@ func (p *Processor) readSource(ctx context.Context, src Source) ([]byte, error) 
 	}
 	rc, err := src.Open(ctx)
 	if err != nil {
-		if errors.Is(err, ErrNotFound) {
+		if errors.Is(err, fs.ErrNotExist) {
 			return nil, &statusError{404, err}
 		}
 		return nil, &statusError{502, err}
