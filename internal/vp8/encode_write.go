@@ -170,7 +170,7 @@ func (e *encoder) chooseFilter() (int, bool) {
 	// filtering reads and writes at most four pixel rows above it, so rows
 	// that far apart are independent, and the sample ranks the levels as the
 	// whole frame does for a fraction of the work.
-	step := max(1, min(4, e.mbh/6))
+	step := max(1, min(8, e.mbh/6))
 	sse := func(level int) float64 {
 		filters := make([]mbFilter, len(e.mbs))
 		for i := range e.mbs {
