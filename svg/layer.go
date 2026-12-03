@@ -3,6 +3,7 @@ package svg
 import (
 	"image"
 	"math"
+	"sync"
 
 	"recursiveai.org/go/oneimage/internal/blend"
 	"recursiveai.org/go/oneimage/internal/geom"
@@ -84,6 +85,14 @@ func premulColor(c color, opacity float64) [4]float32 {
 	return [4]float32{float32(c.r * a), float32(c.g * a), float32(c.b * a), float32(a)}
 }
 
+// svgRasterScratch holds the buffers a fill reuses.
+type svgRasterScratch struct {
+	acc []float64
+	cov []float32
+}
+
+var svgRasterPool = sync.Pool{New: func() any { return new(svgRasterScratch) }}
+
 // fillFlat paints the coverage of the flattened shape fl (device
 // coordinates) with p onto dst.
 func (r *renderer) fillFlat(dst *layer, fl *geom.Flat, rule raster.Rule, aa bool, p painter) error {
@@ -109,17 +118,87 @@ func (r *renderer) fillFlat(dst *layer, fl *geom.Flat, rule raster.Rule, aa bool
 		return nil
 	}
 	nw := rz.X1 - rz.X0
-	cov := make([]float32, bh*nw)
+	// The coverage and accumulation buffers are reused between shapes.
+	sc := svgRasterPool.Get().(*svgRasterScratch)
+	defer func() {
+		sc.acc = rz.Scratch()
+		svgRasterPool.Put(sc)
+	}()
+	rz.SetScratch(sc.acc)
+	if cap(sc.cov) < bh*nw {
+		sc.cov = make([]float32, bh*nw)
+	}
+	cov := sc.cov[:bh*nw]
 	var src []float32
 	sp, solid := p.(*solidPainter)
 	if !solid {
 		src = make([]float32, 4*nw)
 	}
+	// run paints the columns [i0, i1) of one coverage row.
+	run := func(row []float32, y, i0, i1 int) {
+		gy := y + dst.r.Min.Y
+		gx := rz.X0 + i0 + dst.r.Min.X
+		d := dst.span(gy, gx, gx+(i1-i0))
+		if solid {
+			c := sp.c
+			for i := i0; i < i1; i++ {
+				cv := row[i]
+				if cv <= 0 {
+					continue
+				}
+				o := 4 * (i - i0)
+				if cv >= 1 && c[3] >= 1 {
+					d[o], d[o+1], d[o+2], d[o+3] = c[0], c[1], c[2], 1
+					continue
+				}
+				sa := c[3] * cv
+				k := 1 - sa
+				d[o] = c[0]*cv + d[o]*k
+				d[o+1] = c[1]*cv + d[o+1]*k
+				d[o+2] = c[2]*cv + d[o+2]*k
+				d[o+3] = sa + d[o+3]*k
+			}
+			return
+		}
+		p.paintRow(gx, gy, i1-i0, src[:4*(i1-i0)])
+		for i := i0; i < i1; i++ {
+			cv := row[i]
+			if cv <= 0 {
+				continue
+			}
+			o := 4 * (i - i0)
+			sa := src[o+3] * cv
+			k := 1 - sa
+			d[o] = src[o]*cv + d[o]*k
+			d[o+1] = src[o+1]*cv + d[o+1]*k
+			d[o+2] = src[o+2]*cv + d[o+2]*k
+			d[o+3] = sa + d[o+3]*k
+		}
+	}
+	nblk := (nw + 2 + 1<<raster.BlockShift - 1) >> raster.BlockShift
 	first, end := rz.Bands()
 	for b := first; b < end; b++ {
 		y0, y1 := rz.Rows(b, cov)
 		for y := y0; y < y1; y++ {
 			row := cov[(y-y0)*nw : (y-y0+1)*nw]
+			if live := rz.Live(y - y0); live != nil {
+				// Only the live blocks can hold coverage; neighbours join into one run.
+				for k := 0; k < nblk; {
+					if live[k>>6]>>(k&63)&1 == 0 {
+						k++
+						continue
+					}
+					e := k + 1
+					for e < nblk && live[e>>6]>>(e&63)&1 != 0 {
+						e++
+					}
+					if lo, hi := k<<raster.BlockShift, min(e<<raster.BlockShift, nw); lo < hi {
+						run(row, y, lo, hi)
+					}
+					k = e
+				}
+				continue
+			}
 			i0, i1 := 0, nw
 			for i0 < i1 && row[i0] <= 0 {
 				i0++
@@ -127,46 +206,8 @@ func (r *renderer) fillFlat(dst *layer, fl *geom.Flat, rule raster.Rule, aa bool
 			for i1 > i0 && row[i1-1] <= 0 {
 				i1--
 			}
-			if i0 >= i1 {
-				continue
-			}
-			gy := y + dst.r.Min.Y
-			gx := rz.X0 + i0 + dst.r.Min.X
-			d := dst.span(gy, gx, gx+(i1-i0))
-			if solid {
-				c := sp.c
-				for i := i0; i < i1; i++ {
-					cv := row[i]
-					if cv <= 0 {
-						continue
-					}
-					o := 4 * (i - i0)
-					if cv >= 1 && c[3] >= 1 {
-						d[o], d[o+1], d[o+2], d[o+3] = c[0], c[1], c[2], 1
-						continue
-					}
-					sa := c[3] * cv
-					k := 1 - sa
-					d[o] = c[0]*cv + d[o]*k
-					d[o+1] = c[1]*cv + d[o+1]*k
-					d[o+2] = c[2]*cv + d[o+2]*k
-					d[o+3] = sa + d[o+3]*k
-				}
-				continue
-			}
-			p.paintRow(gx, gy, i1-i0, src[:4*(i1-i0)])
-			for i := i0; i < i1; i++ {
-				cv := row[i]
-				if cv <= 0 {
-					continue
-				}
-				o := 4 * (i - i0)
-				sa := src[o+3] * cv
-				k := 1 - sa
-				d[o] = src[o]*cv + d[o]*k
-				d[o+1] = src[o+1]*cv + d[o+1]*k
-				d[o+2] = src[o+2]*cv + d[o+2]*k
-				d[o+3] = sa + d[o+3]*k
+			if i0 < i1 {
+				run(row, y, i0, i1)
 			}
 		}
 	}
@@ -257,21 +298,28 @@ func compositeLayerComp(dst, src *layer, opacity float32, mode, comp uint8) {
 	}
 }
 
-// toStraight8 converts the layer to straight 8-bit RGBA.
+// toStraight8 converts the layer to straight 8-bit RGBA; pixels of rect outside
+// the layer are transparent.
 func (l *layer) toStraight8(dst []uint8, stride int, rect image.Rectangle) {
 	for y := rect.Min.Y; y < rect.Max.Y; y++ {
-		o := (y - rect.Min.Y) * stride
-		for x := rect.Min.X; x < rect.Max.X; x++ {
-			var r, g, b, a float32
-			if image.Pt(x, y).In(l.r) {
-				p := l.pix[4*((y-l.r.Min.Y)*l.r.Dx()+x-l.r.Min.X):]
-				r, g, b, a = p[0], p[1], p[2], p[3]
-			}
-			if a > 0 {
+		out := dst[(y-rect.Min.Y)*stride : (y-rect.Min.Y)*stride+4*rect.Dx()]
+		clear(out)
+		if y < l.r.Min.Y || y >= l.r.Max.Y {
+			continue
+		}
+		x0, x1 := max(rect.Min.X, l.r.Min.X), min(rect.Max.X, l.r.Max.X)
+		if x0 >= x1 {
+			continue
+		}
+		src := l.pix[4*((y-l.r.Min.Y)*l.r.Dx()+x0-l.r.Min.X):]
+		src = src[:4*(x1-x0)]
+		o := out[4*(x0-rect.Min.X):]
+		for i := 0; i+3 < len(src); i += 4 {
+			r, g, b, a := src[i], src[i+1], src[i+2], src[i+3]
+			if a > 0 && a != 1 {
 				r, g, b = r/a, g/a, b/a
 			}
-			dst[o], dst[o+1], dst[o+2], dst[o+3] = q8(r), q8(g), q8(b), q8(a)
-			o += 4
+			o[i], o[i+1], o[i+2], o[i+3] = q8(r), q8(g), q8(b), q8(a)
 		}
 	}
 }
@@ -283,7 +331,7 @@ func q8(v float32) uint8 {
 	if v >= 1 {
 		return 255
 	}
-	return uint8(math.Floor(float64(v)*255 + 0.5))
+	return uint8(float64(v)*255 + 0.5) // v is in (0, 1): truncation is the floor
 }
 
 // warpLayer maps src through m (source space to device space) onto a layer
