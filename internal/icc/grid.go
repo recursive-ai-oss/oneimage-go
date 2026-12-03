@@ -14,6 +14,11 @@ type grid struct {
 	nin, nout, n int
 	stride       [4]int
 	data         []float32
+	// Per 8-bit input value and channel: the node offset of the cell and the
+	// fraction inside it, so the 8-bit kernels do no per-pixel float to int
+	// conversion of positions.
+	off8 [4][256]int
+	fr8  [4][256]float32
 }
 
 // gridThreshold is the number of pixels from which Row8Fast and Row16Fast are
@@ -38,6 +43,18 @@ func (t *Transform) getGrid() *grid {
 			total *= g.n
 		}
 		g.data = make([]float32, total)
+		last := float32(g.n - 1)
+		for c := 0; c < g.nin; c++ {
+			for v := 0; v < 256; v++ {
+				x := float32(v) * (1.0 / 255) * last
+				i := int(x)
+				if i > g.n-2 {
+					i = g.n - 2
+				}
+				g.off8[c][v] = i * g.stride[c]
+				g.fr8[c][v] = x - float32(i)
+			}
+		}
 		slabs := g.n
 		workers := runtime.GOMAXPROCS(0)
 		if workers > 8 {
@@ -155,6 +172,10 @@ func (t *Transform) Row8Fast(dst []uint8, ds int, src []uint8, ss int, n int) {
 	_ = src[(n-1)*ss+t.NIn-1]
 	_ = dst[(n-1)*ds+t.NOut-1]
 	g := t.getGrid()
+	if g.nin == 4 && g.nout == 3 {
+		g.row8x4to3(dst, ds, src, ss, n)
+		return
+	}
 	var p [4]float32
 	var out [4]float32
 	for i := 0; i < n; i++ {
@@ -190,5 +211,64 @@ func (t *Transform) Row16Fast(dst []uint16, ds int, src []uint16, ss int, n int)
 		for c := range d {
 			d[c] = uint16(out[c]*65535 + 0.5)
 		}
+	}
+}
+
+// row8x4to3 is the 8-bit four-channel to three-channel case (CMYK to RGB),
+// the hot one for print files. It computes what eval does, with the same
+// float operations in the same order, so results are identical; the saving is
+// one lookup per channel instead of float arithmetic, one branch for the
+// tetrahedron shared by both halves of the cell, and corners read as triples.
+func (g *grid) row8x4to3(dst []uint8, ds int, src []uint8, ss int, n int) {
+	d := g.data
+	s0, s1, s2 := g.stride[1], g.stride[2], g.stride[3]
+	hiStep := g.stride[0]
+	for i := 0; i < n; i++ {
+		s := src[i*ss : i*ss+4 : i*ss+4]
+		base := g.off8[1][s[1]] + g.off8[2][s[2]] + g.off8[3][s[3]]
+		lo := g.off8[0][s[0]] + base
+		f0 := g.fr8[0][s[0]]
+		fx, fy, fz := g.fr8[1][s[1]], g.fr8[2][s[2]], g.fr8[3][s[3]]
+		// Visit order of the tetrahedron: the corner after each step, and
+		// the fractions in descending order (ties as in tetra).
+		var a, b int
+		var w1, w2, w3 float32
+		switch {
+		case fx >= fy && fy >= fz:
+			a, b, w1, w2, w3 = s0, s0+s1, fx, fy, fz
+		case fx >= fz && fz > fy:
+			a, b, w1, w2, w3 = s0, s0+s2, fx, fz, fy
+		case fz > fx && fx >= fy:
+			a, b, w1, w2, w3 = s2, s2+s0, fz, fx, fy
+		case fy > fx && fx >= fz:
+			a, b, w1, w2, w3 = s1, s1+s0, fy, fx, fz
+		case fy >= fz && fz > fx:
+			a, b, w1, w2, w3 = s1, s1+s2, fy, fz, fx
+		default:
+			a, b, w1, w2, w3 = s2, s2+s1, fz, fy, fx
+		}
+		c := s0 + s1 + s2
+		var r [3]float32
+		for half := 0; half < 2; half++ {
+			o := lo + half*hiStep
+			p0 := d[o : o+3 : o+3]
+			pa := d[o+a : o+a+3 : o+a+3]
+			pb := d[o+b : o+b+3 : o+b+3]
+			pc := d[o+c : o+c+3 : o+c+3]
+			if half == 0 {
+				for k := 0; k < 3; k++ {
+					r[k] = p0[k] + w1*(pa[k]-p0[k]) + w2*(pb[k]-pa[k]) + w3*(pc[k]-pb[k])
+				}
+			} else {
+				for k := 0; k < 3; k++ {
+					h := p0[k] + w1*(pa[k]-p0[k]) + w2*(pb[k]-pa[k]) + w3*(pc[k]-pb[k])
+					r[k] = r[k] + (h-r[k])*f0
+				}
+			}
+		}
+		o := dst[i*ds : i*ds+3 : i*ds+3]
+		o[0] = uint8(r[0]*255 + 0.5)
+		o[1] = uint8(r[1]*255 + 0.5)
+		o[2] = uint8(r[2]*255 + 0.5)
 	}
 }

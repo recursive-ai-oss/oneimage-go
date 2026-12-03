@@ -6,6 +6,7 @@ import (
 	"errors"
 	"image"
 	"image/color"
+	"sync/atomic"
 	"time"
 
 	"recursiveai.org/go/oneimage/internal/vp8"
@@ -525,24 +526,35 @@ func decodeWebPFrame(fr *webpFrame, lim Limits, par int) (*Pixmap, error) {
 		if err != nil {
 			return nil, webpFrameErr(err, capped, fr, lim)
 		}
-		opaque := true
-		for _, p := range pix {
-			if p>>24 != 255 {
-				opaque = false
-				break
+		n := len(pix)
+		var translucent atomic.Bool
+		parallelRows(par, n, int64(n), func(lo, hi int) {
+			for _, p := range pix[lo:hi] {
+				if p>>24 != 255 {
+					translucent.Store(true)
+					return
+				}
 			}
-		}
-		if opaque {
+		})
+		if !translucent.Load() {
 			pm := NewPixmap(rect, RGB8)
-			for i, p := range pix {
-				pm.Pix8[3*i], pm.Pix8[3*i+1], pm.Pix8[3*i+2] = byte(p>>16), byte(p>>8), byte(p)
-			}
+			parallelRows(par, n, int64(n)*2, func(lo, hi int) {
+				out := pm.Pix8[3*lo : 3*hi]
+				for i, p := range pix[lo:hi] {
+					o := out[3*i : 3*i+3 : 3*i+3]
+					o[0], o[1], o[2] = byte(p>>16), byte(p>>8), byte(p)
+				}
+			})
 			return pm, nil
 		}
 		pm := NewPixmap(rect, NRGBA8)
-		for i, p := range pix {
-			pm.Pix8[4*i], pm.Pix8[4*i+1], pm.Pix8[4*i+2], pm.Pix8[4*i+3] = byte(p>>16), byte(p>>8), byte(p), byte(p>>24)
-		}
+		parallelRows(par, n, int64(n)*2, func(lo, hi int) {
+			out := pm.Pix8[4*lo : 4*hi]
+			for i, p := range pix[lo:hi] {
+				o := out[4*i : 4*i+4 : 4*i+4]
+				o[0], o[1], o[2], o[3] = byte(p>>16), byte(p>>8), byte(p), byte(p>>24)
+			}
+		})
 		return pm, nil
 	}
 	// The planes take 1.5 bytes a pixel and the RGB output three, so planes of

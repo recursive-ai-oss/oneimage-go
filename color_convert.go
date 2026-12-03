@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"image"
 	"sync"
+	"sync/atomic"
 
 	"recursiveai.org/go/oneimage/internal/icc"
 )
@@ -464,23 +465,29 @@ func colorParallelRows(ctx context.Context, par, h, pixels int, fn func(y0, y1 i
 		}
 	}
 	workers := workersFor(par)
-	if workers > 8 {
-		workers = 8
-	}
 	if pixels < 1<<16 || workers < 2 || h < 2 {
 		fn(0, h)
 		return
 	}
-	if workers > h {
-		workers = h
+	// Workers take small bands of rows from a shared counter, so a slow core
+	// or a busy machine delays one band, not a whole share of the image.
+	band := max(1, (1<<15)/max(1, pixels/h))
+	if bands := (h + band - 1) / band; workers > bands {
+		workers = bands
 	}
+	var next atomic.Int64
 	var wg sync.WaitGroup
 	for i := 0; i < workers; i++ {
-		y0, y1 := h*i/workers, h*(i+1)/workers
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			fn(y0, y1)
+			for {
+				y0 := int(next.Add(int64(band))) - band
+				if y0 >= h {
+					return
+				}
+				fn(y0, min(y0+band, h))
+			}
 		}()
 	}
 	wg.Wait()

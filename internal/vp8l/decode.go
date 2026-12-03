@@ -388,6 +388,13 @@ func (d *decoder) readPixels(w, h, limit int, groups []huffGroup, meta []uint32,
 	br := d.br
 	total := w * h
 	var pix []uint32
+	// Reserve what the input can plausibly expand to (up to 256 pixels a byte,
+	// 16 Mpx) in one allocation, so an ordinary image is not copied by every
+	// doubling; a stream that declares more than that still grows with the
+	// data it actually decodes.
+	if n := min(total, len(br.buf)*256, 1<<24); n > 1<<14 {
+		pix = make([]uint32, n)
+	}
 	var cache []uint32
 	cacheShift := 32 - cacheBits
 	if cacheBits > 0 {
@@ -507,15 +514,11 @@ func clamp8(v int) uint32 {
 	return uint32(v)
 }
 
-func ch(p uint32, s uint) int { return int(p >> s & 0xff) }
-
 func selectPred(l, t, tl uint32) uint32 {
-	var pl, pt int
-	for s := uint(0); s < 32; s += 8 {
-		a, b, c := ch(l, s), ch(t, s), ch(tl, s)
-		pl += abs(b - c)
-		pt += abs(a - c)
-	}
+	pl := abs(int(t&0xff)-int(tl&0xff)) + abs(int(t>>8&0xff)-int(tl>>8&0xff)) +
+		abs(int(t>>16&0xff)-int(tl>>16&0xff)) + abs(int(t>>24)-int(tl>>24))
+	pt := abs(int(l&0xff)-int(tl&0xff)) + abs(int(l>>8&0xff)-int(tl>>8&0xff)) +
+		abs(int(l>>16&0xff)-int(tl>>16&0xff)) + abs(int(l>>24)-int(tl>>24))
 	if pl < pt {
 		return l
 	}
@@ -530,20 +533,18 @@ func abs(v int) int {
 }
 
 func clampAddSubFull(a, b, c uint32) uint32 {
-	var o uint32
-	for s := uint(0); s < 32; s += 8 {
-		o |= clamp8(ch(a, s)+ch(b, s)-ch(c, s)) << s
-	}
-	return o
+	return clamp8(int(a&0xff)+int(b&0xff)-int(c&0xff)) |
+		clamp8(int(a>>8&0xff)+int(b>>8&0xff)-int(c>>8&0xff))<<8 |
+		clamp8(int(a>>16&0xff)+int(b>>16&0xff)-int(c>>16&0xff))<<16 |
+		clamp8(int(a>>24)+int(b>>24)-int(c>>24))<<24
 }
 
 func clampAddSubHalf(a, b uint32) uint32 {
-	var o uint32
-	for s := uint(0); s < 32; s += 8 {
-		x := ch(a, s)
-		o |= clamp8(x+(x-ch(b, s))/2) << s
-	}
-	return o
+	h := func(x, y int) uint32 { return clamp8(x + (x-y)/2) }
+	return h(int(a&0xff), int(b&0xff)) |
+		h(int(a>>8&0xff), int(b>>8&0xff))<<8 |
+		h(int(a>>16&0xff), int(b>>16&0xff))<<16 |
+		h(int(a>>24), int(b>>24))<<24
 }
 
 // predict returns the predictor of the given mode (section 4.1) for the
@@ -620,9 +621,64 @@ func inversePredictor(pix []uint32, w, h int, bits uint, data []uint32) {
 				for x := x0; x < x1; x++ {
 					row[x] = addPixels(row[x], up[x+1])
 				}
-			default:
+			case 4:
 				for x := x0; x < x1; x++ {
-					row[x] = addPixels(row[x], predict(mode, row[x-1], up[x], up[x+1], up[x-1]))
+					row[x] = addPixels(row[x], up[x-1])
+				}
+			case 5:
+				l := row[x0-1]
+				for x := x0; x < x1; x++ {
+					l = addPixels(row[x], avg2(avg2(l, up[x+1]), up[x]))
+					row[x] = l
+				}
+			case 6:
+				l := row[x0-1]
+				for x := x0; x < x1; x++ {
+					l = addPixels(row[x], avg2(l, up[x-1]))
+					row[x] = l
+				}
+			case 7:
+				l := row[x0-1]
+				for x := x0; x < x1; x++ {
+					l = addPixels(row[x], avg2(l, up[x]))
+					row[x] = l
+				}
+			case 8:
+				for x := x0; x < x1; x++ {
+					row[x] = addPixels(row[x], avg2(up[x-1], up[x]))
+				}
+			case 9:
+				for x := x0; x < x1; x++ {
+					row[x] = addPixels(row[x], avg2(up[x], up[x+1]))
+				}
+			case 10:
+				l := row[x0-1]
+				for x := x0; x < x1; x++ {
+					l = addPixels(row[x], avg2(avg2(l, up[x-1]), avg2(up[x], up[x+1])))
+					row[x] = l
+				}
+			case 11:
+				l := row[x0-1]
+				for x := x0; x < x1; x++ {
+					l = addPixels(row[x], selectPred(l, up[x], up[x-1]))
+					row[x] = l
+				}
+			case 12:
+				l := row[x0-1]
+				for x := x0; x < x1; x++ {
+					l = addPixels(row[x], clampAddSubFull(l, up[x], up[x-1]))
+					row[x] = l
+				}
+			case 13:
+				l := row[x0-1]
+				for x := x0; x < x1; x++ {
+					l = addPixels(row[x], clampAddSubHalf(avg2(l, up[x]), up[x-1]))
+					row[x] = l
+				}
+			default:
+				// Modes 14 and 15 predict opaque black.
+				for x := x0; x < x1; x++ {
+					row[x] = addPixels(row[x], 0xff000000)
 				}
 			}
 		}
