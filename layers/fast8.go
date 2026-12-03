@@ -94,9 +94,11 @@ func (c *lctx) fast8Eligible() bool {
 		return false
 	}
 	for _, n := range sn.nodes {
-		if !n.visible || n.opacity <= 0 || n.eff() <= 0 {
+		if !n.visible || n.opacity <= 0 {
 			continue // draws nothing, whatever else it is
 		}
+		// A layer with no fill opacity still draws its style, so the style is
+		// looked at before the opacity.
 		if n.kind != KindPixel || n.clip || n.mask != nil || n.blend != oneimage.BlendNormal || n.hasStyle() {
 			return false
 		}

@@ -59,3 +59,17 @@ func BenchmarkFast8Row(b *testing.B) {
 		st.row(dst, src, 0.5)
 	}
 }
+
+// A layer with no fill opacity still draws its style, so such a document
+// must not take the byte path.
+func TestFast8RejectsStyledLayerWithoutFill(t *testing.T) {
+	d, ls := layerBenchDoc(t, 64, 64, 2)
+	ls[1].SetFillOpacity(0)
+	if err := ls[1].SetStyle(&LayerStyle{Effects: []LayerEffect{NewColorOverlay()}}); err != nil {
+		t.Fatal(err)
+	}
+	c := &lctx{sn: d.Snapshot()}
+	if c.fast8Eligible() {
+		t.Fatal("a styled layer with zero fill opacity was taken for the byte path")
+	}
+}
