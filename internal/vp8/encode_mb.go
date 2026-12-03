@@ -580,15 +580,12 @@ func (e *encoder) tryUV(mx, my int, mb *encMB) candidate {
 // satd4 is the sum of the absolute 4x4 Hadamard coefficients of src minus
 // pred: a cheap stand-in for the bits the block's residual will take.
 func satd4(src []byte, sstride int, pred []byte, pstride int) int {
-	var d [16]int
-	for r := 0; r < 4; r++ {
-		for c := 0; c < 4; c++ {
-			d[4*r+c] = int(src[r*sstride+c]) - int(pred[r*pstride+c])
-		}
-	}
 	var t [16]int
 	for i := 0; i < 4; i++ {
-		a, b, c, e := d[4*i], d[4*i+1], d[4*i+2], d[4*i+3]
+		sr := src[i*sstride : i*sstride+4 : i*sstride+4]
+		pr := pred[i*pstride : i*pstride+4 : i*pstride+4]
+		a, b := int(sr[0])-int(pr[0]), int(sr[1])-int(pr[1])
+		c, e := int(sr[2])-int(pr[2]), int(sr[3])-int(pr[3])
 		t[4*i], t[4*i+1], t[4*i+2], t[4*i+3] = a+b+c+e, a+b-c-e, a-b-c+e, a-b+c-e
 	}
 	s := 0
