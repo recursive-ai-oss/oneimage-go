@@ -1,0 +1,59 @@
+# 2026-12-03T10:39:18Z go version go1.26.8 linux/amd64 cpu: AMD Ryzen 9 7950X3D 16-Core Processor threads: 32
+# load before: 6.17 5.89 7.63
+# GOMAXPROCS=4 load: 6.17 5.89 7.63
+goos: linux
+goarch: amd64
+pkg: recursiveai.org/go/oneimage/bench
+cpu: AMD Ryzen 9 7950X3D 16-Core Processor          
+BenchmarkICCCMYK-4          	      24	  13402816 ns/op	1251.77 MB/s	12583777 B/op	      10 allocs/op
+BenchmarkICCCMYK-4          	      27	  13539603 ns/op	1239.12 MB/s	12583569 B/op	      10 allocs/op
+BenchmarkICCCMYK-4          	      25	  13673168 ns/op	1227.02 MB/s	12583586 B/op	      10 allocs/op
+BenchmarkICCCMYK-4          	      24	  13226358 ns/op	1268.47 MB/s	12583623 B/op	      10 allocs/op
+BenchmarkICCCMYK-4          	      28	  13280654 ns/op	1263.28 MB/s	12583788 B/op	      10 allocs/op
+BenchmarkMetafileRender-4   	      31	   9766978 ns/op	10531390 B/op	   37278 allocs/op
+BenchmarkMetafileRender-4   	      38	   9295658 ns/op	10536181 B/op	   37278 allocs/op
+BenchmarkMetafileRender-4   	      32	   9654264 ns/op	10530823 B/op	   37277 allocs/op
+BenchmarkMetafileRender-4   	      40	   9991782 ns/op	10530860 B/op	   37277 allocs/op
+BenchmarkMetafileRender-4   	      37	   9603898 ns/op	10536209 B/op	   37277 allocs/op
+PASS
+ok  	recursiveai.org/go/oneimage/bench	3.623s
+# GOMAXPROCS=8 load: 6.39 5.94 7.64
+goos: linux
+goarch: amd64
+pkg: recursiveai.org/go/oneimage/bench
+cpu: AMD Ryzen 9 7950X3D 16-Core Processor          
+BenchmarkICCCMYK-8          	      50	   7896221 ns/op	2124.71 MB/s	12585030 B/op	      17 allocs/op
+BenchmarkICCCMYK-8          	      45	   7417594 ns/op	2261.81 MB/s	12584224 B/op	      15 allocs/op
+BenchmarkICCCMYK-8          	      46	   7966242 ns/op	2106.04 MB/s	12584326 B/op	      15 allocs/op
+BenchmarkICCCMYK-8          	      46	   7654456 ns/op	2191.82 MB/s	12583895 B/op	      14 allocs/op
+BenchmarkICCCMYK-8          	      42	   7640199 ns/op	2195.91 MB/s	12583587 B/op	      14 allocs/op
+BenchmarkMetafileRender-8   	      50	   7230773 ns/op	10532372 B/op	   37285 allocs/op
+BenchmarkMetafileRender-8   	      49	   7030884 ns/op	10533171 B/op	   37285 allocs/op
+BenchmarkMetafileRender-8   	      49	   6301342 ns/op	10532340 B/op	   37285 allocs/op
+BenchmarkMetafileRender-8   	      42	   7226042 ns/op	10547030 B/op	   37295 allocs/op
+BenchmarkMetafileRender-8   	      45	   6899733 ns/op	10540361 B/op	   37286 allocs/op
+PASS
+ok  	recursiveai.org/go/oneimage/bench	3.540s
+# C# degree 4 load: 6.68 6.01 7.65
+Checking the state of installed workloads...
+----------------
+# degree 4, 32 logical cores, .NET 10.0.14
+icc-cmyk	36.18 ms	Rgba32 { R = 57, G = 47, B = 40, A = 255 }
+metafile	10.85 ms	drawn 712402
+# degree 4, 32 logical cores, .NET 10.0.14
+icc-cmyk	37.94 ms	Rgba32 { R = 57, G = 47, B = 40, A = 255 }
+metafile	13.88 ms	drawn 712402
+# degree 4, 32 logical cores, .NET 10.0.14
+icc-cmyk	36.74 ms	Rgba32 { R = 57, G = 47, B = 40, A = 255 }
+metafile	10.66 ms	drawn 712402
+# C# degree 8 load: 7.75 6.30 7.70
+# degree 8, 32 logical cores, .NET 10.0.14
+icc-cmyk	20.69 ms	Rgba32 { R = 57, G = 47, B = 40, A = 255 }
+metafile	7.35 ms	drawn 712402
+# degree 8, 32 logical cores, .NET 10.0.14
+icc-cmyk	18.16 ms	Rgba32 { R = 57, G = 47, B = 40, A = 255 }
+metafile	7.73 ms	drawn 712402
+# degree 8, 32 logical cores, .NET 10.0.14
+icc-cmyk	18.18 ms	Rgba32 { R = 57, G = 47, B = 40, A = 255 }
+metafile	7.22 ms	drawn 712402
+# load after: 8.41 6.51 7.75

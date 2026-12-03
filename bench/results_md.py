@@ -85,6 +85,12 @@ def read_floors(files):
             if m and deg:
                 scs.setdefault((m.group(1), deg), []).append(float(m.group(2)))
         again += [k for k in list(sgo) + list(scs) if k in go or k in cs]
+        # Figures of one row from different builds must not sit side by side:
+        # a degree the later file does not cover is dropped.
+        for row in {k[0] for k in list(sgo) + list(scs)}:
+            for d in (go, cs):
+                for k in [k for k in d if k[0] == row and k not in sgo and k not in scs]:
+                    del d[k]
         go.update(sgo)
         cs.update(scs)
     return go, cs, notes, again
@@ -150,7 +156,10 @@ def main(argv):
             k = next(iter(info))
             cmpn, ct, rr, v = k + " (no shaping)", "%.2f ms" % info[k], "%.2f" % (t / info[k]), "information"
         elif any(row.startswith(p) for p in cmap) and fl8.get(next(cmap[p] for p in cmap if row.startswith(p))):
-            c = fl8[next(cmap[p] for p in cmap if row.startswith(p))]
+            key = next(cmap[p] for p in cmap if row.startswith(p))
+            c = fl8[key]
+            # Same group as the floor: the Go time measured beside it.
+            t = statistics.median(x[0] for x in go[(key, 8)])
             r = t / c
             cmpn, ct, rr, v = "C# 1.11.2, degree 8", "%.2f ms" % c, "%.2f" % r, verdict(r)
             if v == "BEHIND":
@@ -213,6 +222,7 @@ def main(argv):
     if magain or fagain:
         w("Measured again in a later run (the later figures are the ones above): paired rows " + (", ".join(sorted(set(magain))) or "none") +
           "; floor rows " + (", ".join("%s at degree %d" % k for k in sorted(set(fagain))) or "none") + ".")
+        w("All other rows are from the first full run, which was made before those changes.")
         w("")
     print("\n".join(out))
 
