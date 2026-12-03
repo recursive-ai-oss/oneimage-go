@@ -239,7 +239,7 @@ func (j *drawJob) run(r, clip *raster.Rasterizer) {
 			for b := first + lo; b < first+hi; b++ {
 				y0, y1 := rc.Rows(b, cov)
 				for y := y0; y < y1; y++ {
-					jc.row(y, rc.X0, cov[(y-y0)*nw:(y-y0+1)*nw])
+					jc.row(y, rc.X0, cov[(y-y0)*nw:(y-y0+1)*nw], rc.Live(y-y0))
 				}
 			}
 		})
@@ -277,9 +277,39 @@ func (j *drawJob) run(r, clip *raster.Rasterizer) {
 				}
 			}
 		}
-		for y := y0; y < y1; y++ {
-			j.row(y, r.X0, cov[(y-y0)*nw:(y-y0+1)*nw])
+		var live func(int) []uint64
+		if clip == nil {
+			live = r.Live
 		}
+		for y := y0; y < y1; y++ {
+			var lv []uint64
+			if live != nil {
+				lv = live(y - y0)
+			}
+			j.row(y, r.X0, cov[(y-y0)*nw:(y-y0+1)*nw], lv)
+		}
+	}
+}
+
+// rowLive paints a row of a solid fast job through its live blocks, joining
+// neighbouring blocks into one run.
+func (j *drawJob) rowLive(y, x0 int, cov []float32, live []uint64) {
+	nw := len(cov)
+	nblk := (nw + 2 + 1<<raster.BlockShift - 1) >> raster.BlockShift
+	for b := 0; b < nblk; {
+		if live[b>>6]>>(b&63)&1 == 0 {
+			b++
+			continue
+		}
+		e := b + 1
+		for e < nblk && live[e>>6]>>(e&63)&1 != 0 {
+			e++
+		}
+		lo, hi := b<<raster.BlockShift, min(e<<raster.BlockShift, nw)
+		if lo < hi {
+			j.rowFast(y, x0+lo, hi-lo, cov[lo:hi], nil)
+		}
+		b = e
 	}
 }
 
@@ -291,8 +321,14 @@ type drawScratch struct {
 
 var drawScratchPool = sync.Pool{New: func() any { return new(drawScratch) }}
 
-// row paints one row: cov[i] is the coverage of column x0+i.
-func (j *drawJob) row(y, x0 int, cov []float32) {
+// row paints one row: cov[i] is the coverage of column x0+i. live, when not
+// nil, has the bits of [raster.Rasterizer.Live]: columns outside the set
+// blocks have no coverage and are not looked at.
+func (j *drawJob) row(y, x0 int, cov []float32, live []uint64) {
+	if live != nil && j.fast && j.isSolid {
+		j.rowLive(y, x0, cov, live)
+		return
+	}
 	i0, i1 := 0, len(cov)
 	for i0 < i1 && cov[i0] <= 0 {
 		i0++
@@ -613,7 +649,7 @@ func (p *Pixmap) FillColor(c color.NRGBA, opts ...DrawOption) error {
 		ones[i] = 1
 	}
 	for y := 0; y < h; y++ {
-		j.row(y, 0, ones)
+		j.row(y, 0, ones, nil)
 	}
 	return nil
 }
