@@ -126,6 +126,14 @@ func (d *Document) RenderContext(ctx context.Context, opts ...Option) (*oneimage
 	sx, sy := safeDivOne(float64(c.w), pr.Width()), safeDivOne(float64(c.h), pr.Height())
 	r.base = Matrix{sx, 0, 0, sy, -pr.Left * sx, -pr.Top * sy}
 	r.cur = r.base
+	if len(d.cmds) >= renderBandMinCmds && c.w*c.h >= 1<<14 {
+		if boxes, ok := bandPlan(d.cmds, r.base); ok {
+			if err := r.renderBands(ctx, d.cmds, boxes); err != nil {
+				return nil, err
+			}
+			return r.pm, nil
+		}
+	}
 	for _, cmd := range d.cmds {
 		if err := ctxErr(ctx); err != nil {
 			return nil, err
