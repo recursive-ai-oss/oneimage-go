@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"image"
 	"math"
+	"sync/atomic"
 )
 
 // Filters work on a float32 plane of premultiplied colour (in linear light
@@ -332,4 +333,196 @@ func filtCorrelate(ctx context.Context, par int, pl *filtPlane, kern [][]float64
 		}
 	})
 	return dst
+}
+
+// filtFused is load, [filtSeparable] and back in one sweep: each goroutine
+// takes a run of output rows, blurs the source rows it needs along x one at
+// a time into a ring of 2r+1 rows, runs the y pass from the ring and packs
+// the result row at once. The planes of the three-stage form (three float
+// copies of the image) never exist, so the memory traffic is the packed
+// image in and out. Every sum is the same sum in the same order, so the
+// result equals the staged one bit for bit.
+func filtFused(ctx context.Context, par int, p *Pixmap, linear bool, kx, ky []float64, e Edge) (*Pixmap, error) {
+	resizeInitLUTs()
+	q, converted, err := resizeStraight(p)
+	if err != nil {
+		return nil, err
+	}
+	spec := newResizeSpec(q.Format, linear)
+	w, h := q.Rect.Dx(), q.Rect.Dy()
+	nc := spec.nc
+	var tx, ty *filtTable
+	if kx != nil {
+		if tx, err = filtBuildTable(w, kx, e); err != nil {
+			return nil, err
+		}
+	}
+	if ky != nil {
+		if ty, err = filtBuildTable(h, ky, e); err != nil {
+			return nil, err
+		}
+	}
+	out := NewPixmap(image.Rect(0, 0, w, h), q.Format)
+	rowLen := w * nc
+	ring := 1
+	if ty != nil {
+		for y := 0; y < h; y++ {
+			_, tw := ty.taps(y)
+			ring = max(ring, len(tw))
+		}
+		ring += 2 // room for the pair of rows computed at once
+	}
+	var failed atomic.Bool
+	cost := int64(w) * int64(h)
+	if tx != nil {
+		cost *= int64(len(tx.w)/max(w, 1) + 1)
+	}
+	resizeParallel(h, resizeWorkers(par, h, cost), func(lo, hi int) {
+		buf := make([]float32, (ring+2)*rowLen)
+		slot := func(i int) []float32 { s := (i % ring) * rowLen; return buf[s : s+rowLen : s+rowLen] }
+		tmp0, tmp1 := buf[ring*rowLen:(ring+1)*rowLen], buf[(ring+1)*rowLen:(ring+2)*rowLen]
+		// load row i, blurred along x, into dst
+		xrow := func(i int, dst []float32) {
+			if tx == nil {
+				resizeUnpackRow(q, i+q.Rect.Min.Y, spec, dst)
+				return
+			}
+			resizeUnpackRow(q, i+q.Rect.Min.Y, spec, tmp0)
+			filtXRow(tmp0, dst, w, nc, tx)
+		}
+		xpair := func(i int, d0, d1 []float32) {
+			if tx == nil {
+				resizeUnpackRow(q, i+q.Rect.Min.Y, spec, d0)
+				resizeUnpackRow(q, i+1+q.Rect.Min.Y, spec, d1)
+				return
+			}
+			resizeUnpackRow(q, i+q.Rect.Min.Y, spec, tmp0)
+			resizeUnpackRow(q, i+1+q.Rect.Min.Y, spec, tmp1)
+			filtXRow2(tmp0, tmp1, d0, d1, w, tx)
+		}
+		if ty == nil {
+			for y := lo; y < hi; y++ {
+				if y&15 == 0 && ctx != nil && ctx.Err() != nil {
+					failed.Store(true)
+					return
+				}
+				xrow(y, slot(0))
+				resizePackRow(out, y, slot(0), spec)
+			}
+			return
+		}
+		st0, _ := ty.taps(lo)
+		next := st0 // next source row to compute
+		d := make([]float32, rowLen)
+		for y := lo; y < hi; y++ {
+			if y&15 == 0 && ctx != nil && ctx.Err() != nil {
+				failed.Store(true)
+				return
+			}
+			st, tw := ty.taps(y)
+			end := st + len(tw) // exclusive
+			for next < end {
+				if nc == 4 && tx != nil && next+1 < min(end+1, h) && next+1 < st+ring-1 {
+					xpair(next, slot(next), slot(next+1))
+					next += 2
+				} else {
+					xrow(next, slot(next))
+					next++
+				}
+			}
+			clear(d)
+			k := 0
+			for ; k+4 <= len(tw); k += 4 {
+				w0, w1, w2, w3 := tw[k], tw[k+1], tw[k+2], tw[k+3]
+				s0, s1, s2, s3 := slot(st+k), slot(st+k+1), slot(st+k+2), slot(st+k+3)
+				s0, s1, s2, s3 = s0[:len(d)], s1[:len(d)], s2[:len(d)], s3[:len(d)]
+				for i := range d {
+					a := d[i]
+					a += w0 * s0[i]
+					a += w1 * s1[i]
+					a += w2 * s2[i]
+					a += w3 * s3[i]
+					d[i] = a
+				}
+			}
+			for ; k < len(tw); k++ {
+				s := slot(st + k)
+				s = s[:len(d)]
+				wk := tw[k]
+				for i := range d {
+					d[i] += wk * s[i]
+				}
+			}
+			resizePackRow(out, y, d, spec)
+		}
+	})
+	if failed.Load() {
+		return nil, ctx.Err()
+	}
+	if converted {
+		return out.Convert(p.Format)
+	}
+	return out, nil
+}
+
+// filtXRow blurs one row along x: dst[x] is the weighted sum of src over the
+// taps of x, accumulated in tap order.
+func filtXRow(s, d []float32, w, nc int, t *filtTable) {
+	for x := 0; x < w; x++ {
+		st, tw := t.taps(x)
+		o := d[x*nc : x*nc+nc]
+		switch nc {
+		case 4:
+			var a0, a1, a2, a3 float32
+			q := s[st*4 : (st+len(tw))*4]
+			for k, wk := range tw {
+				a0 += wk * q[k*4]
+				a1 += wk * q[k*4+1]
+				a2 += wk * q[k*4+2]
+				a3 += wk * q[k*4+3]
+			}
+			o[0], o[1], o[2], o[3] = a0, a1, a2, a3
+		case 3:
+			var a0, a1, a2 float32
+			q := s[st*3 : (st+len(tw))*3]
+			for k, wk := range tw {
+				a0 += wk * q[k*3]
+				a1 += wk * q[k*3+1]
+				a2 += wk * q[k*3+2]
+			}
+			o[0], o[1], o[2] = a0, a1, a2
+		default:
+			for c := 0; c < nc; c++ {
+				var a float32
+				for k, wk := range tw {
+					a += wk * s[(st+k)*nc+c]
+				}
+				o[c] = a
+			}
+		}
+	}
+}
+
+// filtXRow2 is filtXRow for two 4-channel rows at once: they share each tap
+// table, giving the CPU eight independent sums.
+func filtXRow2(s, s2, d, d2 []float32, w int, t *filtTable) {
+	for x := 0; x < w; x++ {
+		st, tw := t.taps(x)
+		var a0, a1, a2, a3, b0, b1, b2, b3 float32
+		q := s[st*4 : (st+len(tw))*4]
+		q2 := s2[st*4 : (st+len(tw))*4]
+		for k, wk := range tw {
+			a0 += wk * q[k*4]
+			a1 += wk * q[k*4+1]
+			a2 += wk * q[k*4+2]
+			a3 += wk * q[k*4+3]
+			b0 += wk * q2[k*4]
+			b1 += wk * q2[k*4+1]
+			b2 += wk * q2[k*4+2]
+			b3 += wk * q2[k*4+3]
+		}
+		o, o2 := d[x*4:x*4+4], d2[x*4:x*4+4]
+		o[0], o[1], o[2], o[3] = a0, a1, a2, a3
+		o2[0], o2[1], o2[2], o2[3] = b0, b1, b2, b3
+	}
 }

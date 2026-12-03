@@ -67,7 +67,7 @@ func GaussianBlur(sigma float64, opts ...OpOption) Op {
 		if sy > 0 {
 			ky = filtGaussKernel(sy)
 		}
-		return filterRun(ctx, par, p, lin, func(pl *filtPlane) (*filtPlane, error) { return filtSeparable(ctx, par, pl, kx, ky, e) })
+		return filtFused(ctx, par, p, lin, kx, ky, e)
 	}}
 }
 
@@ -102,7 +102,7 @@ func BoxBlur(radius int, opts ...OpOption) Op {
 		k[i] = 1 / float64(len(k))
 	}
 	return &filterOp{name: "box_blur", params: params, cfg: c, run: func(ctx context.Context, p *Pixmap) (*Pixmap, error) {
-		return filterRun(ctx, par, p, lin, func(pl *filtPlane) (*filtPlane, error) { return filtSeparable(ctx, par, pl, k, k, e) })
+		return filtFused(ctx, par, p, lin, k, k, e)
 	}}
 }
 
