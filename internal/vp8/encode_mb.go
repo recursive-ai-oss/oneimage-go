@@ -556,12 +556,49 @@ const i16Trials = 1
 // i4Trials is how many subblock modes get the full trial below effort 5.
 const i4Trials = 3
 
+// uvTrials is how many chroma modes get the full trial below effort 5.
+const uvTrials = 2
+
 // tryUV picks the chroma mode shared by both planes.
 func (e *encoder) tryUV(mx, my int, mb *encMB) candidate {
 	q := e.q
 	var best candidate
 	best.score = 1e30
-	for _, m := range []int{dcPred, tmPred, vPred, hPred} {
+	modes := [4]int{dcPred, tmPred, vPred, hPred}
+	nm := 4
+	if e.opt.Effort >= 2 && e.opt.Effort < 5 {
+		// Rank the modes by the error of the bare prediction, which tracks
+		// the coded error closely for chroma, and run the full trial on the
+		// best uvTrials of them.
+		var sse [4]int
+		for i, m := range modes {
+			predictBlock(e.uw[:], cbps, 8, m, mx > 0, my > 0)
+			predictBlock(e.vw[:], cbps, 8, m, mx > 0, my > 0)
+			for pl := 0; pl < 2; pl++ {
+				wb, plane := e.uw[:], e.src.U
+				if pl == 1 {
+					wb, plane = e.vw[:], e.src.V
+				}
+				src, ss := e.srcUV(plane, mx, my)
+				for r := 0; r < 8; r++ {
+					a := src[r*ss : r*ss+8 : r*ss+8]
+					b := wb[(r+1)*cbps+1 : (r+1)*cbps+9 : (r+1)*cbps+9]
+					for c := range a {
+						d := int(a[c]) - int(b[c])
+						sse[i] += d * d
+					}
+				}
+			}
+		}
+		for i := 1; i < 4; i++ { // insertion sort, stable on ties
+			for k := i; k > 0 && sse[k-1] > sse[k]; k-- {
+				sse[k-1], sse[k] = sse[k], sse[k-1]
+				modes[k-1], modes[k] = modes[k], modes[k-1]
+			}
+		}
+		nm = uvTrials
+	}
+	for _, m := range modes[:nm] {
 		predictBlock(e.uw[:], cbps, 8, m, mx > 0, my > 0)
 		predictBlock(e.vw[:], cbps, 8, m, mx > 0, my > 0)
 		var c candidate
