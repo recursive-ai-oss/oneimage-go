@@ -606,6 +606,7 @@ func (e *encoder) tryUV(mx, my int, mb *encMB) candidate {
 		}
 		nm = uvTrials
 	}
+trials:
 	for _, m := range modes[:nm] {
 		predictBlock(e.uw[:], cbps, 8, m, mx > 0, my > 0)
 		predictBlock(e.vw[:], cbps, 8, m, mx > 0, my > 0)
@@ -643,6 +644,9 @@ func (e *encoder) tryUV(mx, my int, mb *encMB) candidate {
 				ssd += sd
 				c.ends[k] = uint8(end)
 				bits += b
+				if float32(ssd)+q.lambda*bits >= best.score {
+					continue trials // the score only grows from here, so this mode cannot win
+				}
 			}
 		}
 		c.score = float32(ssd) + q.lambda*(bits+treeCost(uvModeTree[:], kfUVProbs[:], m))
