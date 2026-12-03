@@ -202,6 +202,10 @@ type Info struct {
 	// decoder leaves it empty, [Identify] reports NumFrames frames of the canvas
 	// size with no delay.
 	FrameInfo []FrameInfo
-	// Details holds the format's own facts (a *[PNGInfo] for PNG).
+	// Details holds the format's own facts, a pointer to the format's info
+	// type: *[PNGInfo], *[JPEGInfo], *[GIFInfo], *[WebPInfo], *[TIFFInfo],
+	// *[BMPInfo] or *[ICOInfo] for the built-in formats, a type of the
+	// registering package for the others, nil when the format has none. Use a
+	// type switch or assertion; an open registry has no closed set of types.
 	Details any
 }
