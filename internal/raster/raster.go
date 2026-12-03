@@ -7,6 +7,7 @@ import (
 	"errors"
 	"math"
 	"slices"
+	"sync"
 
 	"recursiveai.org/go/oneimage/internal/geom"
 )
@@ -39,6 +40,7 @@ type Rasterizer struct {
 	rule           Rule
 	aa             bool
 	bands          [][]edge // indexed by band number minus first
+	backing        []edge   // the memory the bands are cut from
 	counts         []int    // per band, while the first (counting) pass runs
 	counting       bool
 	firstBand      int
@@ -112,8 +114,16 @@ func New(fl *geom.Flat, w, h, bh int, rule Rule, aa bool) (*Rasterizer, error) {
 			}
 		}
 		if pass == 0 {
+			// One block for every band, cut into the exact sizes counted.
+			sum := 0
+			for _, n := range r.counts {
+				sum += n
+			}
+			r.backing = getEdges(sum)
+			off := 0
 			for b, n := range r.counts {
-				r.bands[b] = make([]edge, 0, n)
+				r.bands[b] = r.backing[off : off : off+n]
+				off += n
 			}
 			r.counting = false
 			r.counts = nil
@@ -232,6 +242,37 @@ func (r *Rasterizer) addToBands(x0, y0, x1, y1 float64, total *int) error {
 		cx, cy = ex, ey
 	}
 	return nil
+}
+
+// edgePool keeps the edge blocks of released rasterisers for the next shapes.
+// A block is written before it is read, so reuse changes no result.
+var edgePool sync.Pool
+
+// maxPooledEdges bounds the block kept for reuse (8 MiB), so one huge shape
+// does not leave its memory behind.
+const maxPooledEdges = 1 << 18
+
+func getEdges(n int) []edge {
+	if n == 0 {
+		return nil
+	}
+	if v, ok := edgePool.Get().(*[]edge); ok {
+		if cap(*v) >= n {
+			return (*v)[:n]
+		}
+		edgePool.Put(v)
+	}
+	return make([]edge, n, max(n, 1<<10))
+}
+
+// Release hands the rasteriser's edge memory back for reuse by later shapes.
+// The rasteriser, and any copy of it, must not be used afterwards; one that
+// is never released is simply left to the garbage collector.
+func (r *Rasterizer) Release() {
+	if c := r.backing; cap(c) > 0 && cap(c) <= maxPooledEdges {
+		edgePool.Put(&c)
+	}
+	r.backing, r.bands = nil, nil
 }
 
 // Empty reports whether the shape covers no pixel of the canvas.

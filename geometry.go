@@ -1,6 +1,7 @@
 package oneimage
 
 import (
+	"encoding/binary"
 	"fmt"
 	"image"
 	"image/color"
@@ -474,11 +475,69 @@ func geomPermute4(dst, src []uint8, ds, ow, oh, y0, s0, xs, ys int) {
 	}
 }
 
+// geomTransposeTile is the side, in pixels, of the blocks geomTranspose4 works
+// in. Source rows a whole image width apart land on the same cache sets when
+// the width is a power of two, so the block is kept small enough for its rows
+// to stay resident while its columns are read.
+const geomTransposeTile = 64
+
+// geomTranspose4 is geomPermute4 for the orientations that swap rows and
+// columns (a quarter turn, a transpose). It moves 2x2 pixel blocks: two
+// 8-byte loads of side-by-side pixels become two 8-byte stores of the
+// transposed pairs, half the memory operations of one pixel at a time.
+func geomTranspose4(dst, src []uint8, ds, ow, oh, y0, s0, xs, ys int) {
+	const tile = geomTransposeTile
+	const lo = 0x00000000ffffffff
+	le := binary.LittleEndian
+	for ty := y0; ty < oh; ty += tile {
+		ye := min(ty+tile, oh)
+		for tx := 0; tx < ow; tx += tile {
+			xe := min(tx+tile, ow)
+			y := ty
+			for ; y+1 < ye; y += 2 {
+				// A load at a pair's lowest address holds both pixels of
+				// two output rows; which row is the low half depends on the
+				// direction the source columns run.
+				pb := s0 + y*ys
+				dLo, dHi := dst[y*ds:], dst[(y+1)*ds:]
+				if ys < 0 {
+					pb += ys
+					dLo, dHi = dHi, dLo
+				}
+				x := tx
+				for ; x+1 < xe; x += 2 {
+					so := pb + x*xs
+					a, b := le.Uint64(src[so:]), le.Uint64(src[so+xs:])
+					le.PutUint64(dLo[x*4:], a&lo|b<<32)
+					le.PutUint64(dHi[x*4:], a>>32|b&^lo)
+				}
+				for ; x < xe; x++ {
+					so := s0 + y*ys + x*xs
+					*(*[4]byte)(dst[y*ds+x*4:]) = *(*[4]byte)(src[so:])
+					so += ys
+					*(*[4]byte)(dst[(y+1)*ds+x*4:]) = *(*[4]byte)(src[so:])
+				}
+			}
+			for ; y < ye; y++ {
+				so := s0 + y*ys + tx*xs
+				for x := tx; x < xe; x++ {
+					*(*[4]byte)(dst[y*ds+x*4:]) = *(*[4]byte)(src[so:])
+					so += xs
+				}
+			}
+		}
+	}
+}
+
 func geomPermuteBand[T opSample](dst, src []T, ds, ow, oh, y0, ch, s0, xs, ys int) {
 	if ch == 4 {
 		if d, ok := any(dst).([]uint8); ok {
 			if s, ok := any(src).([]uint8); ok {
-				geomPermute4(d, s, ds, ow, oh, y0, s0, xs, ys)
+				if (ys == 4 || ys == -4) && xs != 4 && xs != -4 {
+					geomTranspose4(d, s, ds, ow, oh, y0, s0, xs, ys)
+				} else {
+					geomPermute4(d, s, ds, ow, oh, y0, s0, xs, ys)
+				}
 				return
 			}
 		}

@@ -329,7 +329,16 @@ func (r *renderer) renderPrepared(ctx context.Context, cmds []Command) (bool, er
 			}
 		}
 	})
-	return true, ctxErr(ctx)
+	err := ctxErr(ctx)
+	if err == nil {
+		for i := range steps {
+			if steps[i].rz != nil {
+				steps[i].rz.Release()
+				steps[i].rz = nil
+			}
+		}
+	}
+	return true, err
 }
 
 // paintPreparedBand lays the solid colour cs over the rows of band b that the
