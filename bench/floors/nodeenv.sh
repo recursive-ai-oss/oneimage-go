@@ -13,6 +13,7 @@ use (
 	$W/bench
 	$ONEFONT_GO
 	$ONEPDF_GO
+	$ONEPDF_GO/fonts
 )
 EOW
 export GOWORK=$W/.cache/go.work ONEFONT_GO ONEPDF_GO

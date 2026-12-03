@@ -5,6 +5,7 @@ import (
 	"math"
 
 	"recursiveai.org/go/onepdf"
+	"recursiveai.org/go/onepdf/fonts"
 
 	"recursiveai.org/go/oneimage"
 )
@@ -99,11 +100,12 @@ type config struct {
 	renderW    int // target size of every page; 0: natural
 	renderH    int
 	parallel   int
+	fonts      onepdf.FontProvider // substitutes for fonts a file does not embed
 }
 
 func newConfig(opts []Option) config {
 	c := config{
-		dpi: DefaultDPI, generate: true, jbig2: true, jpx: true,
+		dpi: DefaultDPI, generate: true, jbig2: true, jpx: true, fonts: fonts.Provider(),
 		background: color.NRGBA{255, 255, 255, 255},
 	}
 	for _, o := range opts {
@@ -195,3 +197,12 @@ func WithRenderSize(w, h int) Option { return func(c *config) { c.renderW, c.ren
 // WithParallelism sets how many pages may be drawn at once by [Document.Render]
 // (default 1). It changes speed only; the pixels are the same.
 func WithParallelism(n int) Option { return func(c *config) { c.parallel = n } }
+
+// WithFontProvider sets where substitutes come from for fonts a file does not
+// embed (Arial, Times New Roman, the standard 14). The default is the
+// substitute set of onepdf's fonts module (Liberation Sans, Serif and Mono plus
+// symbol and maths faces), which is compiled in and needs no setup. A nil
+// provider switches substitution off: such text keeps its widths and place but
+// draws nothing, unless a provider was registered with onepdf itself. The
+// provider is asked first, before any registered ones.
+func WithFontProvider(p onepdf.FontProvider) Option { return func(c *config) { c.fonts = p } }

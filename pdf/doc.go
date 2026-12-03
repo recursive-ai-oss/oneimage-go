@@ -27,10 +27,13 @@
 //
 // Text is drawn from glyph outlines in every render mode, text clips included,
 // and Type 3 glyphs as the content they are. Fonts the document embeds are
-// drawn as they are. A font it does not embed (Arial, Times New Roman, the
-// standard 14) has glyphs only when the reader has a substitute font provider
-// registered, which comes from onepdf's fonts module; without one such text
-// keeps its widths and takes its place on the page but draws nothing.
+// drawn as they are. A font it does not embed (Arial, Times New
+// Roman, the standard 14) is drawn with a substitute from onepdf's fonts module
+// (Liberation Sans, Serif and Mono plus symbol and maths faces), compiled in and
+// used by default with no extra import or setup. The substitute is chosen per
+// document, so nothing process-wide changes; [WithFontProvider] supplies another
+// provider, or nil for none, in which case such text keeps its widths and takes
+// its place on the page but draws nothing.
 //
 // # Forms
 //
