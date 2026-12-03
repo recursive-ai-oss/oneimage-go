@@ -444,3 +444,10 @@ func (r *Rasterizer) rowsCentre(edges []edge, y0, rows, nw int, out []float32) {
 // ResetScratch drops the buffers Rows reuses, so a shallow copy of r can run
 // Rows on another goroutine while sharing the (read-only) edge lists.
 func (r *Rasterizer) ResetScratch() { r.acc, r.xs = nil, nil }
+
+// SetScratch hands Rows a buffer to reuse for its accumulation rows, and
+// Scratch returns the (possibly regrown) buffer afterwards.
+func (r *Rasterizer) SetScratch(acc []float64) { r.acc = acc }
+
+// Scratch returns the accumulation buffer for reuse.
+func (r *Rasterizer) Scratch() []float64 { return r.acc }

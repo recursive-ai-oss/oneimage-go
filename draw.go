@@ -6,6 +6,7 @@ import (
 	"image"
 	"image/color"
 	"math"
+	"sync"
 
 	"recursiveai.org/go/oneimage/internal/boolean"
 	"recursiveai.org/go/oneimage/internal/geom"
@@ -224,8 +225,15 @@ func (j *drawJob) run(r, clip *raster.Rasterizer) {
 		par.Rows(workersFor(0), end-first, int64(nw)*int64(r.Y1-r.Y0)*8, func(lo, hi int) {
 			rc, jc := *r, *j
 			rc.ResetScratch()
-			jc.pt, jc.bd = nil, nil
-			cov := make([]float32, bh*nw)
+			sc := drawScratchPool.Get().(*drawScratch)
+			defer drawScratchPool.Put(sc)
+			jc.pt, jc.bd = sc.pt, sc.bd
+			rc.SetScratch(sc.acc)
+			if cap(sc.cov) < bh*nw {
+				sc.cov = make([]float32, bh*nw)
+			}
+			cov := sc.cov[:bh*nw]
+			defer func() { sc.pt, sc.bd, sc.acc = jc.pt, jc.bd, rc.Scratch() }()
 			for b := first + lo; b < first+hi; b++ {
 				y0, y1 := rc.Rows(b, cov)
 				for y := y0; y < y1; y++ {
@@ -272,6 +280,14 @@ func (j *drawJob) run(r, clip *raster.Rasterizer) {
 		}
 	}
 }
+
+// drawScratch holds the buffers one band worker reuses between fills.
+type drawScratch struct {
+	cov, pt, bd []float32
+	acc         []float64
+}
+
+var drawScratchPool = sync.Pool{New: func() any { return new(drawScratch) }}
 
 // row paints one row: cov[i] is the coverage of column x0+i.
 func (j *drawJob) row(y, x0 int, cov []float32) {
@@ -458,6 +474,17 @@ func (p *Pixmap) fillPath(brush Brush, g geom.Path, o *drawOpts, rule raster.Rul
 func (p *Pixmap) paintFlat(j *drawJob, fl *geom.Flat, rule raster.Rule) error {
 	w, h := p.drawSize()
 	bh := drawBandHeight(w)
+	if j.isSolid && j.o.clip == nil && bh > 16 {
+		// A small shape gets thin bands so that its rows can be painted by
+		// several goroutines.
+		minY, maxY := math.Inf(1), math.Inf(-1)
+		for i := 1; i < len(fl.Pts); i += 2 {
+			minY, maxY = math.Min(minY, fl.Pts[i]), math.Max(maxY, fl.Pts[i])
+		}
+		if maxY-minY <= 512 {
+			bh = 16
+		}
+	}
 	r, err := raster.New(fl, w, h, bh, rule, j.o.aa)
 	if err != nil {
 		return mapRasterErr(err)
