@@ -175,7 +175,7 @@ func (e *encoder) chooseFilter() (int, bool) {
 	// filtering reads and writes at most four pixel rows above it, so rows
 	// that far apart are independent, and the sample ranks the levels as the
 	// whole frame does for a fraction of the work.
-	step := max(1, min(8, e.mbh/6))
+	step := max(1, min(16, e.mbh/6))
 	// Each level of a round works in its own slot's planes, which the next
 	// round reuses. Only the sampled strips are copied (the filter reads up
 	// to four pixel rows above a macroblock row), so the stale rest is never
