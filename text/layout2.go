@@ -78,7 +78,7 @@ func (l *layout) shapeSegment(sh *onefont.Shaper, run *onefont.Run, script *stri
 		return nil
 	}
 	type group struct{ g0, g1, cluster int }
-	var groups []group
+	groups := make([]group, 0, n)
 	for i := 0; i < n; i++ {
 		c := run.Clusters[i]
 		if len(groups) > 0 && groups[len(groups)-1].cluster == c {
@@ -111,6 +111,9 @@ func (l *layout) shapeSegment(sh *onefont.Shaper, run *onefont.Run, script *stri
 		groups = merged
 	}
 	ng := st.face.f.NumGlyphs()
+	// One backing array holds the glyphs of every cell of the segment.
+	slab := make([]placedGlyph, n)
+	used := 0
 	for gi, g := range groups {
 		start := sa + g.cluster
 		if gi == 0 {
@@ -128,7 +131,7 @@ func (l *layout) shapeSegment(sh *onefont.Shaper, run *onefont.Run, script *stri
 		if (r == ' ' || r == 0xA0) && end-start == size {
 			c.kind = cellSpace
 		}
-		c.glyphs = make([]placedGlyph, 0, g.g1-g.g0)
+		c.glyphs = slab[used : used : used+g.g1-g.g0]
 		for i := g.g0; i < g.g1; i++ {
 			gid := run.Glyphs[i]
 			if int(gid) >= ng {
@@ -142,6 +145,7 @@ func (l *layout) shapeSegment(sh *onefont.Shaper, run *onefont.Run, script *stri
 			c.adv += pg.adv
 			c.glyphs = append(c.glyphs, pg)
 		}
+		used += len(c.glyphs)
 		l.cells = append(l.cells, c)
 	}
 	return nil

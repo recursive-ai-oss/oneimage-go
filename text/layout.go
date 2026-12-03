@@ -291,6 +291,9 @@ func (l *layout) build() error {
 		}
 	}
 
+	if l.cells == nil {
+		l.cells = make([]cell, 0, n+1)
+	}
 	var shaper onefont.Shaper
 	var run onefont.Run
 	script := ""
