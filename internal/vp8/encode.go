@@ -175,6 +175,16 @@ type encoder struct {
 	mbs        []encMB
 	aboveModes [][4]uint8
 	leftModes  [4]uint8
+
+	// Token statistics are counted as each macroblock is finished: tokAbove
+	// (shared; the wavefront order makes each column's entry final before the
+	// row below reads it) and tokLeft give the contexts, tokStats is this
+	// worker's tally. Empty macroblocks are counted as skipped, which is what
+	// the frame does whenever any macroblock is empty.
+	tokAbove [][9]uint8
+	tokLeft  [9]uint8
+	tokStats *[1056][2]uint32
+	tokSink  tokSink
 }
 
 // Encode compresses src as one key frame and returns the VP8 chunk payload.
@@ -215,9 +225,12 @@ func encodeFrame(src *Source, opt EncodeOptions) (*encoder, []byte, error) {
 		nw = runtime.GOMAXPROCS(0)
 	}
 	nw = max(1, min(nw, e.mbh))
+	e.tokAbove = make([][9]uint8, e.mbw)
 	clones := make([]*encoder, nw)
 	for i := range clones {
 		c := *e
+		c.tokStats = new([1056][2]uint32)
+		c.tokSink = tokSink{stats: c.tokStats}
 		clones[i] = &c
 	}
 	wavefront(e.opt.Workers, e.mbw, e.mbh, func(mx, my int) {
@@ -227,7 +240,18 @@ func encodeFrame(src *Source, opt EncodeOptions) (*encoder, []byte, error) {
 		}
 		c.q = c.qs[c.seg[my*c.mbw+mx]]
 		c.encodeMB(mx, my)
+		if mx == 0 {
+			c.tokLeft = [9]uint8{}
+		}
+		emitMBTokens(&c.tokSink, &defaultCoeffProbs, &c.mbs[my*c.mbw+mx], &c.tokAbove[mx], &c.tokLeft, true)
 	})
+	e.tokStats = new([1056][2]uint32)
+	for _, c := range clones {
+		for i := range c.tokStats {
+			e.tokStats[i][0] += c.tokStats[i][0]
+			e.tokStats[i][1] += c.tokStats[i][1]
+		}
+	}
 	level, simple := e.chooseFilter()
 	data, err := e.write(level, simple)
 	return e, data, err

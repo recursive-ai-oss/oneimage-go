@@ -122,36 +122,41 @@ func (e *encoder) emitTokens(s *tokSink, probs *[1056]uint8, useSkip bool) {
 	for my := 0; my < e.mbh; my++ {
 		var left [9]uint8
 		for mx := 0; mx < e.mbw; mx++ {
-			mb := &e.mbs[my*e.mbw+mx]
-			an, ln := &above[mx], &left
-			hasY2 := mb.ymode != bPred
-			if useSkip && mb.empty {
-				for k := 0; k < 8; k++ {
-					an[k], ln[k] = 0, 0
-				}
-				if hasY2 {
-					an[8], ln[8] = 0, 0
-				}
-				continue
-			}
-			first, btype := 0, 3
-			if hasY2 {
-				v := emitBlock(s, probs, &mb.lv[24], 1, 0, an[8]+ln[8])
-				an[8], ln[8] = v, v
-				first, btype = 1, 0
-			}
-			for j := 0; j < 16; j++ {
-				bx, by := j&3, j>>2
-				v := emitBlock(s, probs, &mb.lv[j], btype, first, an[bx]+ln[by])
-				an[bx], ln[by] = v, v
-			}
-			for pl := 0; pl < 2; pl++ {
-				for j := 0; j < 4; j++ {
-					ai, li := 4+pl*2+j&1, 4+pl*2+j>>1
-					v := emitBlock(s, probs, &mb.lv[16+pl*4+j], 2, 0, an[ai]+ln[li])
-					an[ai], ln[li] = v, v
-				}
-			}
+			emitMBTokens(s, probs, &e.mbs[my*e.mbw+mx], &above[mx], &left, useSkip)
+		}
+	}
+}
+
+// emitMBTokens writes or counts the tokens of one macroblock. an and ln hold
+// the "has levels" flags of the blocks above and to the left, and are updated
+// for the macroblocks that follow.
+func emitMBTokens(s *tokSink, probs *[1056]uint8, mb *encMB, an, ln *[9]uint8, useSkip bool) {
+	hasY2 := mb.ymode != bPred
+	if useSkip && mb.empty {
+		for k := 0; k < 8; k++ {
+			an[k], ln[k] = 0, 0
+		}
+		if hasY2 {
+			an[8], ln[8] = 0, 0
+		}
+		return
+	}
+	first, btype := 0, 3
+	if hasY2 {
+		v := emitBlock(s, probs, &mb.lv[24], 1, 0, an[8]+ln[8])
+		an[8], ln[8] = v, v
+		first, btype = 1, 0
+	}
+	for j := 0; j < 16; j++ {
+		bx, by := j&3, j>>2
+		v := emitBlock(s, probs, &mb.lv[j], btype, first, an[bx]+ln[by])
+		an[bx], ln[by] = v, v
+	}
+	for pl := 0; pl < 2; pl++ {
+		for j := 0; j < 4; j++ {
+			ai, li := 4+pl*2+j&1, 4+pl*2+j>>1
+			v := emitBlock(s, probs, &mb.lv[16+pl*4+j], 2, 0, an[ai]+ln[li])
+			an[ai], ln[li] = v, v
 		}
 	}
 }
@@ -318,8 +323,7 @@ func (e *encoder) write(level int, simple bool) ([]byte, error) {
 	}
 	// Token probabilities: count, then update where it pays.
 	probs := defaultCoeffProbs
-	var stats [1056][2]uint32
-	e.emitTokens(&tokSink{stats: &stats}, &probs, useSkip)
+	stats := e.tokStats
 	var upd [1056]bool
 	for i := range probs {
 		c0, c1 := float64(stats[i][0]), float64(stats[i][1])
@@ -335,6 +339,19 @@ func (e *encoder) write(level int, simple bool) ([]byte, error) {
 			upd[i] = true
 			probs[i] = np
 		}
+	}
+	// The token partition needs only the probabilities, so it is written
+	// beside the first partition (header and modes).
+	var tokens []byte
+	var tokDone chan struct{}
+	writeTokens := func() {
+		tw := newBoolWriter()
+		e.emitTokens(&tokSink{w: tw}, &probs, useSkip)
+		tokens = tw.finish()
+	}
+	if e.opt.Workers != 1 {
+		tokDone = make(chan struct{})
+		go func() { defer close(tokDone); writeTokens() }()
 	}
 	// First partition: header and modes.
 	bw := newBoolWriter()
@@ -388,12 +405,14 @@ func (e *encoder) write(level int, simple bool) ([]byte, error) {
 	}
 	e.writeModes(bw, useSkip, skipProb)
 	first := bw.finish()
+	if tokDone != nil {
+		<-tokDone
+	} else {
+		writeTokens()
+	}
 	if len(first) >= 1<<19 {
 		return nil, ErrTooLarge
 	}
-	tw := newBoolWriter()
-	e.emitTokens(&tokSink{w: tw}, &probs, useSkip)
-	tokens := tw.finish()
 	out := make([]byte, 0, 10+len(first)+len(tokens))
 	tag := uint32(0) | 0<<1 | 1<<4 | uint32(len(first))<<5
 	out = append(out, byte(tag), byte(tag>>8), byte(tag>>16), 0x9d, 0x01, 0x2a,
