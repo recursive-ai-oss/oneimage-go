@@ -160,6 +160,7 @@ def main(argv):
             c = fl8[key]
             # Same group as the floor: the Go time measured beside it.
             t = statistics.median(x[0] for x in go[(key, 8)])
+            b = statistics.median(x[1] for x in go[(key, 8)])
             r = t / c
             cmpn, ct, rr, v = "C# 1.11.2, degree 8", "%.2f ms" % c, "%.2f" % r, verdict(r)
             if v == "BEHIND":

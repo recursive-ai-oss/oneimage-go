@@ -401,22 +401,28 @@ func (r *Rasterizer) rowsAA(edges []edge, y0, rows, nw int, out []float32) {
 				continue
 			}
 			if r.rule == NonZero {
-				for i := lo; i < end; i++ {
-					s += a[i]
+				// Two slices of the same length let the compiler drop the
+				// bounds checks inside the loop.
+				var ab []float64
+				var ob []float32
+				if lo < end { // the last block can start past the output
+					ab, ob = a[lo:end], o[lo:end]
+				}
+				ob = ob[:len(ab)]
+				for i, v := range ab {
+					s += v
 					// Plain compares, no else: the compiler turns these into
 					// conditional moves, which an edge pixel's coverage of any
-					// size would otherwise mispredict.
+					// size would otherwise mispredict. The upper snap also
+					// caps sums above 1.
 					c := math.Abs(s)
-					if c > 1 {
-						c = 1
-					}
 					if c < 1e-6 {
 						c = 0
 					}
 					if c > 1-1e-6 {
 						c = 1
 					}
-					o[i] = float32(c)
+					ob[i] = float32(c)
 				}
 			} else {
 				for i := lo; i < end; i++ {

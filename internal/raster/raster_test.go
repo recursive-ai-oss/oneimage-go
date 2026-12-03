@@ -69,3 +69,17 @@ func TestEvenOddHole(t *testing.T) {
 		t.Errorf("non-zero area %.4f, want 100", got)
 	}
 }
+
+// The block holding the two columns after the output can start past the end
+// of the row (a width of 31 or 63 with 32-wide blocks); every width must work
+// and give the exact area.
+func TestEveryWidthRasterises(t *testing.T) {
+	for w := 1; w <= 70; w++ {
+		for _, rule := range []Rule{NonZero, EvenOdd} {
+			fl := flatPoly(0, 1, float64(w), 1, float64(w), 4, 0, 4)
+			if got, want := area(t, fl, w+2, 6, 2, rule, true), 3*float64(w); math.Abs(got-want) > 1e-3 {
+				t.Errorf("width %d rule %d: area %.4f, want %.4f", w, rule, got, want)
+			}
+		}
+	}
+}
