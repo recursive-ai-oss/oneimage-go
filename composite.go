@@ -75,14 +75,19 @@ func (o *compositeOp) Apply(img *Image) (*Image, error) {
 		if w.Format.Model == Gray && mode >= BlendHue {
 			return nil, fmt.Errorf("%w: the colour blend modes need an RGB image", ErrUnsupported)
 		}
-		out := compositeRegion(ctx, o.cfg.par, w, ow, o.x, o.y, mode, comp, op, lin)
+		// w is a private copy when p needed converting, so it can be drawn on
+		// directly; otherwise it is the caller's pixmap and must be cloned.
+		out := compositeRegion(ctx, o.cfg.par, w, ow, o.x, o.y, mode, comp, op, lin, w != p)
 		return restore(out)
 	})
 }
 
 // compositeRegion blends src, placed at (x, y), onto a copy of dst.
-func compositeRegion(ctx context.Context, par int, dst, src *Pixmap, x, y int, mode BlendMode, comp AlphaComposition, opacity float64, lin bool) *Pixmap {
-	out := dst.Clone()
+func compositeRegion(ctx context.Context, par int, dst, src *Pixmap, x, y int, mode BlendMode, comp AlphaComposition, opacity float64, lin, inPlace bool) *Pixmap {
+	out := dst
+	if !inPlace {
+		out = dst.Clone()
+	}
 	dw, dh := dst.Rect.Dx(), dst.Rect.Dy()
 	sw, sh := src.Rect.Dx(), src.Rect.Dy()
 	x0, y0 := max(x, 0), max(y, 0)

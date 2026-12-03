@@ -5,6 +5,8 @@ import (
 	"image"
 	"image/color"
 	"math"
+
+	"recursiveai.org/go/oneimage/internal/par"
 )
 
 type opSample interface{ uint8 | uint16 | float32 }
@@ -436,9 +438,61 @@ func geomPermute(p *Pixmap, o int) *Pixmap {
 	return q
 }
 
+// geomPermuteRows fills dst in bands of tile rows on several goroutines;
+// each band writes only its own rows, so the result does not depend on the
+// count.
 func geomPermuteRows[T opSample](dst, src []T, ds, ow, oh, ch, s0, xs, ys int) {
+	const tile = 32
+	bands := (oh + tile - 1) / tile
+	par.Rows(workersFor(0), bands, int64(ow)*int64(oh)*int64(ch), func(lo, hi int) {
+		geomPermuteBand(dst, src, ds, ow, min(hi*tile, oh), lo*tile, ch, s0, xs, ys)
+	})
+}
+
+// geomPermute4 moves whole 4-byte pixels with one load and one store each.
+func geomPermute4(dst, src []uint8, ds, ow, oh, y0, s0, xs, ys int) {
+	const tile = 32
+	// Flips read along rows, so they need no blocking; blocking them makes
+	// every row start map to the same cache sets when the width is a power
+	// of two.
+	tw := tile
+	if xs == 4 || xs == -4 {
+		tw = ow
+	}
+	for ty := y0; ty < oh; ty += tile {
+		for tx := 0; tx < ow; tx += tw {
+			ye, xe := min(ty+tile, oh), min(tx+tw, ow)
+			for y := ty; y < ye; y++ {
+				d := dst[y*ds : y*ds+ow*4]
+				so := s0 + y*ys + tx*xs
+				for x := tx; x < xe; x++ {
+					*(*[4]byte)(d[x*4:]) = *(*[4]byte)(src[so:])
+					so += xs
+				}
+			}
+		}
+	}
+}
+
+func geomPermuteBand[T opSample](dst, src []T, ds, ow, oh, y0, ch, s0, xs, ys int) {
+	if ch == 4 {
+		if d, ok := any(dst).([]uint8); ok {
+			if s, ok := any(src).([]uint8); ok {
+				geomPermute4(d, s, ds, ow, oh, y0, s0, xs, ys)
+				return
+			}
+		}
+	}
 	const tile = 32 // cache blocking: rotations read with a large stride
-	for ty := 0; ty < oh; ty += tile {
+	if xs == ch && ys < 0 && ds == ow*ch && -ys >= ow*ch {
+		// Vertical flip: whole rows are copied.
+		for y := y0; y < oh; y++ {
+			so := s0 + y*ys
+			copy(dst[y*ds:y*ds+ow*ch], src[so:so+ow*ch])
+		}
+		return
+	}
+	for ty := y0; ty < oh; ty += tile {
 		for tx := 0; tx < ow; tx += tile {
 			ye, xe := min(ty+tile, oh), min(tx+tile, ow)
 			for y := ty; y < ye; y++ {

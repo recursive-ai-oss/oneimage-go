@@ -4,6 +4,8 @@ import (
 	"image"
 	"image/color"
 	"sync"
+
+	"recursiveai.org/go/oneimage/internal/par"
 )
 
 // FromImage returns img as a Pixmap. The common standard-library types are
@@ -206,26 +208,40 @@ func convertU8AlphaMode(p, q *Pixmap) {
 	case p.Format.Alpha != AlphaPremultiplied && q.Format.Alpha == AlphaPremultiplied:
 		tab = alphaTabs.pre
 	}
-	for y := 0; y < h; y++ {
-		src := p.Pix8[y*p.Stride : y*p.Stride+w*nc]
-		dst := q.Pix8[y*q.Stride : y*q.Stride+w*nc]
-		if tab == nil {
-			copy(dst, src)
-			continue
-		}
-		if nc == 4 {
-			for x := 0; x+4 <= len(src) && x+4 <= len(dst); x += 4 {
-				s, d := src[x:x+4:x+4], dst[x:x+4:x+4]
-				a := uint(s[3]) << 8
-				d[0], d[1], d[2], d[3] = tab[a|uint(s[0])], tab[a|uint(s[1])], tab[a|uint(s[2])], s[3]
+	par.Rows(workersFor(0), h, int64(w)*int64(h)*int64(nc), func(lo, hi int) {
+		for y := lo; y < hi; y++ {
+			src := p.Pix8[y*p.Stride : y*p.Stride+w*nc]
+			dst := q.Pix8[y*q.Stride : y*q.Stride+w*nc]
+			// Both tables leave colour unchanged where alpha is 255, so a row
+			// without transparency is a plain copy.
+			if tab == nil || u8RowOpaque(src, nc) {
+				copy(dst, src)
+				continue
 			}
-			continue
+			if nc == 4 {
+				for x := 0; x+4 <= len(src) && x+4 <= len(dst); x += 4 {
+					s, d := src[x:x+4:x+4], dst[x:x+4:x+4]
+					a := uint(s[3]) << 8
+					d[0], d[1], d[2], d[3] = tab[a|uint(s[0])], tab[a|uint(s[1])], tab[a|uint(s[2])], s[3]
+				}
+				continue
+			}
+			for x := 0; x+2 <= len(src) && x+2 <= len(dst); x += 2 {
+				a := uint(src[x+1]) << 8
+				dst[x], dst[x+1] = tab[a|uint(src[x])], src[x+1]
+			}
 		}
-		for x := 0; x+2 <= len(src) && x+2 <= len(dst); x += 2 {
-			a := uint(src[x+1]) << 8
-			dst[x], dst[x+1] = tab[a|uint(src[x])], src[x+1]
+	})
+}
+
+// u8RowOpaque reports whether every alpha sample (the last of each nc) is 255.
+func u8RowOpaque(row []uint8, nc int) bool {
+	for i := nc - 1; i < len(row); i += nc {
+		if row[i] != 255 {
+			return false
 		}
 	}
+	return true
 }
 
 // convertU8 handles 8-bit straight-alpha changes of model and alpha only.
