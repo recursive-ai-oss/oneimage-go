@@ -68,6 +68,15 @@ func (cs *codestream) resolveROI(ti *tileInfo, c int) int {
 }
 
 func (cs *codestream) newTileDecoder(idx int, ti *tileInfo, reduce int, strict bool) (*tileDecoder, error) {
+	return cs.newTileDecoderIf(idx, ti, reduce, strict, nil)
+}
+
+// newTileDecoderIf lays out a tile unless skip, asked once the tile's extent
+// is known, says it is not needed; it then returns nil.
+func (cs *codestream) newTileDecoderIf(idx int, ti *tileInfo, reduce int, strict bool, skip func(*tileDecoder) bool) (*tileDecoder, error) {
+	if !cs.budgeted {
+		cs.initBudgets()
+	}
 	s := &cs.siz
 	p, q := idx%s.ntx, idx/s.ntx
 	td := &tileDecoder{cs: cs, ti: ti, idx: idx, reduce: reduce, strict: strict}
@@ -84,6 +93,9 @@ func (cs *codestream) newTileDecoder(idx int, ti *tileInfo, reduce int, strict b
 	if len(ti.set.poc) > 0 {
 		td.poc = ti.set.poc
 	}
+	if skip != nil && skip(td) {
+		return nil, nil
+	}
 	counter := 0
 	for ci, comp := range s.comps {
 		tc := &tileComp{
@@ -99,6 +111,7 @@ func (cs *codestream) newTileDecoder(idx int, ti *tileInfo, reduce int, strict b
 		}
 		td.comps = append(td.comps, tc)
 	}
+	cs.structLeft -= int64(counter)
 	return td, nil
 }
 
@@ -127,8 +140,12 @@ func (td *tileDecoder) readPackets() error {
 		}
 		res := td.comps[c].res[r]
 		var ok bool
-		parts, ok = readPacketHeader(hr, res, p, l, td.comps[c].cod.style, parts)
+		var iter int64
+		parts, ok = readPacketHeader(hr, res, p, l, td.comps[c].cod.style, parts, &iter)
 		hr.align()
+		if td.cs.walkLeft -= iter; td.cs.walkLeft < 0 {
+			return false, limitErr("packet headers ask for too much work")
+		}
 		if !ok {
 			td.damaged = true
 			return false, nil
@@ -220,7 +237,6 @@ func (td *tileDecoder) decode(planes []*plane) error {
 	}
 	// Collect the blocks to decode.
 	var jobs []blockJob
-	var passWork int64
 	for ci, tc := range td.comps {
 		rt := tc.cod.levels - td.reduce
 		for r := 0; r <= rt; r++ {
@@ -233,7 +249,6 @@ func (td *tileDecoder) decode(planes []*plane) error {
 						if cb.passes == 0 {
 							continue
 						}
-						passWork += int64(cb.passes) * int64((cb.x1-cb.x0)*(cb.y1-cb.y0))
 						jobs = append(jobs, blockJob{tc: tc, b: res.bands[bi], cb: cb,
 							buf32: bufs32[ci], bufF: bufsF[ci], stride: strides[ci]})
 					}
@@ -241,17 +256,27 @@ func (td *tileDecoder) decode(planes []*plane) error {
 			}
 		}
 	}
-	total := 0
-	for _, p := range td.ti.parts {
-		total += len(p.data)
+	// A component without a coded block is all zero in the wavelet domain, and
+	// so after the inverse transforms: they are skipped.
+	active := make([]bool, len(td.comps))
+	anyActive := false
+	for i := range jobs {
+		for ci, tc := range td.comps {
+			if jobs[i].tc == tc {
+				active[ci] = true
+				anyActive = true
+			}
+		}
 	}
-	if passWork > 1<<27+cs.lim.MaxPassWork*int64(total) {
+	if !td.runBlocks(jobs) {
 		return limitErr("coding passes ask for too much work")
 	}
-	td.runBlocks(jobs)
 	// Inverse wavelet transform.
 	var sc dwtScratch
 	for ci, tc := range td.comps {
+		if !active[ci] {
+			continue
+		}
 		rt := tc.cod.levels - td.reduce
 		var levels []resLevel
 		for r := 1; r <= rt; r++ {
@@ -266,7 +291,7 @@ func (td *tileDecoder) decode(planes []*plane) error {
 		}
 	}
 	// Component transform.
-	if td.mct != 0 && len(td.comps) >= 3 {
+	if td.mct != 0 && len(td.comps) >= 3 && anyActive {
 		if err := td.inverseMCT(bufs32, bufsF, strides); err != nil {
 			return err
 		}
@@ -346,12 +371,16 @@ func (td *tileDecoder) inverseMCT(b32 [][]int32, bf [][]float32, strides []int) 
 
 // runBlocks decodes the code-blocks, spreading them over a few goroutines;
 // blocks write disjoint parts of the buffers, so the result never depends on
-// scheduling.
-func (td *tileDecoder) runBlocks(jobs []blockJob) {
+// scheduling. It reports false when the blocks used more than the decode's
+// work allowance. The allowance is charged as each block finishes and blocks
+// not yet started are skipped once it is gone, so the answer is the same
+// whatever the interleaving.
+func (td *tileDecoder) runBlocks(jobs []blockJob) bool {
 	workers := min(runtime.GOMAXPROCS(0), 4)
 	if len(jobs) < 8 {
 		workers = 1
 	}
+	left := &td.cs.workLeft
 	var wg sync.WaitGroup
 	for w := 0; w < workers; w++ {
 		wg.Add(1)
@@ -359,11 +388,16 @@ func (td *tileDecoder) runBlocks(jobs []blockJob) {
 			defer wg.Done()
 			var t t1
 			for i := w; i < len(jobs); i += workers {
+				if left.Load() < 0 {
+					return
+				}
 				decodeJob(&t, &jobs[i])
+				left.Add(-t.work)
 			}
 		}(w)
 	}
 	wg.Wait()
+	return left.Load() >= 0
 }
 
 func decodeJob(t *t1, j *blockJob) {

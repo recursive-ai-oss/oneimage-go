@@ -143,11 +143,15 @@ type t1 struct {
 	stride int
 	class  int // zero coding table: 0 LL/LH, 1 HL, 2 HH
 	causal bool
+	// work counts the units of effort spent since the block began: one per
+	// coded symbol or raw bit, plus one per four samples scanned by a pass.
+	work int64
 }
 
 func (t *t1) setup(w, h int, class int, style int) {
 	t.w, t.h, t.stride = w, h, w+2
 	t.class = class
+	t.work = 0
 	t.causal = style&styleCausal != 0
 	n := (w + 2) * (h + 2)
 	if cap(t.flags) < n {
@@ -220,6 +224,7 @@ func (t *t1) sigPass(bp uint, raw bool) {
 				if f&fSig != 0 || f&fNeighbours == 0 {
 					continue
 				}
+				t.work++
 				var bit int
 				if raw {
 					bit = t.raw.bit()
@@ -247,6 +252,7 @@ func (t *t1) refPass(bp uint, raw bool) {
 				if f&(fSig|fVisit) != fSig {
 					continue
 				}
+				t.work++
 				var bit int
 				if raw {
 					bit = t.raw.bit()
@@ -281,6 +287,7 @@ func (t *t1) cleanPass(bp uint, segSym bool) {
 				s := t.stride
 				const busy = fSig | fVisit | fNeighbours
 				if t.flags[i]&busy == 0 && t.flags[i+s]&busy == 0 && t.flags[i+2*s]&busy == 0 && t.flags[i+3*s]&busy == 0 {
+					t.work++
 					if t.mq.decode(ctxRL) == 0 {
 						continue
 					}
@@ -298,6 +305,7 @@ func (t *t1) cleanPass(bp uint, segSym bool) {
 				if f&(fSig|fVisit) != 0 {
 					continue
 				}
+				t.work++
 				if t.mq.decode(int(zc[f&fNeighbours])) == 1 {
 					neg := t.decodeSign(x, y, false)
 					t.data[y*t.w+x] = int32(3) << bp
@@ -328,6 +336,8 @@ type segment struct {
 // below zero.
 func (t *t1) decodeBlock(segs []segment, bp0 int, style int) bool {
 	pass := 0 // index of the next pass: 0 is the first cleanup
+
+	scan := int64(t.w*t.h+3) / 4
 	t.mq.resetContexts()
 	for _, sg := range segs {
 		raw := false
@@ -346,6 +356,7 @@ func (t *t1) decodeBlock(segs []segment, bp0 int, style int) bool {
 				return false
 			}
 			bp := uint(bpi)
+			t.work += scan
 			switch typ {
 			case 0:
 				t.sigPass(bp, raw)

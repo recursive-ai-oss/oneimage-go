@@ -22,8 +22,11 @@ type Limits struct {
 	MaxExpansion int64
 	// MaxWorkingBytes bounds planes and one tile's coefficients (default 1 GiB).
 	MaxWorkingBytes int64
-	// MaxPassWork bounds sample visits of the coding passes: 1<<27 plus this
-	// many per input byte (default 2048).
+	// MaxPassWork bounds the effort of the coding passes over the whole
+	// decode: about 2 million units plus this many per byte of codestream
+	// (default 2048). A unit is one coded symbol, or four samples scanned by
+	// a pass. The count is kept as blocks decode, so a small file cannot
+	// buy long runs of passes over empty or random data.
 	MaxPassWork int64
 	// MaxPOC bounds progression order changes (default 1024).
 	MaxPOC int

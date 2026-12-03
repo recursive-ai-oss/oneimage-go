@@ -28,7 +28,8 @@ func (td *tileDecoder) packets(fn func(c, r, p, l int) (bool, error)) error {
 		}
 		res.sent[p] = uint16(l + 1)
 		visited++
-		if visited > limit {
+		td.cs.walkLeft--
+		if visited > limit || td.cs.walkLeft < 0 {
 			return limitErr("progression visits too many packets")
 		}
 		cont, err := fn(c, r, p, l)
@@ -107,6 +108,7 @@ func (td *tileDecoder) positional(e pocEntry, re, ce int, visited *int64, limit 
 	// at returns the precinct of component c, resolution r that starts at or
 	// covers (x, y), or -1.
 	at := func(c, r int, x, y int64) int {
+		td.cs.walkLeft--
 		tc := td.comps[c]
 		if r > tc.cod.levels {
 			return -1
@@ -134,7 +136,7 @@ func (td *tileDecoder) positional(e pocEntry, re, ce int, visited *int64, limit 
 		for y := int64(td.ty0); y < int64(td.ty1) && !*stop; y += stepY - y%stepY {
 			for x := int64(td.tx0); x < int64(td.tx1) && !*stop; x += stepX - x%stepX {
 				*visited++
-				if *visited > limit {
+				if *visited > limit || td.cs.walkLeft < 0 {
 					return limitErr("progression visits too many positions")
 				}
 				if err := fn(x, y); err != nil {

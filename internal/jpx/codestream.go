@@ -1,5 +1,7 @@
 package jpx
 
+import "sync/atomic"
+
 // Codestream syntax (T.800 Annex A): the main header, tile-part headers and
 // the parameters they set.
 
@@ -101,6 +103,32 @@ type codestream struct {
 	damaged  bool
 	lim      Limits
 	inputLen int
+	// workLeft is what the coding passes of all tiles may still spend; see
+	// Limits.MaxPassWork.
+	workLeft atomic.Int64
+	// walkLeft is what the packet progression and the packet headers of all
+	// tiles may still spend, and structLeft the precincts and code-blocks
+	// all tiles may still lay out. Both grow with the codestream's length, so
+	// a short stream cannot ask for work that only a long one could feed.
+	walkLeft, structLeft int64
+	budgeted             bool
+}
+
+// Work allowances beyond the per-byte rates: what any stream may spend.
+const (
+	passWorkBase  = 1 << 21
+	walkBase      = 1 << 20
+	walkPerByte   = 512
+	structBase    = 1 << 16
+	structPerByte = 8
+)
+
+// initBudgets sets the work allowances of one decode from the stream length.
+func (cs *codestream) initBudgets() {
+	cs.budgeted = true
+	cs.workLeft.Store(passWorkBase + cs.lim.MaxPassWork*int64(cs.inputLen))
+	cs.walkLeft = walkBase + walkPerByte*int64(cs.inputLen)
+	cs.structLeft = structBase + structPerByte*int64(cs.inputLen)
 }
 
 func (cs *codestream) parse(b []byte, strict bool) error {

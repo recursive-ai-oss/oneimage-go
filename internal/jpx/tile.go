@@ -8,7 +8,7 @@ import "math"
 // blockCap is the most code-blocks and precincts one tile may have: the
 // configured bound, and never more than a short stream could plausibly fill.
 func (cs *codestream) blockCap() int {
-	return int(min(int64(cs.lim.MaxBlocksPerTile), 1<<16+256*int64(cs.inputLen)))
+	return int(min(int64(cs.lim.MaxBlocksPerTile), 1<<16+256*int64(cs.inputLen), max(cs.structLeft, 0)))
 }
 
 func ceilDiv(a, b int) int { return (a + b - 1) / b }
@@ -342,7 +342,9 @@ type bodyPart struct {
 	size int
 }
 
-func readPacketHeader(r *hdrBits, res *resolution, p int, layer int, style int, parts []bodyPart) ([]bodyPart, bool) {
+// iter is advanced by the code-blocks visited, which the header need not pay
+// for in bits when the tag trees already say nothing is new.
+func readPacketHeader(r *hdrBits, res *resolution, p int, layer int, style int, parts []bodyPart, iter *int64) ([]bodyPart, bool) {
 	parts = parts[:0]
 	if r.bit() == 0 {
 		return parts, !r.over
@@ -350,6 +352,7 @@ func readPacketHeader(r *hdrBits, res *resolution, p int, layer int, style int, 
 	prc := &res.prec[p]
 	for bi := range prc.bands {
 		pb := &prc.bands[bi]
+		*iter += int64(len(pb.blocks)) + 1
 		for k := range pb.blocks {
 			cb := &pb.blocks[k]
 			x, y := k%pb.ncx, k/pb.ncx
