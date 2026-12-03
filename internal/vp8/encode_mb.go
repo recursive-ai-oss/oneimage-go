@@ -510,7 +510,12 @@ func (e *encoder) tryI4(mx, my int, mb *encMB, bound float32) candidate {
 				}
 				sc[k], picked[k] = v, m
 			}
-			trials = picked[:]
+			// Modes far behind the best by this measure are not tried.
+			n := 1
+			for n < np && sc[n] <= sc[0]*i4Reach {
+				n++
+			}
+			trials = picked[:n]
 		}
 		for _, m := range trials {
 			predict4(m, yw, o, ybps)
@@ -551,6 +556,10 @@ func (e *encoder) tryI4(mx, my int, mb *encMB, bound float32) candidate {
 
 // i16Trials is how many whole-macroblock modes get the full trial below effort 5.
 const i16Trials = 1
+
+// i4Reach is how far behind the best ranked subblock mode another may be, as a
+// ratio of their rank scores, and still get a trial.
+const i4Reach = 2.0
 
 // i4Trials is how many subblock modes get the full trial below effort 5.
 const i4Trials = 3
