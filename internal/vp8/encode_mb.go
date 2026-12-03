@@ -239,7 +239,7 @@ func (e *encoder) encodeMB(mx, my int) {
 	// Luma: whole-macroblock modes, then (at higher effort) subblock modes.
 	best := e.tryI16(mx, my, mb)
 	if eff >= 2 {
-		c4 := e.tryI4(mx, my, mb)
+		c4 := e.tryI4(mx, my, mb, best.score)
 		if c4.score < best.score {
 			best = c4
 		}
@@ -392,9 +392,10 @@ func (e *encoder) tryI16(mx, my int, mb *encMB) candidate {
 	return best
 }
 
-// tryI4 evaluates subblock prediction: each of the 16 blocks takes its best
+// tryI4 evaluates subblock prediction (and gives up as soon as its score
+// reaches bound, the score of the candidate to beat): each of the 16 blocks takes its best
 // of ten modes given the reconstruction of the blocks before it.
-func (e *encoder) tryI4(mx, my int, mb *encMB) candidate {
+func (e *encoder) tryI4(mx, my int, mb *encMB, bound float32) candidate {
 	src, ss := e.srcY(mx, my)
 	q := e.q
 	var c candidate
@@ -479,6 +480,11 @@ func (e *encoder) tryI4(mx, my int, mb *encMB) candidate {
 			}
 		}
 		total += bestScore
+		if total >= bound {
+			// Scores only grow, so this candidate can no longer win.
+			c.score = 1e30
+			return c
+		}
 		c.bm[j] = bestMode
 		c.lv[j] = bestLv
 		c.ends[j] = uint8(bestEnd)
