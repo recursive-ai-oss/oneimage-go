@@ -1,170 +1,115 @@
-# 2026-12-03T08:45:52Z go version go1.26.8 linux/amd64 cpu: AMD Ryzen 9 7950X3D 16-Core Processor threads: 32
-# load before: 5.95 4.92 5.01
-# GOMAXPROCS=4 load: 5.95 4.92 5.01
+# 2026-12-03T14:28:04Z go version go1.26.8 linux/amd64 cpu: AMD Ryzen 9 7950X3D 16-Core Processor threads: 32
+# load before: 1.55 3.99 4.70
+# GOMAXPROCS=4 load: 1.55 3.99 4.70
 goos: linux
 goarch: amd64
 pkg: recursiveai.org/go/oneimage/bench
 cpu: AMD Ryzen 9 7950X3D 16-Core Processor          
-BenchmarkICCCMYK-4           	      12	  29546990 ns/op	 567.81 MB/s	12583994 B/op	      10 allocs/op
-BenchmarkICCCMYK-4           	      10	  31924593 ns/op	 525.53 MB/s	12583806 B/op	      10 allocs/op
-BenchmarkICCCMYK-4           	      12	  30972058 ns/op	 541.69 MB/s	12583810 B/op	      10 allocs/op
-BenchmarkICCCMYK-4           	      10	  33564145 ns/op	 499.86 MB/s	12583496 B/op	       9 allocs/op
-BenchmarkICCCMYK-4           	      12	  30726868 ns/op	 546.01 MB/s	12583636 B/op	       9 allocs/op
-BenchmarkMetafileRender-4    	      36	   9593846 ns/op	10547509 B/op	   37280 allocs/op
-BenchmarkMetafileRender-4    	      34	   9734281 ns/op	10530977 B/op	   37277 allocs/op
-BenchmarkMetafileRender-4    	      38	   9159842 ns/op	10531250 B/op	   37277 allocs/op
-BenchmarkMetafileRender-4    	      34	   9345984 ns/op	10530978 B/op	   37277 allocs/op
-BenchmarkMetafileRender-4    	      39	   9466825 ns/op	10530948 B/op	   37277 allocs/op
-BenchmarkWebPEncodeLossy/case=400x300/impl=oneimage-4         	      97	   3771097 ns/op	 127.28 MB/s	 1150998 B/op	     200 allocs/op
-BenchmarkWebPEncodeLossy/case=400x300/impl=oneimage-4         	     100	   3432357 ns/op	 139.85 MB/s	 1152436 B/op	     200 allocs/op
-BenchmarkWebPEncodeLossy/case=400x300/impl=oneimage-4         	     100	   3477828 ns/op	 138.02 MB/s	 1152451 B/op	     200 allocs/op
-BenchmarkWebPEncodeLossy/case=400x300/impl=oneimage-4         	     100	   3354150 ns/op	 143.11 MB/s	 1152437 B/op	     200 allocs/op
-BenchmarkWebPEncodeLossy/case=400x300/impl=oneimage-4         	     100	   3351127 ns/op	 143.24 MB/s	 1151430 B/op	     199 allocs/op
-BenchmarkWebPEncodeLossy/case=2000x1500/impl=oneimage-4       	       6	  64617418 ns/op	 185.71 MB/s	22744282 B/op	     315 allocs/op
-BenchmarkWebPEncodeLossy/case=2000x1500/impl=oneimage-4       	       5	  62087271 ns/op	 193.28 MB/s	22744286 B/op	     315 allocs/op
-BenchmarkWebPEncodeLossy/case=2000x1500/impl=oneimage-4       	       6	  63637932 ns/op	 188.57 MB/s	22744288 B/op	     315 allocs/op
-BenchmarkWebPEncodeLossy/case=2000x1500/impl=oneimage-4       	       5	  64834233 ns/op	 185.09 MB/s	22744283 B/op	     315 allocs/op
-BenchmarkWebPEncodeLossy/case=2000x1500/impl=oneimage-4       	       6	  64141885 ns/op	 187.09 MB/s	22744322 B/op	     315 allocs/op
+BenchmarkICCCMYK-4           	      26	  12357246 ns/op	1357.68 MB/s	12583964 B/op	      11 allocs/op
+BenchmarkICCCMYK-4           	      25	  12762815 ns/op	1314.54 MB/s	12583770 B/op	      10 allocs/op
+BenchmarkICCCMYK-4           	      26	  12642522 ns/op	1327.05 MB/s	12583616 B/op	      10 allocs/op
+BenchmarkICCCMYK-4           	      27	  12671179 ns/op	1324.05 MB/s	12583718 B/op	      10 allocs/op
+BenchmarkICCCMYK-4           	      28	  12442203 ns/op	1348.41 MB/s	12583672 B/op	      10 allocs/op
+BenchmarkMetafileRender-4    	      37	   8780191 ns/op	10370661 B/op	   33846 allocs/op
+BenchmarkMetafileRender-4    	      37	   8688516 ns/op	10392292 B/op	   33869 allocs/op
+BenchmarkMetafileRender-4    	      37	   9075554 ns/op	10450308 B/op	   33874 allocs/op
+BenchmarkMetafileRender-4    	      37	   8856068 ns/op	10423921 B/op	   33871 allocs/op
+BenchmarkMetafileRender-4    	      36	   8890631 ns/op	10420441 B/op	   33878 allocs/op
+BenchmarkWebPEncodeLossy/case=400x300/impl=oneimage-4         	     115	   3156544 ns/op	 152.07 MB/s	 1152479 B/op	     200 allocs/op
+BenchmarkWebPEncodeLossy/case=400x300/impl=oneimage-4         	     100	   3230964 ns/op	 148.56 MB/s	 1152435 B/op	     200 allocs/op
+BenchmarkWebPEncodeLossy/case=400x300/impl=oneimage-4         	     112	   3139815 ns/op	 152.88 MB/s	 1152436 B/op	     200 allocs/op
+BenchmarkWebPEncodeLossy/case=400x300/impl=oneimage-4         	     100	   3102842 ns/op	 154.70 MB/s	 1152490 B/op	     200 allocs/op
+BenchmarkWebPEncodeLossy/case=400x300/impl=oneimage-4         	     100	   3089736 ns/op	 155.35 MB/s	 1152438 B/op	     200 allocs/op
+BenchmarkWebPEncodeLossy/case=2000x1500/impl=oneimage-4       	       6	  60220277 ns/op	 199.27 MB/s	22744962 B/op	     316 allocs/op
+BenchmarkWebPEncodeLossy/case=2000x1500/impl=oneimage-4       	       6	  59493771 ns/op	 201.70 MB/s	22744285 B/op	     315 allocs/op
+BenchmarkWebPEncodeLossy/case=2000x1500/impl=oneimage-4       	       6	  58180299 ns/op	 206.26 MB/s	22744304 B/op	     315 allocs/op
+BenchmarkWebPEncodeLossy/case=2000x1500/impl=oneimage-4       	       6	  58561154 ns/op	 204.91 MB/s	22744301 B/op	     315 allocs/op
+BenchmarkWebPEncodeLossy/case=2000x1500/impl=oneimage-4       	       6	  58658238 ns/op	 204.57 MB/s	22744336 B/op	     315 allocs/op
 PASS
-ok  	recursiveai.org/go/oneimage/bench	7.728s
+ok  	recursiveai.org/go/oneimage/bench	7.334s
 goos: linux
 goarch: amd64
 pkg: recursiveai.org/go/oneimage/layers
 cpu: AMD Ryzen 9 7950X3D 16-Core Processor          
-BenchmarkLayerFlatten10-4   	       8	  54779455 ns/op	98685126 B/op	    8032 allocs/op
-BenchmarkLayerFlatten10-4   	       8	  52770496 ns/op	98684452 B/op	    8031 allocs/op
-BenchmarkLayerFlatten10-4   	       8	  52673029 ns/op	98684000 B/op	    8030 allocs/op
+BenchmarkLayerFlatten10-4   	       8	  53321944 ns/op	98684646 B/op	    8031 allocs/op
+BenchmarkLayerFlatten10-4   	       8	  53817296 ns/op	98684300 B/op	    8030 allocs/op
+BenchmarkLayerFlatten10-4   	       8	  52351490 ns/op	98684484 B/op	    8031 allocs/op
 PASS
-ok  	recursiveai.org/go/oneimage/layers	2.688s
-# GOMAXPROCS=8 load: 5.81 4.94 5.02
+ok  	recursiveai.org/go/oneimage/layers	2.667s
+# GOMAXPROCS=8 load: 2.50 4.09 4.72
 goos: linux
 goarch: amd64
 pkg: recursiveai.org/go/oneimage/bench
 cpu: AMD Ryzen 9 7950X3D 16-Core Processor          
-BenchmarkICCCMYK-8           	      16	  20539580 ns/op	 816.82 MB/s	12585762 B/op	      17 allocs/op
-BenchmarkICCCMYK-8           	      15	  21281291 ns/op	 788.36 MB/s	12584334 B/op	      14 allocs/op
-BenchmarkICCCMYK-8           	      15	  22559914 ns/op	 743.67 MB/s	12584457 B/op	      14 allocs/op
-BenchmarkICCCMYK-8           	      14	  22279595 ns/op	 753.03 MB/s	12585300 B/op	      16 allocs/op
-BenchmarkICCCMYK-8           	      16	  22478860 ns/op	 746.36 MB/s	12584389 B/op	      15 allocs/op
-BenchmarkMetafileRender-8    	      51	   6751401 ns/op	10532511 B/op	   37285 allocs/op
-BenchmarkMetafileRender-8    	      49	   6378762 ns/op	10584413 B/op	   37299 allocs/op
-BenchmarkMetafileRender-8    	      54	   6353212 ns/op	10543901 B/op	   37288 allocs/op
-BenchmarkMetafileRender-8    	      52	   6624599 ns/op	10539984 B/op	   37286 allocs/op
-BenchmarkMetafileRender-8    	      56	   6273581 ns/op	10532330 B/op	   37285 allocs/op
-BenchmarkWebPEncodeLossy/case=400x300/impl=oneimage-8         	     100	   3019417 ns/op	 158.97 MB/s	 1388820 B/op	     284 allocs/op
-BenchmarkWebPEncodeLossy/case=400x300/impl=oneimage-8         	     100	   3046381 ns/op	 157.56 MB/s	 1391454 B/op	     284 allocs/op
-BenchmarkWebPEncodeLossy/case=400x300/impl=oneimage-8         	     122	   2906361 ns/op	 165.15 MB/s	 1392745 B/op	     285 allocs/op
-BenchmarkWebPEncodeLossy/case=400x300/impl=oneimage-8         	     121	   2935088 ns/op	 163.54 MB/s	 1392858 B/op	     285 allocs/op
-BenchmarkWebPEncodeLossy/case=400x300/impl=oneimage-8         	     100	   3086974 ns/op	 155.49 MB/s	 1386603 B/op	     283 allocs/op
-BenchmarkWebPEncodeLossy/case=2000x1500/impl=oneimage-8       	       7	  49316970 ns/op	 243.32 MB/s	23800963 B/op	     420 allocs/op
-BenchmarkWebPEncodeLossy/case=2000x1500/impl=oneimage-8       	       8	  46986393 ns/op	 255.39 MB/s	23800982 B/op	     420 allocs/op
-BenchmarkWebPEncodeLossy/case=2000x1500/impl=oneimage-8       	       7	  43997709 ns/op	 272.74 MB/s	23800961 B/op	     420 allocs/op
-BenchmarkWebPEncodeLossy/case=2000x1500/impl=oneimage-8       	       6	  50065361 ns/op	 239.69 MB/s	23801021 B/op	     420 allocs/op
-BenchmarkWebPEncodeLossy/case=2000x1500/impl=oneimage-8       	       7	  46356935 ns/op	 258.86 MB/s	23800977 B/op	     420 allocs/op
+BenchmarkICCCMYK-8           	      50	   6913325 ns/op	2426.79 MB/s	12585234 B/op	      17 allocs/op
+BenchmarkICCCMYK-8           	      51	   7312880 ns/op	2294.20 MB/s	12584184 B/op	      15 allocs/op
+BenchmarkICCCMYK-8           	      46	   7246902 ns/op	2315.09 MB/s	12584448 B/op	      15 allocs/op
+BenchmarkICCCMYK-8           	      50	   7054282 ns/op	2378.30 MB/s	12583586 B/op	      14 allocs/op
+BenchmarkICCCMYK-8           	      45	   7099120 ns/op	2363.28 MB/s	12583589 B/op	      14 allocs/op
+BenchmarkMetafileRender-8    	      50	   6083991 ns/op	10386923 B/op	   33847 allocs/op
+BenchmarkMetafileRender-8    	      60	   5954174 ns/op	10460185 B/op	   33864 allocs/op
+BenchmarkMetafileRender-8    	      64	   5908562 ns/op	10344904 B/op	   33835 allocs/op
+BenchmarkMetafileRender-8    	      54	   5994903 ns/op	10365750 B/op	   33849 allocs/op
+BenchmarkMetafileRender-8    	      52	   6035564 ns/op	10396812 B/op	   33833 allocs/op
+BenchmarkWebPEncodeLossy/case=400x300/impl=oneimage-8         	     134	   2696061 ns/op	 178.04 MB/s	 1389393 B/op	     284 allocs/op
+BenchmarkWebPEncodeLossy/case=400x300/impl=oneimage-8         	     132	   2726404 ns/op	 176.06 MB/s	 1392857 B/op	     285 allocs/op
+BenchmarkWebPEncodeLossy/case=400x300/impl=oneimage-8         	     133	   2691978 ns/op	 178.31 MB/s	 1392856 B/op	     285 allocs/op
+BenchmarkWebPEncodeLossy/case=400x300/impl=oneimage-8         	     141	   2581704 ns/op	 185.92 MB/s	 1392720 B/op	     285 allocs/op
+BenchmarkWebPEncodeLossy/case=400x300/impl=oneimage-8         	     140	   2597152 ns/op	 184.82 MB/s	 1392135 B/op	     284 allocs/op
+BenchmarkWebPEncodeLossy/case=2000x1500/impl=oneimage-8       	       9	  40271425 ns/op	 297.98 MB/s	23800976 B/op	     420 allocs/op
+BenchmarkWebPEncodeLossy/case=2000x1500/impl=oneimage-8       	       9	  39434129 ns/op	 304.30 MB/s	23800962 B/op	     420 allocs/op
+BenchmarkWebPEncodeLossy/case=2000x1500/impl=oneimage-8       	       9	  37105341 ns/op	 323.40 MB/s	23800964 B/op	     420 allocs/op
+BenchmarkWebPEncodeLossy/case=2000x1500/impl=oneimage-8       	       8	  40803809 ns/op	 294.09 MB/s	23800990 B/op	     420 allocs/op
+BenchmarkWebPEncodeLossy/case=2000x1500/impl=oneimage-8       	       8	  38697098 ns/op	 310.10 MB/s	23788550 B/op	     419 allocs/op
 PASS
-ok  	recursiveai.org/go/oneimage/bench	7.294s
+ok  	recursiveai.org/go/oneimage/bench	7.456s
 goos: linux
 goarch: amd64
 pkg: recursiveai.org/go/oneimage/layers
 cpu: AMD Ryzen 9 7950X3D 16-Core Processor          
-BenchmarkLayerFlatten10-8   	       8	  31859342 ns/op	98981608 B/op	    8051 allocs/op
-BenchmarkLayerFlatten10-8   	       8	  36387972 ns/op	98980792 B/op	    8049 allocs/op
-BenchmarkLayerFlatten10-8   	       8	  39271724 ns/op	98981040 B/op	    8049 allocs/op
+BenchmarkLayerFlatten10-8   	       8	  31134494 ns/op	98981742 B/op	    8051 allocs/op
+BenchmarkLayerFlatten10-8   	       8	  34612312 ns/op	98980948 B/op	    8049 allocs/op
+BenchmarkLayerFlatten10-8   	       8	  36866687 ns/op	98980284 B/op	    8048 allocs/op
 PASS
-ok  	recursiveai.org/go/oneimage/layers	2.256s
-# GOMAXPROCS=16 load: 6.08 5.02 5.04
-goos: linux
-goarch: amd64
-pkg: recursiveai.org/go/oneimage/bench
-cpu: AMD Ryzen 9 7950X3D 16-Core Processor          
-BenchmarkICCCMYK-16            	      19	  17821322 ns/op	 941.41 MB/s	12585637 B/op	      17 allocs/op
-BenchmarkICCCMYK-16            	      18	  18033337 ns/op	 930.34 MB/s	12584837 B/op	      15 allocs/op
-BenchmarkICCCMYK-16            	      19	  18510797 ns/op	 906.35 MB/s	12584653 B/op	      15 allocs/op
-BenchmarkICCCMYK-16            	      21	  19548173 ns/op	 858.25 MB/s	12584056 B/op	      14 allocs/op
-BenchmarkICCCMYK-16            	      19	  18108998 ns/op	 926.46 MB/s	12584966 B/op	      15 allocs/op
-BenchmarkMetafileRender-16     	      66	   5917872 ns/op	10750933 B/op	   37380 allocs/op
-BenchmarkMetafileRender-16     	      57	   6043417 ns/op	10642052 B/op	   37348 allocs/op
-BenchmarkMetafileRender-16     	      52	   5775251 ns/op	10677790 B/op	   37356 allocs/op
-BenchmarkMetafileRender-16     	      61	   5791033 ns/op	10700927 B/op	   37361 allocs/op
-BenchmarkMetafileRender-16     	      60	   5898744 ns/op	10686410 B/op	   37356 allocs/op
-BenchmarkWebPEncodeLossy/case=400x300/impl=oneimage-16         	     124	   2923490 ns/op	 164.19 MB/s	 1784078 B/op	     421 allocs/op
-BenchmarkWebPEncodeLossy/case=400x300/impl=oneimage-16         	     121	   2979590 ns/op	 161.10 MB/s	 1783559 B/op	     421 allocs/op
-BenchmarkWebPEncodeLossy/case=400x300/impl=oneimage-16         	     100	   3027242 ns/op	 158.56 MB/s	 1788343 B/op	     422 allocs/op
-BenchmarkWebPEncodeLossy/case=400x300/impl=oneimage-16         	     123	   2887273 ns/op	 166.25 MB/s	 1779109 B/op	     420 allocs/op
-BenchmarkWebPEncodeLossy/case=400x300/impl=oneimage-16         	     100	   3004073 ns/op	 159.78 MB/s	 1773816 B/op	     419 allocs/op
-BenchmarkWebPEncodeLossy/case=2000x1500/impl=oneimage-16       	       9	  35876586 ns/op	 334.48 MB/s	25720416 B/op	     622 allocs/op
-BenchmarkWebPEncodeLossy/case=2000x1500/impl=oneimage-16       	      10	  35576405 ns/op	 337.30 MB/s	25714888 B/op	     622 allocs/op
-BenchmarkWebPEncodeLossy/case=2000x1500/impl=oneimage-16       	       9	  36551453 ns/op	 328.30 MB/s	25665227 B/op	     620 allocs/op
-BenchmarkWebPEncodeLossy/case=2000x1500/impl=oneimage-16       	       9	  36272321 ns/op	 330.83 MB/s	25687298 B/op	     620 allocs/op
-BenchmarkWebPEncodeLossy/case=2000x1500/impl=oneimage-16       	       9	  34296615 ns/op	 349.89 MB/s	25852845 B/op	     627 allocs/op
-PASS
-ok  	recursiveai.org/go/oneimage/bench	7.480s
-goos: linux
-goarch: amd64
-pkg: recursiveai.org/go/oneimage/layers
-cpu: AMD Ryzen 9 7950X3D 16-Core Processor          
-BenchmarkLayerFlatten10-16    	       8	  29344787 ns/op	99576775 B/op	    8092 allocs/op
-BenchmarkLayerFlatten10-16    	       8	  33840295 ns/op	99572048 B/op	    8083 allocs/op
-BenchmarkLayerFlatten10-16    	       8	  32414523 ns/op	99572102 B/op	    8082 allocs/op
-PASS
-ok  	recursiveai.org/go/oneimage/layers	2.167s
-# C# degree 4 load: 7.47 5.35 5.15
+ok  	recursiveai.org/go/oneimage/layers	2.224s
+# C# degree 4 load: 2.78 4.10 4.71
 Checking the state of installed workloads...
 ----------------
 # degree 4, 32 logical cores, .NET 10.0.14
-webp-lossy-400x300	4.74 ms	4426 bytes
-webp-lossy-2000x1500	76.97 ms	103974 bytes
-icc-cmyk	35.92 ms	Rgba32 { R = 57, G = 47, B = 40, A = 255 }
-metafile	9.62 ms	drawn 712402
-layers10	77.22 ms	Rgba32 { R = 93, G = 88, B = 174, A = 255 }
+webp-lossy-400x300	3.43 ms	4426 bytes
+webp-lossy-2000x1500	72.06 ms	103974 bytes
+icc-cmyk	34.52 ms	Rgba32 { R = 57, G = 47, B = 40, A = 255 }
+metafile	9.05 ms	drawn 712402
+layers10	74.63 ms	Rgba32 { R = 93, G = 88, B = 174, A = 255 }
+# degree 4, 32 logical cores, .NET 10.0.14
+webp-lossy-400x300	3.39 ms	4426 bytes
+webp-lossy-2000x1500	72.33 ms	103974 bytes
+icc-cmyk	34.17 ms	Rgba32 { R = 57, G = 47, B = 40, A = 255 }
+metafile	8.99 ms	drawn 712402
+layers10	74.30 ms	Rgba32 { R = 93, G = 88, B = 174, A = 255 }
 # degree 4, 32 logical cores, .NET 10.0.14
 webp-lossy-400x300	3.70 ms	4426 bytes
-webp-lossy-2000x1500	76.12 ms	103974 bytes
-icc-cmyk	35.45 ms	Rgba32 { R = 57, G = 47, B = 40, A = 255 }
-metafile	9.44 ms	drawn 712402
-layers10	77.52 ms	Rgba32 { R = 93, G = 88, B = 174, A = 255 }
-# degree 4, 32 logical cores, .NET 10.0.14
-webp-lossy-400x300	3.54 ms	4426 bytes
-webp-lossy-2000x1500	76.86 ms	103974 bytes
-icc-cmyk	36.26 ms	Rgba32 { R = 57, G = 47, B = 40, A = 255 }
-metafile	9.62 ms	drawn 712402
-layers10	77.08 ms	Rgba32 { R = 93, G = 88, B = 174, A = 255 }
-# C# degree 8 load: 6.11 5.25 5.12
+webp-lossy-2000x1500	73.01 ms	103974 bytes
+icc-cmyk	34.13 ms	Rgba32 { R = 57, G = 47, B = 40, A = 255 }
+metafile	8.90 ms	drawn 712402
+layers10	74.84 ms	Rgba32 { R = 93, G = 88, B = 174, A = 255 }
+# C# degree 8 load: 2.87 3.93 4.63
 # degree 8, 32 logical cores, .NET 10.0.14
-webp-lossy-400x300	3.39 ms	4426 bytes
-webp-lossy-2000x1500	52.76 ms	103974 bytes
-icc-cmyk	19.35 ms	Rgba32 { R = 57, G = 47, B = 40, A = 255 }
-metafile	7.24 ms	drawn 712402
-layers10	41.77 ms	Rgba32 { R = 93, G = 88, B = 174, A = 255 }
+webp-lossy-400x300	4.76 ms	4426 bytes
+webp-lossy-2000x1500	52.43 ms	103974 bytes
+icc-cmyk	17.87 ms	Rgba32 { R = 57, G = 47, B = 40, A = 255 }
+metafile	6.02 ms	drawn 712402
+layers10	40.85 ms	Rgba32 { R = 93, G = 88, B = 174, A = 255 }
 # degree 8, 32 logical cores, .NET 10.0.14
-webp-lossy-400x300	5.05 ms	4426 bytes
-webp-lossy-2000x1500	60.32 ms	103974 bytes
-icc-cmyk	18.95 ms	Rgba32 { R = 57, G = 47, B = 40, A = 255 }
-metafile	6.91 ms	drawn 712402
-layers10	42.17 ms	Rgba32 { R = 93, G = 88, B = 174, A = 255 }
+webp-lossy-400x300	4.62 ms	4426 bytes
+webp-lossy-2000x1500	49.10 ms	103974 bytes
+icc-cmyk	17.81 ms	Rgba32 { R = 57, G = 47, B = 40, A = 255 }
+metafile	6.95 ms	drawn 712402
+layers10	40.48 ms	Rgba32 { R = 93, G = 88, B = 174, A = 255 }
 # degree 8, 32 logical cores, .NET 10.0.14
-webp-lossy-400x300	3.80 ms	4426 bytes
-webp-lossy-2000x1500	54.62 ms	103974 bytes
-icc-cmyk	18.87 ms	Rgba32 { R = 57, G = 47, B = 40, A = 255 }
-metafile	6.87 ms	drawn 712402
-layers10	41.96 ms	Rgba32 { R = 93, G = 88, B = 174, A = 255 }
-# C# degree 16 load: 7.69 5.72 5.28
-# degree 16, 32 logical cores, .NET 10.0.14
-webp-lossy-400x300	3.40 ms	4426 bytes
-webp-lossy-2000x1500	45.45 ms	103974 bytes
-icc-cmyk	16.24 ms	Rgba32 { R = 57, G = 47, B = 40, A = 255 }
-metafile	6.17 ms	drawn 712402
-layers10	32.79 ms	Rgba32 { R = 93, G = 88, B = 174, A = 255 }
-# degree 16, 32 logical cores, .NET 10.0.14
-webp-lossy-400x300	5.34 ms	4426 bytes
-webp-lossy-2000x1500	45.62 ms	103974 bytes
-icc-cmyk	15.81 ms	Rgba32 { R = 57, G = 47, B = 40, A = 255 }
-metafile	6.21 ms	drawn 712402
-layers10	32.32 ms	Rgba32 { R = 93, G = 88, B = 174, A = 255 }
-# degree 16, 32 logical cores, .NET 10.0.14
-webp-lossy-400x300	4.92 ms	4426 bytes
-webp-lossy-2000x1500	45.82 ms	103974 bytes
-icc-cmyk	15.71 ms	Rgba32 { R = 57, G = 47, B = 40, A = 255 }
-metafile	6.24 ms	drawn 712402
-layers10	33.33 ms	Rgba32 { R = 93, G = 88, B = 174, A = 255 }
-# load after: 7.35 5.83 5.33
+webp-lossy-400x300	4.88 ms	4426 bytes
+webp-lossy-2000x1500	48.83 ms	103974 bytes
+icc-cmyk	17.70 ms	Rgba32 { R = 57, G = 47, B = 40, A = 255 }
+metafile	7.11 ms	drawn 712402
+layers10	41.12 ms	Rgba32 { R = 93, G = 88, B = 174, A = 255 }
+# load after: 4.23 4.17 4.68
