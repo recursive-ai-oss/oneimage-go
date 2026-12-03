@@ -21,7 +21,7 @@ func cieFill(t *testing.T, space, colour string) [4]uint8 {
 	return px(render1(t, doc), 4, 4)
 }
 
-func near(a, b [4]uint8, tol int) bool {
+func cieNear(a, b [4]uint8, tol int) bool {
 	for i := range a {
 		if d := int(a[i]) - int(b[i]); d > tol || d < -tol {
 			return false
@@ -33,28 +33,28 @@ func near(a, b [4]uint8, tol int) bool {
 func TestCalGrayIsConvertedThroughXYZ(t *testing.T) {
 	// Gamma 1: half the white's luminance is sRGB 188, not 128.
 	got := cieFill(t, "[/CalGray << /WhitePoint "+cieD65+" /Gamma 1 >>]", "0.5")
-	if !near(got, [4]uint8{188, 188, 188, 255}, 2) {
+	if !cieNear(got, [4]uint8{188, 188, 188, 255}, 2) {
 		t.Errorf("got %v", got)
 	}
 }
 
 func TestCalRGBIsConvertedThroughXYZ(t *testing.T) {
 	space := "[/CalRGB << /WhitePoint " + cieD65 + " /Gamma [1 1 1] " + cieSRGB + " >>]"
-	if got := cieFill(t, space, "0.5 0.5 0.5"); !near(got, [4]uint8{188, 188, 188, 255}, 2) {
+	if got := cieFill(t, space, "0.5 0.5 0.5"); !cieNear(got, [4]uint8{188, 188, 188, 255}, 2) {
 		t.Errorf("grey: got %v", got)
 	}
-	if got := cieFill(t, space, "0.2 0.6 0.9"); !near(got, [4]uint8{124, 203, 243, 255}, 2) {
+	if got := cieFill(t, space, "0.2 0.6 0.9"); !cieNear(got, [4]uint8{124, 203, 243, 255}, 2) {
 		t.Errorf("colour: got %v", got)
 	}
 }
 
 func TestLabWhitePointIsAdaptedToD50(t *testing.T) {
 	got := cieFill(t, "[/Lab << /WhitePoint "+cieD65+" >>]", "30 40 -70")
-	if !near(got, [4]uint8{28, 53, 183, 255}, 2) {
+	if !cieNear(got, [4]uint8{28, 53, 183, 255}, 2) {
 		t.Errorf("D65: got %v", got)
 	}
 	got = cieFill(t, "[/Lab << /WhitePoint [0.9642 1 0.8249] >>]", "30 40 -70")
-	if !near(got, [4]uint8{68, 47, 183, 255}, 2) {
+	if !cieNear(got, [4]uint8{68, 47, 183, 255}, 2) {
 		t.Errorf("D50: got %v", got)
 	}
 }
@@ -62,7 +62,7 @@ func TestLabWhitePointIsAdaptedToD50(t *testing.T) {
 func TestLabRangeClampsAB(t *testing.T) {
 	space := "[/Lab << /WhitePoint " + cieD65 + " /Range [-50 50 -50 50] >>]"
 	want := [4]uint8{238, 102, 58, 255}
-	if got := cieFill(t, space, "60 120 120"); !near(got, want, 2) {
+	if got := cieFill(t, space, "60 120 120"); !cieNear(got, want, 2) {
 		t.Errorf("clamped: got %v, want %v", got, want)
 	}
 }
@@ -79,19 +79,19 @@ func cieImage(t *testing.T, space string, samples []byte) [4]uint8 {
 func TestCIEImageSamples(t *testing.T) {
 	// Lab samples map onto L 0..100 and the range: (153, 255, 0) is (60, 50, -50).
 	labSpace := "[/Lab << /WhitePoint " + cieD65 + " /Range [-50 50 -50 50] >>]"
-	if got := cieImage(t, labSpace, []byte{153, 255, 0}); !near(got, [4]uint8{186, 113, 233, 255}, 2) {
+	if got := cieImage(t, labSpace, []byte{153, 255, 0}); !cieNear(got, [4]uint8{186, 113, 233, 255}, 2) {
 		t.Errorf("Lab: got %v", got)
 	}
 	calRGB := "[/CalRGB << /WhitePoint " + cieD65 + " /Gamma [1 1 1] " + cieSRGB + " >>]"
 	// 0.2, 0.6, 0.9 as 8-bit samples.
-	if got := cieImage(t, calRGB, []byte{51, 153, 230}); !near(got, [4]uint8{124, 203, 243, 255}, 2) {
+	if got := cieImage(t, calRGB, []byte{51, 153, 230}); !cieNear(got, [4]uint8{124, 203, 243, 255}, 2) {
 		t.Errorf("CalRGB: got %v", got)
 	}
 	calGray := "[/CalGray << /WhitePoint " + cieD65 + " /Gamma 1 >>]"
 	var db docBuilder
 	im := db.stream("/Type /XObject /Subtype /Image /Width 1 /Height 1 /ColorSpace "+calGray+" /BitsPerComponent 8", []byte{128})
 	db.page("[0 0 8 8]", "8 0 0 8 0 0 cm /Im Do", fmt.Sprintf("/XObject << /Im %d 0 R >>", im), "")
-	if got := px(render1(t, db.bytes()), 4, 4); !near(got, [4]uint8{188, 188, 188, 255}, 2) {
+	if got := px(render1(t, db.bytes()), 4, 4); !cieNear(got, [4]uint8{188, 188, 188, 255}, 2) {
 		t.Errorf("CalGray: got %v", got)
 	}
 }
@@ -99,7 +99,7 @@ func TestCIEImageSamples(t *testing.T) {
 // A file that leaves the parameters out gets the defaults of the standard:
 // the neutral D50 white, so a Lab mid-grey is the sRGB grey 119.
 func TestLabDefaults(t *testing.T) {
-	if got := cieFill(t, "[/Lab << /WhitePoint [0.9642 1 0.8249] >>]", "50 0 0"); !near(got, [4]uint8{119, 119, 119, 255}, 2) {
+	if got := cieFill(t, "[/Lab << /WhitePoint [0.9642 1 0.8249] >>]", "50 0 0"); !cieNear(got, [4]uint8{119, 119, 119, 255}, 2) {
 		t.Errorf("got %v", got)
 	}
 }
