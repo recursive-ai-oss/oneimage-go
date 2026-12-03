@@ -8,7 +8,7 @@ import (
 )
 
 // layerBenchDoc builds a document of n full-size 50% layers over a w by h
-// canvas, each filled with a different flat colour.
+// canvas, each filled with noise.
 func layerBenchDoc(tb testing.TB, w, h, n int) (*Document, []*PixelLayer) {
 	tb.Helper()
 	d, err := NewDocument(w, h, DocumentOptions{})
@@ -21,10 +21,14 @@ func layerBenchDoc(tb testing.TB, w, h, n int) (*Document, []*PixelLayer) {
 		if err != nil {
 			tb.Fatal(err)
 		}
-		c := color.NRGBA{uint8(40 * i), uint8(255 - 20*i), uint8(90 + 7*i), 255}
+		// Opaque noise: a different colour in every pixel, so no tile is uniform.
 		px := l.Pixels().Pix8
+		x := uint32(2463534242 + i*7919)
 		for j := 0; j < len(px); j += 4 {
-			px[j], px[j+1], px[j+2], px[j+3] = c.R, c.G, c.B, c.A
+			x ^= x << 13
+			x ^= x >> 17
+			x ^= x << 5
+			px[j], px[j+1], px[j+2], px[j+3] = uint8(x), uint8(x>>8), uint8(x>>16), 255
 		}
 		l.SetOpacity(0.5)
 		if err := d.Root().Add(l); err != nil {
@@ -35,7 +39,7 @@ func layerBenchDoc(tb testing.TB, w, h, n int) (*Document, []*PixelLayer) {
 	return d, layers
 }
 
-// BenchmarkLayerFlatten10 flattens ten 24 MP layers with every tile
+// BenchmarkLayerFlatten10 flattens ten 24 MP noise layers with every tile
 // recomputed (the cache is off).
 func BenchmarkLayerFlatten10(b *testing.B) {
 	d, _ := layerBenchDoc(b, 6000, 4000, 10)

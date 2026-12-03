@@ -196,7 +196,7 @@ func (sn *DocumentSnapshot) RenderRegionContext(ctx context.Context, r image.Rec
 			tiles = append(tiles, [2]int{tx, ty})
 		}
 	}
-	workers := min(workersFor(sn.doc.opts.Parallelism), 8, len(tiles))
+	workers := min(workersFor(sn.doc.opts.Parallelism), len(tiles))
 	var next int64 = -1
 	var firstErr atomic.Value
 	var wg sync.WaitGroup
@@ -206,16 +206,23 @@ func (sn *DocumentSnapshot) RenderRegionContext(ctx context.Context, r image.Rec
 			defer wg.Done()
 			c := &lctx{sn: sn}
 			for {
-				i := int(atomic.AddInt64(&next, 1))
-				if i >= len(tiles) || firstErr.Load() != nil {
-					return
+				// A worker takes a few neighbouring tiles at a time: they read
+				// the same rows of every layer, so the pages stay mapped.
+				i0 := int(atomic.AddInt64(&next, layerGrab)) - layerGrab + 1
+				for i := i0; i < min(i0+layerGrab, len(tiles)); i++ {
+					if firstErr.Load() != nil {
+						return
+					}
+					if err := ctx.Err(); err != nil {
+						firstErr.CompareAndSwap(nil, err)
+						return
+					}
+					if err := c.tile(tiles[i][0], tiles[i][1], r, out); err != nil {
+						firstErr.CompareAndSwap(nil, err)
+						return
+					}
 				}
-				if err := ctx.Err(); err != nil {
-					firstErr.CompareAndSwap(nil, err)
-					return
-				}
-				if err := c.tile(tiles[i][0], tiles[i][1], r, out); err != nil {
-					firstErr.CompareAndSwap(nil, err)
+				if i0 >= len(tiles) {
 					return
 				}
 			}
@@ -323,6 +330,12 @@ func (c *layerTileCache) put(e *layerCached) {
 
 // ---------------------------------------------------------------- tiles
 
+// layersNoFast8 turns the byte tile path off; tests compare the two paths.
+var layersNoFast8 bool
+
+// layerGrab is how many neighbouring tiles a render goroutine takes at once.
+const layerGrab = 4
+
 // lctx is the working state of one render goroutine.
 type lctx struct {
 	sn   *DocumentSnapshot
@@ -332,6 +345,9 @@ type lctx struct {
 	inv  float32
 	pool [][]float32
 	cbuf []float32 // reused by content: valid until the next call
+	l8   l8state
+	buf8 []uint8
+	fast int8 // 0 unknown, 1 byte path, -1 float path
 	err  error
 }
 
@@ -378,6 +394,28 @@ func (c *lctx) tile(tx, ty int, r image.Rectangle, out *oneimage.Pixmap) error {
 	changed := d.tileRev[key]
 	d.mu.RUnlock()
 	e := d.cache.get(key, sn.rev, changed)
+	if c.fast == 0 {
+		c.fast = -1
+		if !layersNoFast8 && c.fast8Eligible() {
+			c.fast = 1
+		}
+	}
+	if e == nil && d.cache.budget < 0 && c.fast > 0 {
+		if n := tr.Dx() * tr.Dy() * 4; cap(c.buf8) < n {
+			c.buf8 = make([]uint8, n)
+		}
+		if c.computeTile8(tr, c.buf8) {
+			atomic.AddInt64(&d.stats.TilesComputed, 1)
+			ov := tr.Intersect(r)
+			for y := ov.Min.Y; y < ov.Max.Y; y++ {
+				so := ((y-tr.Min.Y)*tr.Dx() + (ov.Min.X - tr.Min.X)) * 4
+				do := (y-r.Min.Y)*out.Stride + (ov.Min.X-r.Min.X)*4
+				copy(out.Pix8[do:do+ov.Dx()*4], c.buf8[so:so+ov.Dx()*4])
+			}
+			return nil
+		}
+		c.fast = -1
+	}
 	if e == nil && d.cache.budget < 0 {
 		// Nothing is kept, so the tile goes straight to the output.
 		s, err := c.computeSurf(tr)
@@ -482,6 +520,13 @@ func (c *lctx) storeSurf(s *surf, tr, r image.Rectangle, out *oneimage.Pixmap) {
 // result in the sample type of the document.
 func (c *lctx) compute(tr image.Rectangle, key int) (*layerCached, error) {
 	sn := c.sn
+	if c.fast > 0 {
+		buf := make([]uint8, tr.Dx()*tr.Dy()*4)
+		if c.computeTile8(tr, buf) {
+			return &layerCached{key: key, rev: sn.rev, px8: buf}, nil
+		}
+		c.fast = -1
+	}
 	s, err := c.computeSurf(tr)
 	if err != nil {
 		return nil, err
@@ -988,20 +1033,40 @@ func blendRowU8Doc8(dst []float32, src []uint8, cov []float32, op float32) {
 	// Flat areas repeat the same source and backdrop alpha, so the factors
 	// that come from the two alphas are kept from the pixel before.
 	var lsa, lab, ia, ao, k, qao float32 = -1, -1, 0, 0, 0, 0
+	// A pixel is a function of its source bytes, its coverage and the
+	// backdrop it lands on, so a repeat of the previous triple repeats the
+	// previous result (flat fills, large uniform areas).
+	var mSrc [4]uint8
+	var mCov float32
+	var mIn, mOut [4]float32
+	haveMemo := false
 	for i := 0; i < len(src)/4; i++ {
 		sb := src[4*i : 4*i+4 : 4*i+4]
+		dp := dst[4*i : 4*i+4 : 4*i+4]
+		var cv float32
+		if cov != nil {
+			cv = cov[i]
+		}
+		if haveMemo && [4]uint8(sb) == mSrc && cv == mCov && dp[0] == mIn[0] && dp[1] == mIn[1] && dp[2] == mIn[2] && dp[3] == mIn[3] {
+			*(*[4]float32)(dp) = mOut
+			continue
+		}
+		mSrc, mCov, mIn = [4]uint8(sb), cv, [4]float32(dp)
+		haveMemo = true
+		mOut = mIn
 		sa := float32(sb[3]) * (1.0 / 255)
 		if cov != nil {
 			sa = layerQ8(sa * cov[i])
 		}
 		if sa <= 0 {
+			mOut = [4]float32(dp)
 			continue
 		}
 		sa *= op
 		if sa <= 0 {
+			mOut = [4]float32(dp)
 			continue
 		}
-		dp := dst[4*i : 4*i+4 : 4*i+4]
 		if sa != lsa || dp[3] != lab {
 			lsa, lab = sa, dp[3]
 			ia = lab * (1 - sa)
@@ -1014,6 +1079,7 @@ func blendRowU8Doc8(dst []float32, src []uint8, cov []float32, op float32) {
 		}
 		if ao <= 0 {
 			dp[0], dp[1], dp[2], dp[3] = 0, 0, 0, 0
+			mOut = [4]float32(dp)
 			continue
 		}
 		if ao == 1 {
@@ -1021,11 +1087,13 @@ func blendRowU8Doc8(dst []float32, src []uint8, cov []float32, op float32) {
 			dp[1] = layerQ8(float32(sb[1])*(1.0/255)*sa + dp[1]*ia)
 			dp[2] = layerQ8(float32(sb[2])*(1.0/255)*sa + dp[2]*ia)
 			dp[3] = 1
+			mOut = [4]float32(dp)
 			continue
 		}
 		dp[0] = layerQ8((float32(sb[0])*(1.0/255)*sa + dp[0]*ia) * k)
 		dp[1] = layerQ8((float32(sb[1])*(1.0/255)*sa + dp[1]*ia) * k)
 		dp[2] = layerQ8((float32(sb[2])*(1.0/255)*sa + dp[2]*ia) * k)
 		dp[3] = qao
+		mOut = [4]float32(dp)
 	}
 }

@@ -31,6 +31,11 @@ func main() {
 	for name, img := range pngs {
 		write(filepath.Join(*dir, name+".png"), func(f *os.File) error { return png.Encode(f, img) })
 	}
+	for _, sz := range [][2]int{{400, 300}, {2000, 1500}} {
+		img := corpus.Photo(sz[0], sz[1], 31)
+		write(filepath.Join(*dir, fmt.Sprintf("photo%d.png", sz[0])), func(f *os.File) error { return png.Encode(f, img) })
+	}
+	write(filepath.Join(*dir, "drawing.emf"), func(f *os.File) error { _, err := f.Write(corpus.EMFDrawing(2000)); return err })
 	write(filepath.Join(*dir, "photo3mp.jpg"), func(f *os.File) error {
 		return jpeg.Encode(f, corpus.Photo(2048, 1536, 1), &jpeg.Options{Quality: 90})
 	})
