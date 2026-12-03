@@ -12,7 +12,8 @@
 // oneimage's rasteriser: fills and strokes with every line parameter, dashes
 // and both fill rules, path clips, images (decoded samples, stencil masks,
 // colour-key and soft masks, the Interpolate flag), and colours in Gray,
-// RGB, CMYK, Lab and ICC-based spaces through oneimage's colour engine.
+// RGB, CMYK, ICC-based and the CIE-based spaces (CalGray, CalRGB, Lab) through
+// oneimage's colour engine.
 // JPEG, JPEG 2000 and JBIG2 images are decoded by this library's own
 // decoders and handed to the reader per document, so the codec switches
 // ([WithJPX], [WithJBIG2]) never reach another document or the reader's
@@ -54,8 +55,11 @@
 //
 // Gray and RGB are used as they are. CMYK goes through the library's generic
 // CMYK profile, ICC-based spaces through their own profile, with relative
-// colorimetric intent and no black point compensation, and Lab through the
-// D50 Lab space. An ICC profile that cannot serve its colour space falls
+// colorimetric intent and no black point compensation. CalGray, CalRGB and Lab
+// follow the formulas of ISO 32000-2 8.6.5.2 to 8.6.5.4 (Lab ranges included),
+// and their white point is adapted to the D50 of the profile connection space
+// with the Bradford matrix of ICC.1 Annex E, the adaptation used for ICC
+// colorants; the black point is not used. An ICC profile that cannot serve its colour space falls
 // back to the device space with the same number of components. Pages are
 // 8-bit RGBA with straight alpha.
 package pdf

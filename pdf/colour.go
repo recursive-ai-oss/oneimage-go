@@ -11,11 +11,11 @@ import (
 )
 
 // colourCache turns the final colour spaces of the interpreter into sRGB.
-// Gray and RGB (and the calibrated spaces, whose parameters the interpreter
-// does not hand over) are used as they are; CMYK goes through the library's
-// generic CMYK profile, ICC-based spaces through their own profile and Lab
-// through the D50 Lab space, all by the colour engine with relative colorimetric
-// intent and no black point compensation. A cache is
+// Gray and RGB are used as they are; CMYK goes through the library's generic
+// CMYK profile, ICC-based spaces through their own profile, and the CIE-based
+// spaces (CalGray, CalRGB, Lab) through the formulas of the standard and the
+// D50 Lab space (colour_cie.go), all by the colour engine with relative
+// colorimetric intent and no black point compensation. A cache is
 // shared by the pages of one document and safe for concurrent use.
 type colourCache struct {
 	mu    sync.Mutex
@@ -28,6 +28,7 @@ type colourCache struct {
 type colourKey struct {
 	kind  device.Space
 	prof  *device.ICCProfile
+	cie   device.CIE // the parameters of a CIE-based space, zero for the others
 	comps [4]float64
 }
 
@@ -118,15 +119,18 @@ func clamp01(v float64) float64 {
 func (cc *colourCache) rgb(c device.Color) [3]float32 {
 	k := c.Space.Kind
 	switch k {
-	case device.Gray, device.CalGray:
+	case device.Gray:
 		g := float32(clamp01(c.Comps[0]))
 		return [3]float32{g, g, g}
-	case device.RGB, device.CalRGB:
+	case device.RGB:
 		return [3]float32{float32(clamp01(c.Comps[0])), float32(clamp01(c.Comps[1])), float32(clamp01(c.Comps[2]))}
 	case device.PatternSpace:
 		return [3]float32{}
 	}
 	key := colourKey{kind: k, prof: c.Space.Profile, comps: c.Comps}
+	if isCIE(k) {
+		key.cie = cieParams(c.Space)
+	}
 	cc.mu.Lock()
 	defer cc.mu.Unlock()
 	if v, ok := cc.solid[key]; ok {
@@ -146,8 +150,9 @@ func (cc *colourCache) convertColour(c device.Color) [3]float32 {
 	switch c.Space.Kind {
 	case device.CMYK:
 		return convertOne(cc.cmykEntry(), c.Comps[:4], 4)
-	case device.Lab:
-		return convertOne(cc.labEntry(), c.Comps[:3], 3)
+	case device.CalGray, device.CalRGB, device.Lab:
+		lab := newCIESpace(c.Space).lab([3]float64{c.Comps[0], c.Comps[1], c.Comps[2]})
+		return convertOne(cc.labEntry(), lab[:], 3)
 	case device.ICC:
 		n := c.Space.NumComps()
 		if e := cc.profileEntry(c.Space.Profile); e != nil {
@@ -211,15 +216,17 @@ func (cc *colourCache) samplesToRGB(sp device.ColorSpace, samples []byte, w, h i
 	n := w * h
 	out := make([]uint8, 3*n)
 	switch sp.Kind {
-	case device.Gray, device.CalGray:
+	case device.Gray:
 		for i := 0; i < n && i < len(samples); i++ {
 			g := samples[i]
 			out[3*i], out[3*i+1], out[3*i+2] = g, g, g
 		}
 		return out
-	case device.RGB, device.CalRGB:
+	case device.RGB:
 		copy(out, samples)
 		return out
+	case device.CalGray, device.CalRGB, device.Lab:
+		return cc.cieSamples(sp, samples, w, h)
 	}
 	cc.mu.Lock()
 	var e *iccEntry
@@ -227,8 +234,6 @@ func (cc *colourCache) samplesToRGB(sp device.ColorSpace, samples []byte, w, h i
 	switch sp.Kind {
 	case device.CMYK:
 		e, nc = cc.cmykEntry(), 4
-	case device.Lab:
-		e, nc = cc.labEntry(), 3
 	case device.ICC:
 		e = cc.profileEntry(sp.Profile)
 	}
@@ -252,22 +257,11 @@ func (cc *colourCache) samplesToRGB(sp device.ColorSpace, samples []byte, w, h i
 		pf = oneimage.Gray8
 	case oneimage.CMYK:
 		pf = oneimage.CMYK8
-	case oneimage.Lab:
-		pf = oneimage.LabF32
 	default:
 		pf = oneimage.RGB8
 	}
 	pm := oneimage.NewPixmap(image.Rect(0, 0, w, h), pf)
-	if pf.Sample == oneimage.Float32 {
-		// Lab samples are 8-bit: L over 0..100, a and b over -128..127 (8.6.5.4 default range).
-		for i := 0; i < n; i++ {
-			pm.PixF[3*i] = float32(samples[3*i]) * (100.0 / 255)
-			pm.PixF[3*i+1] = float32(samples[3*i+1]) - 128
-			pm.PixF[3*i+2] = float32(samples[3*i+2]) - 128
-		}
-	} else {
-		copy(pm.Pix8, samples[:n*nc])
-	}
+	copy(pm.Pix8, samples[:n*nc])
 	conv, err := e.xf.Convert(pm)
 	if err != nil {
 		return out
@@ -294,4 +288,39 @@ func (d *pageDevice) paintFor(c device.Color, alpha float64, st *device.State) *
 	rgb := d.colours.rgb(c)
 	p.cs = [4]float32{rgb[0], rgb[1], rgb[2], 0}
 	return p
+}
+
+// cieParams is the parameters of a CIE-based space as a comparable value.
+func cieParams(sp device.ColorSpace) device.CIE {
+	if sp.CIE != nil {
+		return *sp.CIE
+	}
+	return device.DefaultCIE()
+}
+
+// cieSamples converts the 8-bit samples of an image in a CIE-based space.
+func (cc *colourCache) cieSamples(sp device.ColorSpace, samples []byte, w, h int) []uint8 {
+	n := w * h
+	out := make([]uint8, 3*n)
+	nc := sp.NumComps()
+	if len(samples) < n*nc {
+		return out
+	}
+	cc.mu.Lock()
+	e := cc.labEntry()
+	cc.mu.Unlock()
+	pm := oneimage.NewPixmap(image.Rect(0, 0, w, h), oneimage.LabF32)
+	newCIESpace(sp).labSamples(pm.PixF, samples, n)
+	conv, err := e.xf.Convert(pm)
+	if err != nil {
+		return out
+	}
+	if conv.PixF == nil {
+		copy(out, conv.Pix8)
+		return out
+	}
+	for i := 0; i < 3*n; i++ {
+		out[i] = uint8(clamp01(float64(conv.PixF[i]))*255 + 0.5)
+	}
+	return out
 }
