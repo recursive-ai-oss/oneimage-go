@@ -108,11 +108,20 @@ func (d *pageDevice) ShowText(run *device.GlyphRun, st *device.State) {
 	if len(user.Verbs) == 0 || d.err != nil {
 		return
 	}
+	// Plain colours wait in the painting queue like the path operators' shapes.
+	if fillPaint != nil && d.batchable(fillPaint) {
+		d.queueShape(shapeJob{g: user, m: ctm, rule: raster.NonZero}, fillPaint)
+		fillPaint = nil
+	}
 	if fillPaint != nil {
 		fl, err := shape.FillFlat(user, ctm, flatTolerance, d.w, d.h, &d.sc)
 		if err == nil {
 			d.fillFlat(&fl, raster.NonZero, fillPaint)
 		}
+	}
+	if strokePaint != nil && d.batchable(strokePaint) {
+		d.queueShape(shapeJob{g: user, m: ctm, rule: raster.NonZero, stroke: true, style: style}, strokePaint)
+		strokePaint = nil
 	}
 	if strokePaint != nil {
 		// The line width is in user space, so the stroke is taken there.
