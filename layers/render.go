@@ -1053,7 +1053,6 @@ func blendRowU8Doc8(dst []float32, src []uint8, cov []float32, op float32) {
 		}
 		mSrc, mCov, mIn = [4]uint8(sb), cv, [4]float32(dp)
 		haveMemo = true
-		mOut = mIn
 		sa := float32(sb[3]) * (1.0 / 255)
 		if cov != nil {
 			sa = layerQ8(sa * cov[i])

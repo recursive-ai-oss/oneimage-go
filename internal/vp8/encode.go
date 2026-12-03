@@ -170,7 +170,6 @@ type encoder struct {
 	mbs        []encMB
 	aboveModes [][4]uint8
 	leftModes  [4]uint8
-	filters    []mbFilter
 }
 
 // Encode compresses src as one key frame and returns the VP8 chunk payload.
