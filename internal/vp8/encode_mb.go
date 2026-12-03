@@ -379,6 +379,25 @@ func (e *encoder) tryI16(mx, my int, mb *encMB) candidate {
 		modes = modes[:2]
 	}
 	q := e.q
+	if e.opt.Effort >= 2 && e.opt.Effort < 5 {
+		// Rank the modes by the Hadamard cost of their residual and give the
+		// best i16Trials the full trial.
+		var cost [4]int
+		for i, m := range modes {
+			predictBlock(e.yw[:], ybps, 16, m, mx > 0, my > 0)
+			for j := 0; j < 16; j++ {
+				o := (j>>2*4+1)*ybps + (j&3)*4 + 1
+				cost[i] += satd4(src[(j>>2)*4*ss+(j&3)*4:], ss, e.yw[o:], ybps)
+			}
+		}
+		for i := 1; i < 4; i++ { // insertion sort, stable on ties
+			for k := i; k > 0 && cost[k-1] > cost[k]; k-- {
+				cost[k-1], cost[k] = cost[k], cost[k-1]
+				modes[k-1], modes[k] = modes[k], modes[k-1]
+			}
+		}
+		modes = modes[:i16Trials]
+	}
 	for _, m := range modes {
 		predictBlock(e.yw[:], ybps, 16, m, mx > 0, my > 0)
 		var c candidate
@@ -530,6 +549,9 @@ func (e *encoder) tryI4(mx, my int, mb *encMB, bound float32) candidate {
 	c.score = total
 	return c
 }
+
+// i16Trials is how many whole-macroblock modes get the full trial below effort 5.
+const i16Trials = 1
 
 // i4Trials is how many subblock modes get the full trial below effort 5.
 const i4Trials = 3
