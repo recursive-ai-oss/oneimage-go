@@ -109,7 +109,7 @@ type pageDevice struct {
 	// jobs are the fills and strokes waiting to be painted (device_batch.go).
 	jobs      []shapeJob
 	jobPoints int
-	flushing  bool
+	pending   chan error // the batch being painted, if any
 	workers   []*batchWorker
 
 	// textPaths caches glyph outlines converted to engine paths (device_text.go).

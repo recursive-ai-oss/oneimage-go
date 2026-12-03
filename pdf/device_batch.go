@@ -90,32 +90,61 @@ func (d *pageDevice) queueShape(j shapeJob, p *paint) {
 	d.jobs = append(d.jobs, j)
 	d.jobPoints += len(j.g.Pts)
 	if len(d.jobs) >= batchMaxJobs || d.jobPoints >= batchMaxPoints {
-		d.flushShapes()
+		d.startShapes()
 	}
 }
 
 func batchWorkerCount() int { return max(1, min(runtime.GOMAXPROCS(0), batchMaxWorkers)) }
 
-// flushShapes paints the queued shapes. Everything that reads or writes the
-// surface calls it first.
-func (d *pageDevice) flushShapes() {
-	if len(d.jobs) == 0 || d.flushing {
+// startShapes hands the queued shapes to goroutines that paint them while the
+// interpreter goes on, after the previous batch is done (the shapes of one
+// batch come after those of the batches before it).
+func (d *pageDevice) startShapes() {
+	d.waitShapes()
+	if len(d.jobs) == 0 {
 		return
 	}
-	d.flushing = true
-	defer func() { d.flushing = false }()
 	jobs := d.jobs
 	d.jobs, d.jobPoints = nil, 0
-	for len(jobs) > 0 && d.err == nil {
-		jobs = jobs[d.batchWave(jobs):]
+	done := make(chan error, 1)
+	d.pending = done
+	go func() { done <- d.paintQueued(jobs) }()
+}
+
+// waitShapes waits for the batch under way and records its error.
+func (d *pageDevice) waitShapes() {
+	if d.pending == nil {
+		return
 	}
-	clear(jobs)
-	d.jobs = jobs[:0]
+	err := <-d.pending
+	d.pending = nil
+	if err != nil {
+		d.fail(err)
+	}
+}
+
+// flushShapes paints the queued shapes and returns when every one is on the
+// surface. Everything that reads or writes the surface calls it first.
+func (d *pageDevice) flushShapes() {
+	d.startShapes()
+	d.waitShapes()
+}
+
+// paintQueued paints jobs wave by wave and returns the first limit error.
+func (d *pageDevice) paintQueued(jobs []shapeJob) error {
+	for len(jobs) > 0 {
+		n, err := d.batchWave(jobs)
+		if err != nil {
+			return err
+		}
+		jobs = jobs[n:]
+	}
+	return nil
 }
 
 // batchWave prepares and paints a first part of jobs, and returns how many it
 // took (at least one).
-func (d *pageDevice) batchWave(jobs []shapeJob) int {
+func (d *pageDevice) batchWave(jobs []shapeJob) (int, error) {
 	nw := min(batchWorkerCount(), len(jobs))
 	for len(d.workers) < nw {
 		d.workers = append(d.workers, &batchWorker{})
@@ -173,10 +202,9 @@ func (d *pageDevice) batchWave(jobs []shapeJob) int {
 		}
 	}
 	if stop >= 0 {
-		d.fail(jobs[stop].err)
-		return len(jobs)
+		return len(jobs), jobs[stop].err
 	}
-	return k
+	return k, nil
 }
 
 // prepareShape builds the rasteriser of j.
