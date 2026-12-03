@@ -25,7 +25,7 @@ func BenchmarkBMPDecode(b *testing.B) {
 		b.Fatal(err)
 	}
 	mustSame(b, "bmp", oneDecode(b, data), ref, 0, 0)
-	b.Run("impl=x/image", func(b *testing.B) {
+	b.Run("impl=ximage", func(b *testing.B) {
 		b.SetBytes(int64(len(data)))
 		b.ReportAllocs()
 		for b.Loop() {
@@ -53,7 +53,7 @@ func BenchmarkBMPEncode(b *testing.B) {
 		b.Fatal(err)
 	}
 	mustSame(b, "bmp encode", src, back, 0, 0)
-	b.Run("impl=x/image", func(b *testing.B) {
+	b.Run("impl=ximage", func(b *testing.B) {
 		b.SetBytes(int64(len(out)))
 		b.ReportAllocs()
 		var buf bytes.Buffer
@@ -94,7 +94,7 @@ func BenchmarkTIFFDecode(b *testing.B) {
 			b.Fatalf("%s: %v", c.name, err)
 		}
 		mustSame(b, c.name, oneDecode(b, data), ref, 0, 0)
-		b.Run("comp="+c.name+"/impl=x/image", func(b *testing.B) {
+		b.Run("comp="+c.name+"/impl=ximage", func(b *testing.B) {
 			b.SetBytes(2048 * 1536 * 4)
 			b.ReportAllocs()
 			for b.Loop() {
@@ -133,7 +133,7 @@ func BenchmarkTIFFEncode(b *testing.B) {
 		}
 		mustSame(b, c.name, src, back, 0, 0)
 		if c.x >= 0 {
-			b.Run("comp="+c.name+"/impl=x/image", func(b *testing.B) {
+			b.Run("comp="+c.name+"/impl=ximage", func(b *testing.B) {
 				b.SetBytes(2048 * 1536 * 4)
 				b.ReportAllocs()
 				var buf bytes.Buffer
@@ -181,7 +181,7 @@ func BenchmarkWebPDecode(b *testing.B) {
 			b.Fatalf("%s: %v", c.name, err)
 		}
 		mustSame(b, c.name, oneDecode(b, data), ref, c.tol[0], c.tol[1])
-		b.Run("img="+c.name+"/impl=x/image", func(b *testing.B) {
+		b.Run("img="+c.name+"/impl=ximage", func(b *testing.B) {
 			b.SetBytes(int64(ref.Bounds().Dx() * ref.Bounds().Dy() * 4))
 			b.ReportAllocs()
 			for b.Loop() {
