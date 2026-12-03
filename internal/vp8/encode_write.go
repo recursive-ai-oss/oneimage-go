@@ -331,6 +331,7 @@ func (se *stripEval) eval(e *encoder, level, my int) int64 {
 			la := (y - my*mbRows + mbRows) * as
 			ra := a[la : la+w]
 			rb := b[y*bs : y*bs+w]
+			rb = rb[:len(ra)]
 			var rs int
 			for x := range ra {
 				d := int(ra[x]) - int(rb[x])
