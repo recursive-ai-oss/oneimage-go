@@ -282,14 +282,20 @@ func (cs *codestream) decodeComponents(o *Options, reduce int, region Rect) ([]*
 			}
 		}
 	}
+	cs.initBudgets()
 	damaged := cs.damaged
 	for _, idx := range cs.order {
 		ti := cs.tiles[idx]
-		td, err := cs.newTileDecoder(idx, ti, reduce, strict)
+		// A tile outside the region is skipped before its structure is laid out.
+		var skip func(*tileDecoder) bool
+		if region.set() {
+			skip = func(td *tileDecoder) bool { return !td.touches(region, reduce, minDx, minDy) }
+		}
+		td, err := cs.newTileDecoderIf(idx, ti, reduce, strict, skip)
 		if err != nil {
 			return nil, nil, false, err
 		}
-		if region.set() && !td.touches(region, reduce, minDx, minDy) {
+		if td == nil {
 			continue
 		}
 		reserve()
