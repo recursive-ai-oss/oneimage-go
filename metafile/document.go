@@ -116,7 +116,19 @@ func (l Limits) resolved() Limits {
 	return l
 }
 
-// Option configures [Parse], [Read] and [Identify].
+// Option configures reading and rendering. One type serves both, and a call
+// uses the options it has a use for and ignores the rest:
+//
+//   - [Parse], [ParseContext], [Read] and [ReadContext] read [WithLimits],
+//     [WithEmbeddedEMF] and [WithMeasureText];
+//   - [Identify] reads [WithLimits] only;
+//   - [Document.Render] and [Document.RenderContext] read [WithRenderSize],
+//     [WithAntialiasing], [WithBackground], [WithFonts],
+//     [WithFontSubstitutions] and [WithDefaultFamily];
+//   - [EMFFormat] and [WMFFormat] keep every option, reading at decode time
+//     what Parse and Render would.
+//
+// Each option's own doc names the calls that read it.
 type Option func(*optionSet)
 
 type readConfig struct {
@@ -156,18 +168,20 @@ func (c ctxReader) Read(p []byte) (int, error) {
 }
 
 // WithLimits sets the limits; a zero field keeps its default and a negative
-// field switches the bound off (see [Limits]). Read by Parse, Read and Identify.
+// field switches the bound off (see [Limits]). Read by Parse, Read, Identify
+// and the registered formats.
 func WithLimits(l Limits) Option { return func(c *optionSet) { c.limits = l } }
 
 // WithEmbeddedEMF chooses whether a WMF that carries an enhanced metafile in
 // its escape records is read through that EMF (the default, true) or through
-// its own records (false).
+// its own records (false). Read by Parse, Read and the registered formats;
+// Identify reports the header of the file as it is.
 func WithEmbeddedEMF(prefer bool) Option { return func(c *optionSet) { c.noEmbedded = !prefer } }
 
 // WithMeasureText supplies text widths, in logical units, for records that
 // carry none. It is needed for text alignment and the update-current-position
 // mode; without it such text is placed by an estimate of half the font height
-// per character.
+// per character. Read by Parse, Read and the registered formats.
 func WithMeasureText(f func(font FontSpec, text string) float64) Option {
 	return func(c *optionSet) { c.measure = f }
 }

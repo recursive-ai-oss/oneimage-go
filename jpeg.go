@@ -171,7 +171,7 @@ type jpegDecoder struct{}
 func (jpegDecoder) Capabilities() Capabilities { return CapRegion | CapScale }
 
 func (jpegDecoder) Identify(data []byte, lim Limits) (Info, error) {
-	d := newJPEGDec(data, lim.Resolved(), nil)
+	d := newJPEGDec(data, lim.Resolved(), 1, nil)
 	if err := d.parseHeader(); err != nil {
 		return Info{}, err
 	}
@@ -189,7 +189,7 @@ func (jpegDecoder) Identify(data []byte, lim Limits) (Info, error) {
 }
 
 func (jpegDecoder) Decode(data []byte, req *DecodeRequest) (*Image, error) {
-	d := newJPEGDec(data, req.Limits.Resolved(), req)
+	d := newJPEGDec(data, req.Limits.Resolved(), req.Parallelism, req)
 	pm, err := d.decode()
 	if err != nil {
 		return nil, err

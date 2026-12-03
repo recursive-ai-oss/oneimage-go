@@ -2,7 +2,11 @@ package metafile
 
 import (
 	"errors"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"image/color"
+	"io/fs"
 	"math"
 	"os"
 	"runtime"
@@ -168,4 +172,65 @@ func loadFuzzSeed(t *testing.T, path string) []byte {
 		t.Fatal(err)
 	}
 	return []byte(s)
+}
+
+// A zero side follows the picture's aspect ratio; both zero is the natural
+// size; neither is a limit error.
+func TestWithRenderSizeZeroSide(t *testing.T) {
+	doc, err := Parse(testEMF(40, 20))
+	if err != nil {
+		t.Fatal(err)
+	}
+	nat, err := doc.Render()
+	if err != nil {
+		t.Fatal(err)
+	}
+	nw, nh := nat.Bounds().Dx(), nat.Bounds().Dy()
+	for _, c := range []struct{ w, h, ew, eh int }{{0, 0, nw, nh}, {2 * nw, 0, 2 * nw, 2 * nh}, {0, nh, nw, nh}, {5, 7, 5, 7}} {
+		pm, err := doc.Render(WithRenderSize(c.w, c.h))
+		if err != nil {
+			t.Fatalf("WithRenderSize(%d, %d): %v", c.w, c.h, err)
+		}
+		if b := pm.Bounds(); b.Dx() != c.ew || b.Dy() != c.eh {
+			t.Errorf("WithRenderSize(%d, %d) = %dx%d, want %dx%d", c.w, c.h, b.Dx(), b.Dy(), c.ew, c.eh)
+		}
+	}
+	img, err := oneimage.DecodeBytes(testEMF(40, 20), oneimage.WithRenderSize(2*nw, 0))
+	if err != nil || img.Bounds().Dx() != 2*nw {
+		t.Errorf("registered format: %v", err)
+	}
+	if _, err := doc.Render(WithRenderSize(-1, 4)); !errors.Is(err, oneimage.ErrOperation) {
+		t.Errorf("negative side: %v, want ErrOperation", err)
+	}
+}
+
+// Every option names the calls that read it, since one Option type serves
+// reading and rendering and a call ignores what it has no use for.
+func TestOptionDocsNameTheirReaders(t *testing.T) {
+	fset := token.NewFileSet()
+	pkgs, err := parser.ParseDir(fset, ".", func(fi fs.FileInfo) bool { return !strings.HasSuffix(fi.Name(), "_test.go") }, parser.ParseComments)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := 0
+	for _, pkg := range pkgs {
+		for _, f := range pkg.Files {
+			for _, d := range f.Decls {
+				fd, ok := d.(*ast.FuncDecl)
+				if !ok || fd.Recv != nil || !strings.HasPrefix(fd.Name.Name, "With") || fd.Type.Results == nil || len(fd.Type.Results.List) != 1 {
+					continue
+				}
+				if id, ok := fd.Type.Results.List[0].Type.(*ast.Ident); !ok || id.Name != "Option" {
+					continue
+				}
+				n++
+				if fd.Doc == nil || !strings.Contains(strings.Join(strings.Fields(fd.Doc.Text()), " "), "Read by ") {
+					t.Errorf("%s: the doc comment does not say which calls read it (\"Read by ...\")", fd.Name.Name)
+				}
+			}
+		}
+	}
+	if n < 8 {
+		t.Errorf("found only %d options", n)
+	}
 }

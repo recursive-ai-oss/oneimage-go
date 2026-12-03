@@ -94,6 +94,7 @@ type tiffFile struct {
 	be   bool
 	big  bool
 	lim  Limits
+	par  int // goroutine cap of the call
 }
 
 type tiffIFD struct {
@@ -108,11 +109,11 @@ func (f *tiffFile) u32(b []byte) uint64 {
 
 // parseTIFFHeader checks the header and returns the file and the offset of
 // the first directory.
-func parseTIFFHeader(data []byte, lim Limits) (*tiffFile, uint64, error) {
+func parseTIFFHeader(data []byte, lim Limits, par int) (*tiffFile, uint64, error) {
 	if len(data) < 8 {
 		return nil, 0, tiffFormatErr("file shorter than the header")
 	}
-	f := &tiffFile{data: data, lim: lim}
+	f := &tiffFile{data: data, lim: lim, par: par}
 	switch {
 	case data[0] == 'I' && data[1] == 'I':
 		f.bo = binary.LittleEndian

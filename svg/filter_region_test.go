@@ -2,7 +2,11 @@ package svg
 
 import (
 	"bytes"
+	"context"
+	"fmt"
+	"image"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -62,5 +66,61 @@ func TestRenderTwiceCountsBudgetsAfresh(t *testing.T) {
 		if _, err := d.Render(64, 64); err == nil {
 			t.Fatalf("render %d: no limit error", i)
 		}
+	}
+}
+
+// A render that splits into several bands counts its text characters and
+// image bytes once, like a one-band render of the same document.
+func TestBudgetsAreOnePerRenderAcrossBands(t *testing.T) {
+	top := strings.Repeat("a", 60)
+	img := `<image x="0" y="%d" width="10" height="10" href="data:image/png;base64,` + strings.Repeat("QUFB", 100) + `"/>`
+	mk := func(w, h int) string {
+		return `<svg xmlns="http://www.w3.org/2000/svg" width="` + strconv.Itoa(w) + `" height="` + strconv.Itoa(h) + `" viewBox="0 0 100 200" font-size="10">` +
+			`<text x="0" y="20">` + top + `</text><text x="0" y="190">` + top + `</text>` +
+			fmt.Sprintf(img, 0) + fmt.Sprintf(img, 190) + `</svg>`
+	}
+	// Two bands: 4096 x 8192 is 32 Mpx and a band is at most 4 Mpx.
+	for _, c := range []struct {
+		name string
+		lim  Limits
+		fail bool
+	}{
+		{"text over", Limits{MaxTextCharacters: 100}, true},
+		{"text fits", Limits{MaxTextCharacters: 120}, false},
+		{"images over", Limits{MaxTotalImageBytes: 500}, true},
+		{"images fit", Limits{MaxTotalImageBytes: 600}, false},
+	} {
+		small, err := Parse([]byte(mk(100, 200)), WithLimits(c.lim))
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, errSmall := small.Render(100, 200)
+		big, err := Parse([]byte(mk(100, 200)), WithLimits(c.lim))
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, errBig := big.RenderRegion(4096, 8192, image.Rect(0, 0, 4096, 8192))
+		if (errSmall != nil) != c.fail || (errBig != nil) != c.fail {
+			t.Errorf("%s: one band: %v, several bands: %v; want failure %v", c.name, errSmall, errBig, c.fail)
+		}
+	}
+	// The totals a render counts are the same however many bands it has.
+	unlimited := Limits{MaxTextCharacters: 1 << 20}
+	one, err := Parse([]byte(mk(100, 200)), WithLimits(unlimited))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, b1, err := one.renderRegion(context.Background(), 100, 200, image.Rect(0, 0, 100, 200), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	many, _ := Parse([]byte(mk(100, 200)), WithLimits(unlimited))
+	_, b2, err := many.renderRegion(context.Background(), 4096, 8192, image.Rect(0, 0, 4096, 8192), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b1.textChars.Load() != 120 || b2.textChars.Load() != 120 || b1.imageBytes.Load() != 600 || b2.imageBytes.Load() != 600 {
+		t.Errorf("totals differ: one band %d chars %d bytes, several bands %d chars %d bytes; want 120 and 600",
+			b1.textChars.Load(), b1.imageBytes.Load(), b2.textChars.Load(), b2.imageBytes.Load())
 	}
 }

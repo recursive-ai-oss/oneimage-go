@@ -86,7 +86,7 @@ func (d *jpegDec) scanRestartParallel(sc *jpegScan, mcuW, mcuH int, single bool)
 		return false
 	}
 	var failed atomic.Bool
-	parallelRows(d.lim.workers(), n, int64(total)*64, func(lo, hi int) {
+	parallelRows(d.par, n, int64(total)*64, func(lo, hi int) {
 		w := jpegRestartWorker{d: d, sc: sc}
 		for i := lo; i < hi && !failed.Load(); i++ {
 			if !w.interval(i, n, starts[i], ends[i], mcuW, total, single) {

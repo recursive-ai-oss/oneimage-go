@@ -35,14 +35,7 @@ type Limits struct {
 	// pixel limit alone would let a 2^28-pixel RGBA frame take a gigabyte.
 	// Default 512 MiB.
 	MaxFrameBytes int64
-
-	// par is the goroutine cap of the call these limits belong to, set by the
-	// core from the call's [WithParallelism]; 0 means the process default.
-	par int
 }
-
-// workers is the goroutine count a decoder may use.
-func (l Limits) workers() int { return workersFor(l.par) }
 
 // Hard caps that apply even to [UnrestrictedLimits], so sizes always fit the
 // int arithmetic the library uses.

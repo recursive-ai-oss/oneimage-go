@@ -407,6 +407,7 @@ func (f *webpFile) details() *WebPInfo {
 
 func (webpDecoder) Decode(data []byte, req *DecodeRequest) (*Image, error) {
 	lim := req.Limits.Resolved()
+	par := workersFor(req.Parallelism)
 	f, err := parseWebP(data, lim)
 	if err != nil {
 		return nil, err
@@ -420,7 +421,7 @@ func (webpDecoder) Decode(data []byte, req *DecodeRequest) (*Image, error) {
 	img := &Image{Format: webpName, Details: f.details()}
 	img.Metadata = Metadata{ICC: f.icc, Exif: f.exif, XMP: f.xmp}
 	if !f.animated {
-		pm, err := decodeWebPFrame(&f.frames[0], lim)
+		pm, err := decodeWebPFrame(&f.frames[0], lim, par)
 		if err != nil {
 			return nil, err
 		}
@@ -437,7 +438,7 @@ func (webpDecoder) Decode(data []byte, req *DecodeRequest) (*Image, error) {
 		if err := lim.CheckFrame(webpName, fr.w, fr.h); err != nil {
 			return nil, err
 		}
-		pm, err := decodeWebPFrame(fr, lim)
+		pm, err := decodeWebPFrame(fr, lim, par)
 		if err != nil {
 			return nil, err
 		}
@@ -506,7 +507,7 @@ func webpCompose(c, fr *Pixmap, f *webpFrame) {
 
 // decodeWebPFrame decodes one VP8 or VP8L image (with its ALPH chunk) to RGB
 // or, when it has transparency, NRGBA.
-func decodeWebPFrame(fr *webpFrame, lim Limits) (*Pixmap, error) {
+func decodeWebPFrame(fr *webpFrame, lim Limits, par int) (*Pixmap, error) {
 	if err := lim.CheckFrame(webpName, fr.w, fr.h); err != nil {
 		return nil, err
 	}
@@ -520,7 +521,7 @@ func decodeWebPFrame(fr *webpFrame, lim Limits) (*Pixmap, error) {
 		if c := lim.MaxFrameBytes / 4; c < budget {
 			budget, capped = c, true
 		}
-		_, pix, err := vp8l.Decode(fr.data, budget, lim.workers())
+		_, pix, err := vp8l.Decode(fr.data, budget, par)
 		if err != nil {
 			return nil, webpFrameErr(err, capped, fr, lim)
 		}
@@ -546,7 +547,7 @@ func decodeWebPFrame(fr *webpFrame, lim Limits) (*Pixmap, error) {
 	}
 	// The planes take 1.5 bytes a pixel and the RGB output three, so planes of
 	// half the frame-byte limit hold the output within it; alpha adds a fourth.
-	frame, err := vp8.Decode(fr.data, lim.workers(), lim.MaxFrameBytes/2)
+	frame, err := vp8.Decode(fr.data, par, lim.MaxFrameBytes/2)
 	if err != nil {
 		return nil, webpFrameErr(err, true, fr, lim)
 	}
@@ -562,7 +563,7 @@ func decodeWebPFrame(fr *webpFrame, lim Limits) (*Pixmap, error) {
 		frame.ToRGB(pm.Pix8, pm.Stride, 3)
 		return pm, nil
 	}
-	alpha, err := decodeAlphaPlane(fr.alph, fr.w, fr.h, lim)
+	alpha, err := decodeAlphaPlane(fr.alph, fr.w, fr.h, lim, par)
 	if err != nil {
 		return nil, err
 	}
@@ -576,7 +577,7 @@ func decodeWebPFrame(fr *webpFrame, lim Limits) (*Pixmap, error) {
 
 // decodeAlphaPlane decodes an ALPH chunk (RFC 9649 section 2.7.1.2) into a
 // w*h plane of alpha values.
-func decodeAlphaPlane(p []byte, w, h int, lim Limits) ([]byte, error) {
+func decodeAlphaPlane(p []byte, w, h int, lim Limits, par int) ([]byte, error) {
 	if len(p) < 1 {
 		return nil, webpErr("empty ALPH chunk")
 	}
@@ -590,7 +591,7 @@ func decodeAlphaPlane(p []byte, w, h int, lim Limits) ([]byte, error) {
 		plane = append([]byte(nil), p[1:1+w*h]...)
 	case 1:
 		var err error
-		plane, err = vp8l.DecodeAlpha(p[1:], w, h, min(webpBudget(len(p), lim), lim.MaxFrameBytes/4), lim.workers())
+		plane, err = vp8l.DecodeAlpha(p[1:], w, h, min(webpBudget(len(p), lim), lim.MaxFrameBytes/4), par)
 		if err != nil {
 			return nil, wrapWebP(err)
 		}

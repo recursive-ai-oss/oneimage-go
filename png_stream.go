@@ -32,7 +32,7 @@ func (pngDecoder) DecodeRows(data []byte, req *DecodeRequest, frame, rows int, y
 		}
 		region = r
 	}
-	w := &pngWork{f: f, lim: lim}
+	w := &pngWork{f: f, lim: lim, par: workersFor(req.Parallelism)}
 	return true, w.pngStreamRows(h, region, rows, yield)
 }
 

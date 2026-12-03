@@ -7,6 +7,7 @@ import (
 	"unicode/utf8"
 
 	"recursiveai.org/go/onefont"
+	"recursiveai.org/go/oneimage"
 )
 
 // style is what a run of text looks like at one face: size, scale, shift.
@@ -132,7 +133,7 @@ func finite(vs ...float64) bool {
 
 func (o *Options) validate(text string) error {
 	if o == nil || o.Font == nil {
-		return fmt.Errorf("text: Options.Font is required")
+		return fmt.Errorf("%w: text: a font is required", oneimage.ErrOperation)
 	}
 	if len(text) > MaxTextBytes {
 		return fmt.Errorf("%w: text of %d bytes", ErrLimit, len(text))

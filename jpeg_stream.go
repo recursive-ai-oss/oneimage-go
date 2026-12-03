@@ -22,7 +22,7 @@ func (jpegDecoder) DecodeRows(data []byte, req *DecodeRequest, frame, rows int, 
 	if frame != 0 || rows < 1 || req.ScaleDenominator > 1 {
 		return false, nil
 	}
-	d := newJPEGDec(data, req.Limits.Resolved(), nil)
+	d := newJPEGDec(data, req.Limits.Resolved(), req.Parallelism, nil)
 	if d.parseHeader() != nil || !d.haveFrame || d.prog || d.arith || d.prec != 8 {
 		return false, nil
 	}

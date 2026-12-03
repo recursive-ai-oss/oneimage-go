@@ -95,9 +95,9 @@ func (d decoder) Decode(data []byte, req *oneimage.DecodeRequest) (*oneimage.Ima
 	if err != nil {
 		return nil, err
 	}
-	w, h := doc.PixelSize()
-	if req.RenderSize.X > 0 && req.RenderSize.Y > 0 {
-		w, h = req.RenderSize.X, req.RenderSize.Y
+	w, h, err := doc.renderSize(req.RenderSize.X, req.RenderSize.Y)
+	if err != nil {
+		return nil, err
 	}
 	region := image.Rect(0, 0, w, h)
 	if !req.Region.Empty() {

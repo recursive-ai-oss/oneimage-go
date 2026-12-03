@@ -81,11 +81,11 @@ func TestParseFontAndDrawString(t *testing.T) {
 }
 
 func TestStyleAndAlignmentNames(t *testing.T) {
-	if text.StyleBoldItalic.String() != "bold-italic" || text.AlignLineCenter.String() != "center" {
+	if text.StyleBoldItalic.String() != "bold-italic" || text.LineCenter.String() != "center" {
 		t.Fatal("names changed")
 	}
 	var a text.Alignment
-	if err := a.UnmarshalText([]byte("END")); err != nil || a != text.AlignEnd {
+	if err := a.UnmarshalText([]byte("END")); err != nil || a != text.LineEnd {
 		t.Fatalf("%v %v", a, err)
 	}
 }
@@ -115,4 +115,19 @@ func ExampleDrawString() {
 	}
 	fmt.Println(n > 0)
 	// Output: true
+}
+
+// A call without a font fails with a message about the font, in the
+// ErrOperation category, whichever entry point the caller used.
+func TestMissingFontError(t *testing.T) {
+	dst := oneimage.NewPixmap(image.Rect(0, 0, 8, 8), oneimage.NRGBA8)
+	for name, err := range map[string]error{
+		"DrawString": text.DrawString(dst, "a", nil, 0, 0, color.Black),
+		"Draw":       text.Draw(dst, "a", nil, nil, nil),
+		"Measure":    func() error { _, e := text.Measure("a", &text.Options{}); return e }(),
+	} {
+		if !errors.Is(err, oneimage.ErrOperation) || strings.Contains(err.Error(), "Options") {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
 }

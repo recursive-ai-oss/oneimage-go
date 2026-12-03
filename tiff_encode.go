@@ -678,7 +678,7 @@ func (e *tiffWriter) exifTags(exif []byte) []tiffTag {
 	if len(exif) < 8 {
 		return nil
 	}
-	f, first, err := parseTIFFHeader(exif, DefaultLimits().Resolved())
+	f, first, err := parseTIFFHeader(exif, DefaultLimits().Resolved(), 1)
 	if err != nil || f.big {
 		return nil
 	}

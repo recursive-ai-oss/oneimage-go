@@ -72,6 +72,7 @@ func NewFormat(opts ...ReadOption) oneimage.Format {
 		Sniff:      sniff,
 		Decoder:    Decoder{Limits: cfg.lim, KeepMatte: cfg.keepMatte},
 		Encoder:    encoder{},
+		NewOptions: func() any { return new(EncodeOptions) },
 	}
 }
 

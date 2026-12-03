@@ -72,10 +72,11 @@ func (m ColorMode) String() string {
 // Compression is how channel data is stored. The zero value is
 // [CompressionDefault], so an options value that does not mention compression
 // stores channels run-length encoded, as Photoshop does by default.
-type Compression int
+type Compression uint8
 
-// The compression methods. The values are the library's own; the codes of the
-// file format (0 to 3) are written by the encoder.
+// The compression methods. The numbers are the library's own and differ from
+// the codes of the file format (0 to 3), which the encoder writes; do not
+// convert between them.
 const (
 	// CompressionDefault lets the writer choose; it stores [RLE].
 	CompressionDefault Compression = iota
