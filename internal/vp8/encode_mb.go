@@ -479,7 +479,7 @@ func (e *encoder) tryI4(mx, my int, mb *encMB, bound float32) candidate {
 		} else {
 			l = c.bm[j-1]
 		}
-		probs := kfBModeProbs[(int(a)*10+int(l))*9:][:9]
+		costs := bModeCostTab[(int(a)*10+int(l))*10:][:10]
 		sp := src[by*4*ss+bx*4:]
 		bestScore := float32(1e30)
 		var bestRec [16]byte
@@ -497,7 +497,7 @@ func (e *encoder) tryI4(mx, my int, mb *encMB, bound float32) candidate {
 			for mi := 0; mi < nmodes; mi++ {
 				m := order[mi]
 				predict4(m, yw, o, ybps)
-				v := q.lambda * (float32(satd4(sp, ss, yw[o:], ybps))*satdK/float32(q.y1[1]) + bModeCost(probs, int(m)))
+				v := q.lambda * (float32(satd4(sp, ss, yw[o:], ybps))*satdK/float32(q.y1[1]) + costs[m])
 				k := np
 				if np < i4Trials {
 					np++
@@ -528,7 +528,7 @@ func (e *encoder) tryI4(mx, my int, mb *encMB, bound float32) candidate {
 				recon4(yw, o, ybps, &deq, end, &rec)
 				ssd = ssd4(sp, ss, rec[:], 4)
 			}
-			score := float32(ssd) + q.lambda*(bits+bModeCost(probs, int(m)))
+			score := float32(ssd) + q.lambda*(bits+costs[m])
 			if score < bestScore {
 				bestScore, bestRec, bestLv, bestEnd, bestMode = score, rec, lv, end, m
 			}

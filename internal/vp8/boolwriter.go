@@ -165,11 +165,21 @@ var bModePaths = func() (p [10][]treeStep) {
 	return
 }()
 
-// bModeCost is the cost in bits of coding subblock mode m with probs.
-func bModeCost(probs []uint8, m int) float32 {
-	var c float32
-	for _, s := range bModePaths[m] {
-		c += bitCost(probs[s.prob], s.bit)
+// bModeCostTab is the cost in bits of coding subblock mode m after the above
+// mode a and left mode l, at index (a*10+l)*10+m. The key-frame mode
+// probabilities are fixed, so the table is built once.
+var bModeCostTab = func() (t [1000]float32) {
+	for a := 0; a < 10; a++ {
+		for l := 0; l < 10; l++ {
+			probs := kfBModeProbs[(a*10+l)*9:][:9]
+			for m, path := range bModePaths {
+				var c float32
+				for _, s := range path {
+					c += bitCost(probs[s.prob], s.bit)
+				}
+				t[(a*10+l)*10+m] = c
+			}
+		}
 	}
-	return c
-}
+	return
+}()
