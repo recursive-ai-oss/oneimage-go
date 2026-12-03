@@ -213,6 +213,7 @@ func (d *Document) renderRegion(ctx context.Context, width, height int, region i
 		l.underlay(rc.bg)
 		off := (band.Min.Y - region.Min.Y) * out.Stride
 		l.toStraight8(out.Pix8[off:], out.Stride, band)
+		putBandLayer(l)
 	}
 	par.Rows(oneimage.Parallelism(), nb, int64(region.Dx())*int64(region.Dy())*16, func(lo, hi int) {
 		for i := lo; i < hi; i++ {
@@ -231,8 +232,9 @@ func (d *Document) renderBand(ctx context.Context, width, height int, band image
 	r := newRenderer(d, b)
 	r.ctx = ctx
 	r.canvas = image.Rect(0, 0, width, height)
-	l := newLayer(band)
+	l := newBandLayer(band)
 	if err := d.drawOnto(r, l, scaleM(float64(width)/d.w, float64(height)/d.h)); err != nil {
+		putBandLayer(l)
 		return nil, err
 	}
 	return l, nil

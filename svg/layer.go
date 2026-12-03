@@ -27,6 +27,32 @@ func newLayer(r image.Rectangle) *layer {
 	return &layer{r: r, pix: make([]float32, 4*r.Dx()*r.Dy())}
 }
 
+// bandLayerPool keeps the float buffers of finished bands (zeroed on the way
+// out), so rendering small images over and over does not allocate one each
+// time. Only buffers of up to 1 MiB are kept.
+var bandLayerPool sync.Pool
+
+func newBandLayer(r image.Rectangle) *layer {
+	r = r.Canon()
+	n := 4 * r.Dx() * r.Dy()
+	if b, ok := bandLayerPool.Get().(*[]float32); ok && cap(*b) >= n {
+		pix := (*b)[:n]
+		clear(pix)
+		return &layer{r: r, pix: pix}
+	}
+	return &layer{r: r, pix: make([]float32, n)}
+}
+
+// putBandLayer gives the buffer of a finished band layer back.
+func putBandLayer(l *layer) {
+	if l == nil || cap(l.pix) == 0 || cap(l.pix) > 1<<18 {
+		return
+	}
+	pix := l.pix[:cap(l.pix)]
+	l.pix = nil
+	bandLayerPool.Put(&pix)
+}
+
 // span returns the pixels of row y between x0 and x1 (within the layer).
 func (l *layer) span(y, x0, x1 int) []float32 {
 	if x0 < x1 {
@@ -316,10 +342,14 @@ func (l *layer) toStraight8(dst []uint8, stride int, rect image.Rectangle) {
 		o := out[4*(x0-rect.Min.X):]
 		for i := 0; i+3 < len(src); i += 4 {
 			r, g, b, a := src[i], src[i+1], src[i+2], src[i+3]
-			if a > 0 && a != 1 {
-				r, g, b = r/a, g/a, b/a
+			switch {
+			case a == 1:
+				o[i], o[i+1], o[i+2], o[i+3] = q8(r), q8(g), q8(b), 255
+			case a > 0:
+				o[i], o[i+1], o[i+2], o[i+3] = q8(r/a), q8(g/a), q8(b/a), q8(a)
+			case r != 0 || g != 0 || b != 0:
+				o[i], o[i+1], o[i+2] = q8(r), q8(g), q8(b) // alpha is 0 (the row was cleared)
 			}
-			o[i], o[i+1], o[i+2], o[i+3] = q8(r), q8(g), q8(b), q8(a)
 		}
 	}
 }
