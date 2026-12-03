@@ -176,11 +176,20 @@ func avg2(x, y uint8) uint8    { return uint8((int(x) + int(y) + 1) >> 1) }
 
 // predict4 predicts the 4x4 subblock at offset o (section 12.3).
 func predict4(mode uint8, b []uint8, o, stride int) {
+	var B [16]uint8
+	predict4Block(mode, b, o, stride, &B)
+	for r := 0; r < 4; r++ {
+		copy(b[o+r*stride:o+r*stride+4], B[r*4:r*4+4])
+	}
+}
+
+// predict4Block computes the prediction of subblock mode for the block at o
+// into B (row-major, stride 4) from the pixels above and to the left of it.
+func predict4Block(mode uint8, b []uint8, o, stride int, B *[16]uint8) {
 	var A [8]uint8
 	copy(A[:], b[o-stride:o-stride+8])
 	L := [4]uint8{b[o-1], b[o+stride-1], b[o+2*stride-1], b[o+3*stride-1]}
 	P := b[o-stride-1]
-	var B [16]uint8
 	switch mode {
 	case bDC:
 		v := uint8((int(A[0]) + int(A[1]) + int(A[2]) + int(A[3]) + int(L[0]) + int(L[1]) + int(L[2]) + int(L[3]) + 4) >> 3)
@@ -274,9 +283,6 @@ func predict4(mode uint8, b []uint8, o, stride int) {
 			B[7], B[9] = avg3(L[2], L[3], L[3]), avg3(L[2], L[3], L[3])
 			B[10], B[11], B[12], B[13], B[14], B[15] = L[3], L[3], L[3], L[3], L[3], L[3]
 		}
-	}
-	for r := 0; r < 4; r++ {
-		copy(b[o+r*stride:o+r*stride+4], B[r*4:r*4+4])
 	}
 }
 

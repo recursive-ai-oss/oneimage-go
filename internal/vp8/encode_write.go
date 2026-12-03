@@ -5,21 +5,41 @@ package vp8
 
 import (
 	"math"
+	"runtime"
 	"sync"
+	"sync/atomic"
 )
 
-// tokSink either writes bits or counts them for the probability statistics.
+// tokSink counts the decisions of the token stream for the probability
+// statistics and records them, so the partition can be written once the final
+// probabilities are known without walking the levels again.
+//
+// A record is idx<<1|bit for a decision coded with probs[idx] (idx below
+// 1056), or tokFixed|prob<<1|bit for one with a fixed probability.
 type tokSink struct {
-	w     *boolWriter
 	stats *[1056][2]uint32
+	rec   []uint16
 }
 
+const tokFixed = 0x8000
+
 func (s *tokSink) bit(idx int, p uint8, v int) {
-	if s.w != nil {
-		s.w.bit(p, v)
-	}
-	if s.stats != nil && idx >= 0 {
+	if idx >= 0 {
 		s.stats[idx][v]++
+		s.rec = append(s.rec, uint16(idx<<1|v))
+	} else {
+		s.rec = append(s.rec, tokFixed|uint16(p)<<1|uint16(v))
+	}
+}
+
+// writeTokens codes recorded decisions with the final probabilities.
+func writeTokens(w *boolWriter, probs *[1056]uint8, rec []uint16) {
+	for _, t := range rec {
+		if t&tokFixed == 0 {
+			w.bit(probs[t>>1], int(t&1))
+		} else {
+			w.bit(uint8(t>>1), int(t&1))
+		}
 	}
 }
 
@@ -117,17 +137,7 @@ func emitBlock(s *tokSink, probs *[1056]uint8, lv *[16]int16, btype, first int, 
 }
 
 // emitTokens walks every macroblock in order, writing or counting tokens.
-func (e *encoder) emitTokens(s *tokSink, probs *[1056]uint8, useSkip bool) {
-	above := make([][9]uint8, e.mbw)
-	for my := 0; my < e.mbh; my++ {
-		var left [9]uint8
-		for mx := 0; mx < e.mbw; mx++ {
-			emitMBTokens(s, probs, &e.mbs[my*e.mbw+mx], &above[mx], &left, useSkip)
-		}
-	}
-}
-
-// emitMBTokens writes or counts the tokens of one macroblock. an and ln hold
+// emitMBTokens records and counts the tokens of one macroblock. an and ln hold
 // the "has levels" flags of the blocks above and to the left, and are updated
 // for the macroblocks that follow.
 func emitMBTokens(s *tokSink, probs *[1056]uint8, mb *encMB, an, ln *[9]uint8, useSkip bool) {
@@ -175,7 +185,7 @@ func (e *encoder) chooseFilter() (int, bool) {
 	// filtering reads and writes at most four pixel rows above it, so rows
 	// that far apart are independent, and the sample ranks the levels as the
 	// whole frame does for a fraction of the work.
-	step := max(1, min(16, e.mbh/6))
+	step := e.filterStep()
 	// Each level of a round works in its own slot's planes, which the next
 	// round reuses. Only the sampled strips are copied (the filter reads up
 	// to four pixel rows above a macroblock row), so the stale rest is never
@@ -215,6 +225,9 @@ func (e *encoder) chooseFilter() (int, bool) {
 		return e.errorOf(&f, step)
 	}
 	round := func(levels []int) []float64 {
+		if step > 1 {
+			return e.sampledErrors(levels, step)
+		}
 		out := make([]float64, len(levels))
 		if e.opt.Workers == 1 {
 			for i, l := range levels {
@@ -233,13 +246,7 @@ func (e *encoder) chooseFilter() (int, bool) {
 	// The best level tracks the quantizer (about two fifths of its index on
 	// photographs), so the first round looks around that guess, with level 0
 	// as the safe answer for content the filter only hurts.
-	guess := e.q0 * 2 / 5
-	levels := []int{0}
-	for _, l := range []int{guess - 5, guess, guess + 5, guess + 12} {
-		if l = min(max(l, 1), 63); l > levels[len(levels)-1] {
-			levels = append(levels, l)
-		}
-	}
+	levels := e.firstLevels()
 	errs := round(levels)
 	best, bestErr := 0, errs[0]
 	for i := 1; i < len(levels); i++ {
@@ -262,6 +269,122 @@ func (e *encoder) chooseFilter() (int, bool) {
 		}
 	}
 	return best, false
+}
+
+// filterStep is the spacing of the macroblock rows the filter search judges
+// (1: every row).
+func (e *encoder) filterStep() int { return max(1, min(16, e.mbh/6)) }
+
+// firstLevels are the levels of the first round of the search: level 0, and
+// around the guess for the best one, which tracks the quantizer (about two
+// fifths of its index on photographs).
+func (e *encoder) firstLevels() []int {
+	guess := e.q0 * 2 / 5
+	levels := []int{0}
+	for _, l := range []int{guess - 5, guess, guess + 5, guess + 12} {
+		if l = min(max(l, 1), 63); l > levels[len(levels)-1] {
+			levels = append(levels, l)
+		}
+	}
+	return levels
+}
+
+// stripEval measures the loop filter's effect on one sampled macroblock row.
+// The row is filtered on a small copy of itself and the four pixel rows above
+// it (all the filter reads), so nothing is allocated in proportion to the
+// frame. The strip is laid out as macroblock row 1 of a two-row frame, so the
+// filter's own indexing finds the rows above at 12..15 (luma) and 4..7
+// (chroma).
+type stripEval struct {
+	lf  Frame
+	flt []mbFilter
+}
+
+// eval returns the squared error against the source, over the rows from three
+// above the macroblock row to its end (the rows errorOf takes), after the
+// filter at level has run over macroblock row my of the encoder's frame.
+// The sum is an integer, so sums over rows do not depend on their order.
+func (se *stripEval) eval(e *encoder, level, my int) int64 {
+	ys, cs := e.f.YStride, e.f.UVStride
+	lf := &se.lf
+	if lf.Y == nil {
+		*lf = Frame{Width: e.w, Height: e.h, YStride: ys, UVStride: cs,
+			Y: make([]byte, 32*ys), U: make([]byte, 16*cs), V: make([]byte, 16*cs)}
+		se.flt = make([]mbFilter, 2*e.mbw)
+	}
+	copy(lf.Y[12*ys:], e.f.Y[(my*16-4)*ys:(my+1)*16*ys])
+	copy(lf.U[4*cs:], e.f.U[(my*8-4)*cs:(my+1)*8*cs])
+	copy(lf.V[4*cs:], e.f.V[(my*8-4)*cs:(my+1)*8*cs])
+	if level > 0 {
+		for mx := 0; mx < e.mbw; mx++ {
+			mb := &e.mbs[my*e.mbw+mx]
+			se.flt[e.mbw+mx] = makeFilter(level, e.opt.Sharpness, mb.ymode == bPred || mb.nonzero)
+		}
+		for mx := 0; mx < e.mbw; mx++ {
+			filterMB(lf, e.mbw, mx, 1, se.flt, false)
+		}
+	}
+	var s int64
+	sq := func(a, b []byte, w, h, as, bs, mbRows int) {
+		y0, y1 := my*mbRows-3, min(h, (my+1)*mbRows)
+		for y := y0; y < y1; y++ {
+			la := (y - my*mbRows + mbRows) * as
+			ra := a[la : la+w]
+			rb := b[y*bs : y*bs+w]
+			var rs int
+			for x := range ra {
+				d := int(ra[x]) - int(rb[x])
+				rs += d * d
+			}
+			s += int64(rs)
+		}
+	}
+	cw, ch := (e.w+1)>>1, (e.h+1)>>1
+	sq(lf.Y, e.src.Y, e.w, e.h, ys, e.src.YStride, 16)
+	sq(lf.U, e.src.U, cw, ch, cs, e.src.UVStride, 8)
+	sq(lf.V, e.src.V, cw, ch, cs, e.src.UVStride, 8)
+	return s
+}
+
+// sampledErrors measures, for every level, the squared error of the filtered
+// reconstruction over the sampled macroblock rows (see sampledRow). Every
+// (level, row) pair is independent work, shared out between goroutines.
+func (e *encoder) sampledErrors(levels []int, step int) []float64 {
+	var rows []int
+	for my := 0; my < e.mbh; my++ {
+		if sampledRow(my, step) {
+			rows = append(rows, my)
+		}
+	}
+	total := make([]atomic.Int64, len(levels))
+	tasks := len(levels) * len(rows)
+	var ctr atomic.Int64
+	run := func() {
+		var se stripEval
+		for t := int(ctr.Add(1) - 1); t < tasks; t = int(ctr.Add(1) - 1) {
+			li := t / len(rows)
+			total[li].Add(se.eval(e, levels[li], rows[t%len(rows)]))
+		}
+	}
+	nw := e.opt.Workers
+	if nw < 1 {
+		nw = runtime.GOMAXPROCS(0)
+	}
+	if nw = min(nw, tasks); nw <= 1 {
+		run()
+	} else {
+		var wg sync.WaitGroup
+		for i := 0; i < nw; i++ {
+			wg.Add(1)
+			go func() { defer wg.Done(); run() }()
+		}
+		wg.Wait()
+	}
+	out := make([]float64, len(levels))
+	for i := range out {
+		out[i] = float64(total[i].Load())
+	}
+	return out
 }
 
 // autoFilter is the FilterStrength value that asks for the PSNR search.
@@ -346,7 +469,9 @@ func (e *encoder) write(level int, simple bool) ([]byte, error) {
 	var tokDone chan struct{}
 	writeTokens := func() {
 		tw := newBoolWriter()
-		e.emitTokens(&tokSink{w: tw}, &probs, useSkip)
+		for _, row := range e.tokRows {
+			writeTokens(tw, &probs, row)
+		}
 		tokens = tw.finish()
 	}
 	if e.opt.Workers != 1 {
@@ -434,7 +559,7 @@ func (e *encoder) writeModes(bw *boolWriter, useSkip bool, skipProb uint8) {
 		for mx := 0; mx < e.mbw; mx++ {
 			mb := &e.mbs[my*e.mbw+mx]
 			if e.nseg > 1 {
-				bw.tree(segmentTree[:], sp[:], int(e.seg[my*e.mbw+mx]))
+				bw.path(sp[:], segmentPaths[e.seg[my*e.mbw+mx]])
 			}
 			if useSkip {
 				v := 0
@@ -443,7 +568,7 @@ func (e *encoder) writeModes(bw *boolWriter, useSkip bool, skipProb uint8) {
 				}
 				bw.bit(skipProb, v)
 			}
-			bw.tree(kfYModeTree[:], kfYModeProbs[:], int(mb.ymode))
+			bw.path(kfYModeProbs[:], kfYModePaths[mb.ymode])
 			if mb.ymode == bPred {
 				for j := 0; j < 16; j++ {
 					var a, l uint8
@@ -457,7 +582,7 @@ func (e *encoder) writeModes(bw *boolWriter, useSkip bool, skipProb uint8) {
 					} else {
 						l = mb.bmodes[j-1]
 					}
-					bw.tree(bModeTree[:], kfBModeProbs[(int(a)*10+int(l))*9:][:9], int(mb.bmodes[j]))
+					bw.path(kfBModeProbs[(int(a)*10+int(l))*9:][:9], bModePaths[mb.bmodes[j]])
 				}
 				copy(above[mx][:], mb.bmodes[12:16])
 				left = [4]uint8{mb.bmodes[3], mb.bmodes[7], mb.bmodes[11], mb.bmodes[15]}
@@ -466,7 +591,7 @@ func (e *encoder) writeModes(bw *boolWriter, useSkip bool, skipProb uint8) {
 				above[mx] = [4]uint8{m, m, m, m}
 				left = [4]uint8{m, m, m, m}
 			}
-			bw.tree(uvModeTree[:], kfUVProbs[:], int(mb.uvmode))
+			bw.path(kfUVProbs[:], uvModePaths[mb.uvmode])
 		}
 	}
 }

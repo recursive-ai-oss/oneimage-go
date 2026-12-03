@@ -49,8 +49,9 @@ func NewSource(rgba []byte, stride, w, h int, weightAlpha bool, workers int) *So
 	s.Y = make([]byte, s.YStride*mbh*16)
 	s.U = make([]byte, s.UVStride*mbh*8)
 	s.V = make([]byte, s.UVStride*mbh*8)
-	// Rows are independent, so bands go to separate goroutines.
-	parallelRows(workers, mbh*16, w*h, func(lo, hi int) {
+	// Rows are independent, so bands of macroblock rows go to separate
+	// goroutines, each converting the luma and then the chroma of its band.
+	luma := func(lo, hi int) {
 		for y := lo; y < hi; y++ {
 			row := rgba[min(y, h-1)*stride:]
 			out := s.Y[y*s.YStride : (y+1)*s.YStride]
@@ -63,12 +64,28 @@ func NewSource(rgba []byte, stride, w, h int, weightAlpha bool, workers int) *So
 				out[x] = out[w-1]
 			}
 		}
-	})
-	parallelRows(workers, mbh*8, w*h/2, func(lo, hi int) {
+	}
+	chroma := func(lo, hi int) {
 		for y := lo; y < hi; y++ {
 			r0 := rgba[min(2*y, h-1)*stride:]
 			r1 := rgba[min(2*y+1, h-1)*stride:]
-			for x := 0; x < mbw*8; x++ {
+			x := 0
+			if !weightAlpha {
+				// Whole 2x2 blocks without alpha weighting: the four pixels sum
+				// directly (the weighted form below divides by four of four).
+				ur := s.U[y*s.UVStride : y*s.UVStride+mbw*8]
+				vr := s.V[y*s.UVStride : y*s.UVStride+mbw*8]
+				for ; x < w/2; x++ {
+					p := r0[8*x : 8*x+8 : 8*x+8]
+					q := r1[8*x : 8*x+8 : 8*x+8]
+					rs := int(p[0]) + int(p[4]) + int(q[0]) + int(q[4])
+					gs := int(p[1]) + int(p[5]) + int(q[1]) + int(q[5])
+					bs := int(p[2]) + int(p[6]) + int(q[2]) + int(q[6])
+					ur[x] = clip255((-9719*rs - 19081*gs + 28800*bs + 128<<18 + 1<<17) >> 18)
+					vr[x] = clip255((28800*rs - 24116*gs - 4684*bs + 128<<18 + 1<<17) >> 18)
+				}
+			}
+			for ; x < mbw*8; x++ {
 				x0, x1 := min(2*x, w-1)*4, min(2*x+1, w-1)*4
 				var rs, gs, bs, as int
 				for _, p := range [4][]byte{r0[x0 : x0+4 : x0+4], r0[x1 : x1+4 : x1+4], r1[x0 : x0+4 : x0+4], r1[x1 : x1+4 : x1+4]} {
@@ -93,6 +110,10 @@ func NewSource(rgba []byte, stride, w, h int, weightAlpha bool, workers int) *So
 				s.V[y*s.UVStride+x] = clip255((28800*rs - 24116*gs - 4684*bs + 128<<18 + 1<<17) >> 18)
 			}
 		}
+	}
+	parallelRows(workers, mbh, w*h, func(lo, hi int) {
+		luma(lo*16, hi*16)
+		chroma(lo*8, hi*8)
 	})
 	return s
 }
@@ -184,6 +205,8 @@ type encoder struct {
 	tokLeft  [9]uint8
 	tokStats *[1056][2]uint32
 	tokSink  tokSink
+	tokRows  [][]uint16 // recorded token decisions of every macroblock row
+	rowGuess int        // length of this worker's last row record, to size the next
 }
 
 // Encode compresses src as one key frame and returns the VP8 chunk payload.
@@ -221,6 +244,7 @@ func encodeFrame(src *Source, opt EncodeOptions) (*encoder, []byte, error) {
 	// the bytes are those of raster order.
 	nw := wavefrontWorkers(e.opt.Workers, e.mbw, e.mbh)
 	e.tokAbove = make([][9]uint8, e.mbw)
+	e.tokRows = make([][]uint16, e.mbh)
 	clones := make([]*encoder, nw)
 	for i := range clones {
 		c := *e
@@ -237,8 +261,14 @@ func encodeFrame(src *Source, opt EncodeOptions) (*encoder, []byte, error) {
 		c.encodeMB(mx, my)
 		if mx == 0 {
 			c.tokLeft = [9]uint8{}
+			c.tokSink.rec = make([]uint16, 0, c.rowGuess+c.rowGuess/8+64)
 		}
 		emitMBTokens(&c.tokSink, &defaultCoeffProbs, &c.mbs[my*c.mbw+mx], &c.tokAbove[mx], &c.tokLeft, true)
+		if mx == c.mbw-1 {
+			e.tokRows[my] = c.tokSink.rec
+			c.rowGuess = len(c.tokSink.rec)
+			c.tokSink.rec = nil
+		}
 	})
 	e.tokStats = new([1056][2]uint32)
 	for _, c := range clones {

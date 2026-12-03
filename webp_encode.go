@@ -141,6 +141,12 @@ func (webpEncoder) Encode(w io.Writer, img *Image, opts any, _ *EncodeRequest) e
 		if pm == nil {
 			return fmt.Errorf("%w: frame %d has no pixels", ErrOperation, i)
 		}
+		if pm.Format == RGBA8 && !hasTransparency(pm) {
+			// Straight and premultiplied colour are the same where alpha is 255,
+			// so an opaque frame is used as it is.
+			frames = append(frames, &Pixmap{Rect: pm.Rect, Format: NRGBA8, Stride: pm.Stride, Pix8: pm.Pix8})
+			continue
+		}
 		q, err := pm.Convert(NRGBA8)
 		if err != nil {
 			return err
@@ -277,16 +283,29 @@ func writeANMF(w *bytes.Buffer, fd *webpFrameData, x, y, fw, fh int) {
 }
 
 func hasTransparency(p *Pixmap) bool {
-	w, h := p.Rect.Dx(), p.Rect.Dy()
-	for y := 0; y < h; y++ {
-		row := p.Pix8[y*p.Stride : y*p.Stride+4*w]
-		for x := 3; x < len(row); x += 4 {
-			if row[x] != 255 {
-				return true
+	return !rectOpaque(p, 0, 0, p.Rect.Dx(), p.Rect.Dy())
+}
+
+// rectOpaque reports whether every pixel of the w x h rectangle at (x, y) of an
+// 8-bit RGBA pixmap has alpha 255. It reads two pixels per load.
+func rectOpaque(p *Pixmap, x, y, w, h int) bool {
+	const alphas = 0xff000000ff000000
+	for r := 0; r < h; r++ {
+		o := (y+r)*p.Stride + 4*x
+		row := p.Pix8[o : o+4*w]
+		i := 0
+		for ; i+8 <= len(row); i += 8 {
+			if binary.LittleEndian.Uint64(row[i:])&alphas != alphas {
+				return false
+			}
+		}
+		for i += 3; i < len(row); i += 4 {
+			if row[i] != 255 {
+				return false
 			}
 		}
 	}
-	return false
+	return true
 }
 
 // webpChangedRect returns the smallest rectangle, with an even origin, that holds
@@ -326,22 +345,21 @@ type webpEnc struct {
 
 // encodeFrame encodes the rectangle (x, y, w, h) of a frame.
 func (e *webpEnc) encodeFrame(f *Pixmap, x, y, w, h int) (*webpFrameData, error) {
-	// Copy the rectangle to a tight RGBA buffer.
-	rgba := make([]byte, 4*w*h)
-	for r := 0; r < h; r++ {
-		copy(rgba[4*w*r:4*w*(r+1)], f.Pix8[(y+r)*f.Stride+4*x:(y+r)*f.Stride+4*(x+w)])
-	}
 	fd := &webpFrameData{x: x, y: y, w: w, h: h}
-	hasAlpha := false
-	for i := 3; i < len(rgba); i += 4 {
-		if rgba[i] != 255 {
-			hasAlpha = true
-			break
-		}
-	}
+	hasAlpha := !rectOpaque(f, x, y, w, h)
 	fd.hasAlpha = hasAlpha
-	if hasAlpha && !e.exact {
-		smoothTransparent(rgba, w, h)
+	// Opaque lossy pixels are read in place. Anything else works on a tight
+	// copy of the rectangle: lossless and alpha code index it by pixel, and
+	// transparent pixels are repainted.
+	rgba, stride := f.Pix8[y*f.Stride+4*x:], f.Stride
+	if hasAlpha || e.o.Lossless {
+		rgba, stride = make([]byte, 4*w*h), 4*w
+		for r := 0; r < h; r++ {
+			copy(rgba[4*w*r:4*w*(r+1)], f.Pix8[(y+r)*f.Stride+4*x:(y+r)*f.Stride+4*(x+w)])
+		}
+		if hasAlpha && !e.exact {
+			smoothTransparent(rgba, w, h)
+		}
 	}
 	var buf bytes.Buffer
 	if e.o.Lossless {
@@ -361,8 +379,8 @@ func (e *webpEnc) encodeFrame(f *Pixmap, x, y, w, h int) (*webpFrameData, error)
 		}
 		writeChunk(&buf, ccALPH, encodeAlphaPlane(alpha, w, h, e.effort, workersFor(e.par)))
 	}
-	src := vp8.NewSource(rgba, 4*w, w, h, hasAlpha, workersFor(e.par))
-	data, err := e.encodeLossy(src, rgba, w, h)
+	src := vp8.NewSource(rgba, stride, w, h, hasAlpha, workersFor(e.par))
+	data, err := e.encodeLossy(src, rgba, stride, w, h)
 	if err != nil {
 		if errors.Is(err, vp8.ErrTooLarge) {
 			return nil, fmt.Errorf("%w: image is too large for one lossy WebP frame", ErrOperation)
@@ -466,7 +484,7 @@ func filterAlpha(a []byte, w, h int, filter byte) []byte {
 // encodeLossy runs the VP8 encoder. A picture of at most sixteen pixels costs
 // a few dozen bytes whatever the quantizer, so it is raised until the
 // reconstruction is within about half a level of the source.
-func (e *webpEnc) encodeLossy(src *vp8.Source, rgba []byte, w, h int) ([]byte, error) {
+func (e *webpEnc) encodeLossy(src *vp8.Source, rgba []byte, stride, w, h int) ([]byte, error) {
 	q := e.quality
 	segs, sns := 4, 50
 	if e.o.Segments > 0 {
@@ -495,7 +513,7 @@ func (e *webpEnc) encodeLossy(src *vp8.Source, rgba []byte, w, h int) ([]byte, e
 		se := 0
 		for i := 0; i < w*h; i++ {
 			for k := 0; k < 3; k++ {
-				d := int(out[3*i+k]) - int(rgba[4*i+k])
+				d := int(out[3*i+k]) - int(rgba[i/w*stride+4*(i%w)+k])
 				se += d * d
 			}
 		}

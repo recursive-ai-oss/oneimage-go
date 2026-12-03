@@ -1,6 +1,9 @@
 package vp8
 
-import "math"
+import (
+	"math"
+	"math/bits"
+)
 
 // boolWriter is the boolean entropy encoder of RFC 6386 section 7.3.
 type boolWriter struct {
@@ -33,6 +36,25 @@ func (w *boolWriter) bit(prob uint8, v int) {
 	} else {
 		w.rng = split
 	}
+	if w.rng >= 128 {
+		return
+	}
+	// Normalise by the number of leading zeros at once when no byte is due
+	// and no carry can come out (both hold nearly always); otherwise bit by
+	// bit, as the reference encoder does.
+	shift := bits.LeadingZeros8(uint8(w.rng))
+	if w.bitCount > shift && w.bottom < 1<<(31-uint(shift)) {
+		w.rng <<= uint(shift)
+		w.bottom <<= uint(shift)
+		w.bitCount -= shift
+		return
+	}
+	w.normalizeSlow()
+}
+
+// normalizeSlow shifts the range up to at least 128 one bit at a time,
+// emitting a byte whenever one is complete and propagating carries.
+func (w *boolWriter) normalizeSlow() {
 	for w.rng < 128 {
 		w.rng <<= 1
 		if w.bottom&(1<<31) != 0 {
@@ -138,14 +160,6 @@ func treePath(t []int8, value int, node int, path []treeStep) ([]treeStep, bool)
 	return nil, false
 }
 
-func (w *boolWriter) tree(t []int8, probs []uint8, value int) {
-	var buf [8]treeStep
-	path, _ := treePath(t, value, 0, buf[:0])
-	for _, s := range path {
-		w.bit(probs[s.prob], s.bit)
-	}
-}
-
 func treeCost(t []int8, probs []uint8, value int) float32 {
 	var buf [8]treeStep
 	path, _ := treePath(t, value, 0, buf[:0])
@@ -164,6 +178,29 @@ var bModePaths = func() (p [10][]treeStep) {
 	}
 	return
 }()
+
+// treePaths returns the path to every leaf value below n of a tree.
+func treePaths(t []int8, n int) [][]treeStep {
+	p := make([][]treeStep, n)
+	for v := range p {
+		p[v], _ = treePath(t, v, 0, nil)
+	}
+	return p
+}
+
+// Paths of the macroblock-header trees, so writing a mode is a table walk.
+var (
+	kfYModePaths = treePaths(kfYModeTree[:], 5)
+	uvModePaths  = treePaths(uvModeTree[:], 4)
+	segmentPaths = treePaths(segmentTree[:], 4)
+)
+
+// path writes the decisions of a precomputed tree path.
+func (w *boolWriter) path(probs []uint8, p []treeStep) {
+	for _, s := range p {
+		w.bit(probs[s.prob], s.bit)
+	}
+}
 
 // bModeCostTab is the cost in bits of coding subblock mode m after the above
 // mode a and left mode l, at index (a*10+l)*10+m. The key-frame mode

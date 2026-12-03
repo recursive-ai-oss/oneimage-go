@@ -26,11 +26,15 @@ func (e *encoder) assignSegments(base int) {
 		return
 	}
 	act := make([]int, n)
-	for my := 0; my < e.mbh; my++ {
-		for mx := 0; mx < e.mbw; mx++ {
-			act[my*e.mbw+mx] = e.activity(mx, my)
+	// Each macroblock's activity depends only on the source, so rows of
+	// macroblocks are measured side by side.
+	parallelRows(e.opt.Workers, e.mbh, n*1024, func(lo, hi int) {
+		for my := lo; my < hi; my++ {
+			for mx := 0; mx < e.mbw; mx++ {
+				act[my*e.mbw+mx] = e.activity(mx, my)
+			}
 		}
-	}
+	})
 	sorted := append([]int(nil), act...)
 	sort.Ints(sorted)
 	centers := make([]int, k)

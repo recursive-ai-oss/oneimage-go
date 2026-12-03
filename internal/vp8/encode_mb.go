@@ -381,14 +381,7 @@ func (e *encoder) tryI16(mx, my int, mb *encMB) candidate {
 	if e.opt.Effort >= 2 && e.opt.Effort < 5 {
 		// Rank the modes by the Hadamard cost of their residual and give the
 		// best i16Trials the full trial.
-		var cost [4]int
-		for i, m := range modes {
-			predictBlock(e.yw[:], ybps, 16, m, mx > 0, my > 0)
-			for j := 0; j < 16; j++ {
-				o := (j>>2*4+1)*ybps + (j&3)*4 + 1
-				cost[i] += satd4(src[(j>>2)*4*ss+(j&3)*4:], ss, e.yw[o:], ybps)
-			}
-		}
+		cost := rankI16(e.yw[:], src, ss, mx > 0, my > 0)
 		for i := 1; i < 4; i++ { // insertion sort, stable on ties
 			for k := i; k > 0 && cost[k-1] > cost[k]; k-- {
 				cost[k-1], cost[k] = cost[k], cost[k-1]
@@ -490,6 +483,9 @@ func (e *encoder) tryI4(mx, my int, mb *encMB, bound float32) candidate {
 		// transform-and-quantize trial only on the best few.
 		trials := order[:nmodes]
 		var picked [i4Trials]uint8
+		// Predictions made while ranking are kept for the trials.
+		var preds [10][16]byte
+		var have [10]bool
 		if e.opt.Effort < 5 && nmodes > i4Trials {
 			var sc [i4Trials]float32
 			np := 0
@@ -500,8 +496,9 @@ func (e *encoder) tryI4(mx, my int, mb *encMB, bound float32) candidate {
 				if direct, ok := hs.cost(m); ok {
 					sd = direct
 				} else {
-					predict4(m, yw, o, ybps)
-					sd = satd4(sp, ss, yw[o:], ybps)
+					predict4Block(m, yw, o, ybps, &preds[m])
+					have[m] = true
+					sd = satd4(sp, ss, preds[m][:], 4)
 				}
 				v := q.lambda * (float32(sd)*satdK/float32(q.y1[1]) + costs[m])
 				k := np
@@ -525,18 +522,21 @@ func (e *encoder) tryI4(mx, my int, mb *encMB, bound float32) candidate {
 			trials = picked[:n]
 		}
 		for _, m := range trials {
-			predict4(m, yw, o, ybps)
+			if !have[m] {
+				predict4Block(m, yw, o, ybps, &preds[m])
+			}
+			pred := preds[m][:]
 			var co [16]int
-			fdctResidual(sp, ss, yw[o:], ybps, &co)
+			fdctResidual(sp, ss, pred, 4, &co)
 			var lv, deq [16]int16
 			end, bits := quantize(&co, 0, q.y1, &lv, &deq)
 			var rec [16]byte
-			recon4(yw, o, ybps, &deq, end, &rec)
+			recon4(pred, 0, 4, &deq, end, &rec)
 			ssd := ssd4(sp, ss, rec[:], 4)
 			// Only a trial that already beats the best so far is refined: the
 			// refinement gains a few percent at most.
 			if e.opt.Effort >= 4 && float32(ssd)+q.lambda*(bits+costs[m]) < bestScore {
-				end, ssd = refineDC(&lv, &deq, end, co[0], q.y1[0], q.lambda, yw, o, ybps, sp, ss, &rec, ssd)
+				end, ssd = refineDC(&lv, &deq, end, co[0], q.y1[0], q.lambda, pred, 0, 4, sp, ss, &rec, ssd)
 				bits = blockBits(&lv, 0, end)
 			}
 			score := float32(ssd) + q.lambda*(bits+costs[m])
@@ -705,18 +705,7 @@ type satdSource struct {
 }
 
 func newSatdSource(src []byte, ss int, yw []byte, o, ystride int) (h satdSource) {
-	var t [4][4]int
-	for i := 0; i < 4; i++ {
-		r := src[i*ss : i*ss+4 : i*ss+4]
-		t[i] = satdTransform(int(r[0]), int(r[1]), int(r[2]), int(r[3]))
-	}
-	for k := 0; k < 4; k++ {
-		c := satdTransform(t[0][k], t[1][k], t[2][k], t[3][k])
-		for u := 0; u < 4; u++ {
-			h.h[u*4+k] = c[u]
-			h.total += iabs(c[u])
-		}
-	}
+	h.h, h.total = satdBlock(src, ss)
 	for i := range h.a {
 		h.a[i] = int(yw[o-ystride+i])
 	}
@@ -755,3 +744,55 @@ func (h *satdSource) cost(m uint8) (int, bool) {
 
 // avg3i is the three-tap average of the subblock predictors, on ints.
 func avg3i(x, y, z int) int { return (x + 2*y + z + 2) >> 2 }
+
+// satdBlock is the 4x4 Hadamard transform of the pixels of src (h[u*4+k]:
+// vertical frequency u, horizontal k) and the sum of its absolute values.
+func satdBlock(src []byte, ss int) (h [16]int, total int) {
+	var t [4][4]int
+	for i := 0; i < 4; i++ {
+		r := src[i*ss : i*ss+4 : i*ss+4]
+		t[i] = satdTransform(int(r[0]), int(r[1]), int(r[2]), int(r[3]))
+	}
+	for k := 0; k < 4; k++ {
+		c := satdTransform(t[0][k], t[1][k], t[2][k], t[3][k])
+		for u := 0; u < 4; u++ {
+			h[u*4+k] = c[u]
+			total += iabs(c[u])
+		}
+	}
+	return
+}
+
+// rankI16 scores the four whole-macroblock luma modes (in the order DC, TM,
+// vertical, horizontal) by the summed satd4 of their sixteen subblock
+// residuals. yw is the work block whose border holds the neighbours. The
+// DC, vertical and horizontal predictions are constant, constant down the
+// columns and constant along the rows, so their scores follow from the
+// transform of the source blocks, as for the subblock modes; only TM is
+// predicted and measured.
+func rankI16(yw, src []byte, ss int, haveLeft, haveTop bool) (cost [4]int) {
+	predictBlock(yw, ybps, 16, dcPred, haveLeft, haveTop)
+	dc := int(yw[ybps+1])
+	for j := 0; j < 16; j++ {
+		h, total := satdBlock(src[(j>>2)*4*ss+(j&3)*4:], ss)
+		// Above-row pixels over this block's columns, left-column pixels
+		// along its rows.
+		a := yw[1+(j&3)*4:]
+		row := satdTransform(int(a[0]), int(a[1]), int(a[2]), int(a[3]))
+		l := (j>>2*4 + 1) * ybps
+		col := satdTransform(int(yw[l]), int(yw[l+ybps]), int(yw[l+2*ybps]), int(yw[l+3*ybps]))
+		cost[0] += total - iabs(h[0]) + iabs(h[0]-16*dc)
+		cost[2] += total
+		cost[3] += total
+		for k := 0; k < 4; k++ {
+			cost[2] += iabs(h[k]-4*row[k]) - iabs(h[k])
+			cost[3] += iabs(h[4*k]-4*col[k]) - iabs(h[4*k])
+		}
+	}
+	predictBlock(yw, ybps, 16, tmPred, haveLeft, haveTop)
+	for j := 0; j < 16; j++ {
+		o := (j>>2*4+1)*ybps + (j&3)*4 + 1
+		cost[1] += satd4(src[(j>>2)*4*ss+(j&3)*4:], ss, yw[o:], ybps)
+	}
+	return
+}
