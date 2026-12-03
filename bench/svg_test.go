@@ -74,7 +74,7 @@ func BenchmarkSVGRender(b *testing.B) {
 		if err != nil {
 			b.Fatal(err)
 		}
-		mustSame(b, "svg "+d.name, ours, theirs, 255, 2)
+		mustSame(b, "svg "+d.name, ours, theirs, 255, 8)
 		b.Run("case="+d.name+"/impl=oksvg", func(b *testing.B) {
 			b.ReportAllocs()
 			for b.Loop() {

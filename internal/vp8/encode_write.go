@@ -3,7 +3,10 @@ package vp8
 // Frame assembly: loop filter choice, probability statistics and the two
 // partitions (RFC 6386 sections 9 and 19).
 
-import "math"
+import (
+	"math"
+	"sync"
+)
 
 // tokSink either writes bits or counts them for the probability statistics.
 type tokSink struct {
@@ -159,37 +162,60 @@ func (e *encoder) chooseFilter() (int, bool) {
 	if e.opt.FilterStrength >= 0 && e.opt.FilterStrength != autoFilter {
 		return e.opt.FilterStrength * 63 / 100, false
 	}
-	e.filters = make([]mbFilter, len(e.mbs))
+	// Every level is judged on its own copy of the frame, so the levels of
+	// a round are measured side by side; the winner is then picked in the
+	// same order a sequential search would use.
 	sse := func(level int) float64 {
+		filters := make([]mbFilter, len(e.mbs))
 		for i := range e.mbs {
 			mb := &e.mbs[i]
-			e.filters[i] = makeFilter(level, e.opt.Sharpness, mb.ymode == bPred || mb.nonzero)
+			filters[i] = makeFilter(level, e.opt.Sharpness, mb.ymode == bPred || mb.nonzero)
 		}
 		f := *e.f
 		f.Y = append([]byte(nil), e.f.Y...)
 		f.U = append([]byte(nil), e.f.U...)
 		f.V = append([]byte(nil), e.f.V...)
 		if level > 0 {
-			applyLoopFilter(e.opt.Workers, &f, e.mbw, e.mbh, e.filters, false)
+			applyLoopFilter(e.opt.Workers, &f, e.mbw, e.mbh, filters, false)
 		}
 		return e.errorOf(&f)
 	}
-	best, bestErr := 0, sse(0)
-	try := func(l int) {
-		if l < 1 || l > 63 {
-			return
+	round := func(levels []int) []float64 {
+		out := make([]float64, len(levels))
+		if e.opt.Workers == 1 {
+			for i, l := range levels {
+				out[i] = sse(l)
+			}
+			return out
 		}
-		if v := sse(l); v < bestErr {
-			best, bestErr = l, v
+		var wg sync.WaitGroup
+		for i, l := range levels {
+			wg.Add(1)
+			go func() { defer wg.Done(); out[i] = sse(l) }()
 		}
+		wg.Wait()
+		return out
 	}
-	for _, l := range []int{6, 12, 18, 24, 32, 42, 52} {
-		try(l)
+	levels := []int{0, 6, 12, 18, 24, 32, 42, 52}
+	errs := round(levels)
+	best, bestErr := 0, errs[0]
+	for i := 1; i < len(levels); i++ {
+		if errs[i] < bestErr {
+			best, bestErr = levels[i], errs[i]
+		}
 	}
 	if best > 0 {
 		c := best
+		var near []int
 		for _, d := range []int{-3, 3, -1, 1} {
-			try(c + d)
+			if l := c + d; l >= 1 && l <= 63 {
+				near = append(near, l)
+			}
+		}
+		for i, v := range round(near) {
+			if v < bestErr {
+				best, bestErr = near[i], v
+			}
 		}
 	}
 	return best, false

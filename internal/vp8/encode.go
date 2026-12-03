@@ -3,6 +3,7 @@ package vp8
 import (
 	"errors"
 	"math"
+	"runtime"
 )
 
 // ErrTooLarge reports a frame whose first partition cannot be described in
@@ -201,13 +202,28 @@ func encodeFrame(src *Source, opt EncodeOptions) (*encoder, []byte, error) {
 	for i := range e.aboveModes {
 		e.aboveModes[i] = [4]uint8{bDC, bDC, bDC, bDC}
 	}
-	for my := 0; my < e.mbh; my++ {
-		e.leftModes = [4]uint8{bDC, bDC, bDC, bDC}
-		for mx := 0; mx < e.mbw; mx++ {
-			e.q = e.qs[e.seg[my*e.mbw+mx]]
-			e.encodeMB(mx, my)
-		}
+	// Macroblocks are encoded in a wavefront: each needs its left, upper and
+	// upper-right neighbours reconstructed, and nothing else. Every worker
+	// goroutine encodes whole rows with its own copy of the scratch state, so
+	// the bytes are those of raster order.
+	nw := e.opt.Workers
+	if nw < 1 {
+		nw = runtime.GOMAXPROCS(0)
 	}
+	nw = max(1, min(nw, e.mbh))
+	clones := make([]*encoder, nw)
+	for i := range clones {
+		c := *e
+		clones[i] = &c
+	}
+	wavefront(e.opt.Workers, e.mbw, e.mbh, func(mx, my int) {
+		c := clones[my%nw]
+		if mx == 0 {
+			c.leftModes = [4]uint8{bDC, bDC, bDC, bDC}
+		}
+		c.q = c.qs[c.seg[my*c.mbw+mx]]
+		c.encodeMB(mx, my)
+	})
 	level, simple := e.chooseFilter()
 	data, err := e.write(level, simple)
 	return e, data, err
