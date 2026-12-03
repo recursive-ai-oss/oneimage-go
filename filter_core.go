@@ -166,7 +166,35 @@ func filtPassX(ctx context.Context, par int, src *filtPlane, t *filtTable) *filt
 	dst := newFiltPlane(src.w, src.h, src.spec)
 	nc := src.spec.nc
 	opRows(ctx, src.h, resizeWorkers(par, src.h, int64(src.w)*int64(src.h)*int64(len(t.w))/int64(max(src.w, 1))), func(lo, hi int) {
-		for y := lo; y < hi; y++ {
+		y := lo
+		if nc == 4 {
+			// Two rows share each tap table, giving the CPU eight independent
+			// sums to work on; every sum still runs in tap order.
+			for ; y+2 <= hi; y += 2 {
+				s, d := src.row(y), dst.row(y)
+				s2, d2 := src.row(y+1), dst.row(y+1)
+				for x := 0; x < src.w; x++ {
+					st, w := t.taps(x)
+					var a0, a1, a2, a3, b0, b1, b2, b3 float32
+					q := s[st*4 : (st+len(w))*4]
+					q2 := s2[st*4 : (st+len(w))*4]
+					for k, wk := range w {
+						a0 += wk * q[k*4]
+						a1 += wk * q[k*4+1]
+						a2 += wk * q[k*4+2]
+						a3 += wk * q[k*4+3]
+						b0 += wk * q2[k*4]
+						b1 += wk * q2[k*4+1]
+						b2 += wk * q2[k*4+2]
+						b3 += wk * q2[k*4+3]
+					}
+					o, o2 := d[x*4:x*4+4], d2[x*4:x*4+4]
+					o[0], o[1], o[2], o[3] = a0, a1, a2, a3
+					o2[0], o2[1], o2[2], o2[3] = b0, b1, b2, b3
+				}
+			}
+		}
+		for ; y < hi; y++ {
 			s, d := src.row(y), dst.row(y)
 			for x := 0; x < src.w; x++ {
 				st, w := t.taps(x)
@@ -213,9 +241,25 @@ func filtPassY(ctx context.Context, par int, src *filtPlane, t *filtTable) *filt
 		for y := lo; y < hi; y++ {
 			st, w := t.taps(y)
 			d := dst.row(y)
-			for k, wk := range w {
+			// Four source rows per sweep over d keep the same left-to-right
+			// sum for every sample while loading and storing d a quarter as often.
+			k := 0
+			for ; k+4 <= len(w); k += 4 {
+				w0, w1, w2, w3 := w[k], w[k+1], w[k+2], w[k+3]
+				s0, s1, s2, s3 := src.row(st + k)[:len(d)], src.row(st + k + 1)[:len(d)], src.row(st + k + 2)[:len(d)], src.row(st + k + 3)[:len(d)]
+				for i := range d {
+					a := d[i]
+					a += w0 * s0[i]
+					a += w1 * s1[i]
+					a += w2 * s2[i]
+					a += w3 * s3[i]
+					d[i] = a
+				}
+			}
+			for ; k < len(w); k++ {
 				s := src.row(st + k)
 				s = s[:len(d)]
+				wk := w[k]
 				for i := range d {
 					d[i] += wk * s[i]
 				}
