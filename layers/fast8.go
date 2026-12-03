@@ -15,6 +15,13 @@ import (
 // values: the result is the same bit for bit, with a quarter of the memory
 // traffic and, over runs with the same source alpha and backdrop alpha,
 // table lookups in place of the multiplications.
+//
+// Every product that feeds a sum is wrapped in float32(...) here and in the
+// float path (render.go). Go may fuse x*y+z into one fused multiply-add on
+// some architectures (arm64, and amd64 built for GOAMD64=v3) and not on
+// others; an explicit conversion forces the product to round first, so the
+// byte path, its tables, the float path and the fused pass give the same
+// bytes on every platform.
 
 // l8tab holds the products of one (source alpha, backdrop alpha) pair for
 // every byte value: a[s] is the source term and b[d] the backdrop term.
@@ -68,10 +75,10 @@ func (s *l8state) fullFor(sa, ia, k float32, ao float32, cnt int) *[65536]uint8 
 		if e.tbl == nil && e.seen >= 1<<16 {
 			e.tbl = new([65536]uint8)
 			for sv := 0; sv < 256; sv++ {
-				as := float32(sv) * (1.0 / 255) * sa
+				as := float32(float32(sv) * (1.0 / 255) * sa)
 				row := e.tbl[sv<<8 : sv<<8+256 : sv<<8+256]
 				for dv := range row {
-					v := as + float32(dv)*(1.0/255)*ia
+					v := as + float32(float32(dv)*(1.0/255)*ia)
 					if ao != 1 {
 						v *= k
 					}
@@ -89,7 +96,7 @@ func (s *l8state) fullFor(sa, ia, k float32, ao float32, cnt int) *[65536]uint8 
 
 // l8q rounds a 0..1 value to a byte, half up, as the float path does.
 func l8q(v float32) uint8 {
-	x := int32(v*255 + 0.5)
+	x := int32(float32(v*255) + 0.5)
 	if x < 0 {
 		x = 0
 	}
@@ -130,7 +137,7 @@ func (sn *DocumentSnapshot) background8() [4]uint8 {
 		case v >= 1:
 			bg[i] = 255
 		default:
-			bg[i] = uint8(int32(v*255 + 0.5))
+			bg[i] = uint8(int32(float32(v*255) + 0.5))
 		}
 	}
 	if bg[3] == 0 {
@@ -213,7 +220,7 @@ func (s *l8state) row(dst, src []uint8, op float32) {
 		}
 		sa := float32(sa8) * (1.0 / 255)
 		if sa > 0 {
-			sa *= op
+			sa = float32(sa * op) // rounded here so it is never fused into the sum below
 		}
 		if sa <= 0 {
 			// nothing to draw while the source stays transparent
@@ -223,7 +230,7 @@ func (s *l8state) row(dst, src []uint8, op float32) {
 			continue
 		}
 		lab := float32(da8) * (1.0 / 255)
-		ia := lab * (1 - sa)
+		ia := float32(lab * (1 - sa))
 		ao := sa + ia
 		if ao <= 0 {
 			for len(sp) >= 4 && len(dp) >= 4 && sp[3] == sa8 && dp[3] == da8 {
@@ -264,7 +271,7 @@ func (s *l8state) row(dst, src []uint8, op float32) {
 		}
 		for len(sp) >= 4 && len(dp) >= 4 && sp[3] == sa8 && dp[3] == da8 {
 			for c := 0; c < 3; c++ {
-				v := float32(sp[c])*(1.0/255)*sa + float32(dp[c])*(1.0/255)*ia
+				v := float32(float32(sp[c])*(1.0/255)*sa) + float32(float32(dp[c])*(1.0/255)*ia)
 				if ao != 1 {
 					v *= k
 				}
