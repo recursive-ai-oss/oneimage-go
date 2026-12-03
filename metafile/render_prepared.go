@@ -5,10 +5,11 @@ import (
 	"image"
 	"image/color"
 	"math"
+	"sync"
+	"sync/atomic"
 
 	"recursiveai.org/go/oneimage"
 	"recursiveai.org/go/oneimage/internal/geom"
-	"recursiveai.org/go/oneimage/internal/par"
 	"recursiveai.org/go/oneimage/internal/raster"
 	"recursiveai.org/go/oneimage/internal/shape"
 )
@@ -66,7 +67,7 @@ func (r *renderer) planPrepared(cmds []Command) ([]preparedStep, bool) {
 			steps = append(steps, preparedStep{clear: true, color: c.Color})
 		case FillPath:
 			r.cur = cur
-			if r.farOff(c.Path, 0) || c.Mix == MixNop {
+			if r.farOff(c.Path, 0) || c.Mix == MixNop || !r.reaches(reachBox(c.Path, cur, 0, 1, false, false)) {
 				continue
 			}
 			if c.Mix != MixCopyPen && c.Mix != 0 {
@@ -86,7 +87,8 @@ func (r *renderer) planPrepared(cmds []Command) ([]preparedStep, bool) {
 			if p.Paint != nil || p.Plus != nil || p.IsInsideFrame || p.GapColor != nil {
 				return nil, false
 			}
-			if r.farOff(c.Path, p.Width) || c.Mix == MixNop {
+			if r.farOff(c.Path, p.Width) || c.Mix == MixNop ||
+				!r.reaches(reachBox(c.Path, cur, p.Width, p.MiterLimit, p.IsCosmetic, p.Join == JoinMiter)) {
 				continue
 			}
 			if c.Mix != MixCopyPen && c.Mix != 0 {
@@ -98,6 +100,16 @@ func (r *renderer) planPrepared(cmds []Command) ([]preparedStep, bool) {
 		}
 	}
 	return steps, true
+}
+
+// reaches reports whether a shape's reach box meets the picture. A shape that
+// does not draws nothing, so it is not prepared; a box that is not finite is
+// kept and left to the drawing to decide.
+func (r *renderer) reaches(b Rect) bool {
+	if !(b.Left <= b.Right) || !(b.Top <= b.Bottom) {
+		return true
+	}
+	return b.Right >= 0 && b.Left <= float64(r.pm.Rect.Dx()) && b.Bottom >= 0 && b.Top <= float64(r.pm.Rect.Dy())
 }
 
 // solidFloats is the colour a solid brush paints with, as the drawing engine
@@ -221,11 +233,11 @@ func (r *renderer) renderPrepared(ctx context.Context, cmds []Command) (bool, er
 	w, h := r.pm.Rect.Dx(), r.pm.Rect.Dy()
 	workers := oneimage.Parallelism()
 	aa := !r.cfg.noAA
-	par.Rows(workers, len(steps), int64(len(steps))<<14, func(lo, hi int) {
+	preparedEach(workers, len(steps), 8, func(lo, hi int) {
+		if ctxErr(ctx) != nil {
+			return
+		}
 		for i := lo; i < hi; i++ {
-			if i&63 == 0 && ctxErr(ctx) != nil {
-				return
-			}
 			if !steps[i].clear {
 				steps[i].prepare(w, h, aa)
 			}
@@ -252,9 +264,11 @@ func (r *renderer) renderPrepared(ctx context.Context, cmds []Command) (bool, er
 		}
 	}
 	pm := r.pm
-	par.Rows(workers, nb, int64(w)*int64(h)*8, func(lo, hi int) {
-		var sc raster.Scratch
-		cov := make([]float32, w*preparedBand)
+	preparedEachScratch(workers, nb, 1, func(lo, hi int, sc *raster.Scratch, covp *[]float32) {
+		if len(*covp) < w*preparedBand {
+			*covp = make([]float32, w*preparedBand)
+		}
+		cov := *covp
 		for b := lo; b < hi; b++ {
 			if ctxErr(ctx) != nil {
 				return
@@ -270,9 +284,9 @@ func (r *renderer) renderPrepared(ctx context.Context, cmds []Command) (bool, er
 				}
 				rc := *s.rz
 				rc.ResetScratch()
-				rc.SetScratch(sc)
+				rc.SetScratch(*sc)
 				paintPreparedBand(pm, &rc, b, cov, &s.cs)
-				sc = rc.Scratch()
+				*sc = rc.Scratch()
 			}
 		}
 	})
@@ -289,7 +303,7 @@ func paintPreparedBand(pm *oneimage.Pixmap, rc *raster.Rasterizer, b int, cov []
 		row := pm.Pix8[y*pm.Stride+rc.X0*4 : y*pm.Stride+rc.X1*4]
 		cr := cov[(y-y0)*nw : (y-y0+1)*nw]
 		if live := rc.Live(y - y0); live != nil {
-			shape.SolidLive(row, cr, live, cs, cs[3])
+			shape.SolidLive(row, cr, live, rc.Full(y-y0), cs, cs[3])
 			continue
 		}
 		i0, i1 := 0, nw
@@ -303,4 +317,39 @@ func paintPreparedBand(pm *oneimage.Pixmap, rc *raster.Rasterizer, b int, cov []
 			shape.SolidRow(row[4*i0:4*i1], cr[i0:i1], cs, cs[3])
 		}
 	}
+}
+
+// preparedEach calls fn over [0, n) in chunks of chunk items, taken in turn by
+// up to workers goroutines (the caller's goroutine is one of them). The chunks
+// never overlap, so the result does not depend on who takes which.
+func preparedEach(workers, n, chunk int, fn func(lo, hi int)) {
+	preparedEachScratch(workers, n, chunk, func(lo, hi int, _ *raster.Scratch, _ *[]float32) { fn(lo, hi) })
+}
+
+// preparedEachScratch is preparedEach with a rasteriser scratch and a coverage
+// buffer that each goroutine keeps between its chunks.
+func preparedEachScratch(workers, n, chunk int, fn func(lo, hi int, sc *raster.Scratch, cov *[]float32)) {
+	workers = max(1, min(workers, (n+chunk-1)/chunk))
+	var next atomic.Int64
+	work := func() {
+		var sc raster.Scratch
+		var cov []float32
+		for {
+			lo := int(next.Add(int64(chunk))) - chunk
+			if lo >= n {
+				return
+			}
+			fn(lo, min(lo+chunk, n), &sc, &cov)
+		}
+	}
+	var wg sync.WaitGroup
+	for k := 1; k < workers; k++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			work()
+		}()
+	}
+	work()
+	wg.Wait()
 }

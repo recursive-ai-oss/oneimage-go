@@ -94,17 +94,39 @@ func SolidRow(row []uint8, cov []float32, cs *[4]float32, as float32) {
 
 // SolidLive is SolidRow for a row whose coverage is known to be zero outside
 // the blocks set in live (the bits of [raster.Rasterizer.Live]); row and cov
-// start at the same column. Neighbouring blocks are painted as one run.
-func SolidLive(row []uint8, cov []float32, live []uint64, cs *[4]float32, as float32) {
+// start at the same column. Neighbouring blocks are painted as one run. When
+// the colour is opaque, the blocks set in full (the bits of
+// [raster.Rasterizer.Full], or nil) are all coverage 1 and are stored without
+// looking at cov.
+func SolidLive(row []uint8, cov []float32, live, full []uint64, cs *[4]float32, as float32) {
 	nw := len(cov)
 	nblk := (nw + 2 + 1<<raster.BlockShift - 1) >> raster.BlockShift
+	if as < 1 {
+		full = nil
+	}
+	var solid uint32
+	if full != nil {
+		solid = uint32(Byte8(cs[0])) | uint32(Byte8(cs[1]))<<8 | uint32(Byte8(cs[2]))<<16 | 255<<24
+	}
 	for b := 0; b < nblk; {
 		if live[b>>6]>>(b&63)&1 == 0 {
 			b++
 			continue
 		}
+		if full != nil && full[b>>6]>>(b&63)&1 != 0 {
+			e := b + 1
+			for e < nblk && full[e>>6]>>(e&63)&1 != 0 {
+				e++
+			}
+			lo, hi := b<<raster.BlockShift, min(e<<raster.BlockShift, nw)
+			for i := lo; i < hi; i++ {
+				binary.LittleEndian.PutUint32(row[4*i:], solid)
+			}
+			b = e
+			continue
+		}
 		e := b + 1
-		for e < nblk && live[e>>6]>>(e&63)&1 != 0 {
+		for e < nblk && live[e>>6]>>(e&63)&1 != 0 && (full == nil || full[e>>6]>>(e&63)&1 == 0) {
 			e++
 		}
 		lo, hi := b<<raster.BlockShift, min(e<<raster.BlockShift, nw)

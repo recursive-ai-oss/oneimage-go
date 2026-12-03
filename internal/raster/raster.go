@@ -46,6 +46,7 @@ type Rasterizer struct {
 	xs             []xing
 	live           []uint64
 	nbw            int
+	nlive          int // words of liveness bits; the full-block bits follow them
 	liveOK         bool
 }
 
@@ -310,8 +311,13 @@ func (r *Rasterizer) rowsAA(edges []edge, y0, rows, nw int, out []float32) {
 			rLast = y0 + rows - 1
 		}
 		for row := rFirst; row <= rLast; row++ {
-			sy := math.Max(ya, float64(row))
-			ey := math.Min(yb, float64(row+1))
+			sy, ey := float64(row), float64(row+1)
+			if ya > sy {
+				sy = ya
+			}
+			if yb < ey {
+				ey = yb
+			}
 			dy := ey - sy
 			if dy <= 0 {
 				continue
@@ -332,6 +338,7 @@ func (r *Rasterizer) rowsAA(edges []edge, y0, rows, nw int, out []float32) {
 		a := acc[k*aw : (k+1)*aw]
 		o := out[k*nw : (k+1)*nw]
 		dw := dirty[k*nbw : (k+1)*nbw]
+		fw := r.live[r.nlive+k*nbw : r.nlive+(k+1)*nbw]
 		s := 0.0
 		for b := 0; b < nblk; b++ {
 			lo := b << BlockShift
@@ -344,18 +351,26 @@ func (r *Rasterizer) rowsAA(edges []edge, y0, rows, nw int, out []float32) {
 						o[i] = c
 					}
 					dw[b>>6] |= 1 << (b & 63)
+					if c == 1 {
+						fw[b>>6] |= 1 << (b & 63)
+					}
 				}
 				continue
 			}
 			if r.rule == NonZero {
 				for i := lo; i < end; i++ {
 					s += a[i]
+					// Plain compares, no else: the compiler turns these into
+					// conditional moves, which an edge pixel's coverage of any
+					// size would otherwise mispredict.
 					c := math.Abs(s)
 					if c > 1 {
 						c = 1
-					} else if c < 1e-6 {
+					}
+					if c < 1e-6 {
 						c = 0
-					} else if c > 1-1e-6 {
+					}
+					if c > 1-1e-6 {
 						c = 1
 					}
 					o[i] = float32(c)
@@ -399,14 +414,15 @@ func (r *Rasterizer) coverOf(s float64) float32 {
 // ensureLive sizes and clears the liveness bits of a band of rows.
 func (r *Rasterizer) ensureLive(rows, nbw int) []uint64 {
 	need := rows * nbw
-	if cap(r.live) < need {
-		r.live = make([]uint64, need)
+	if cap(r.live) < 2*need {
+		r.live = make([]uint64, 2*need)
 	}
-	r.live = r.live[:need]
+	r.live = r.live[:2*need]
 	clear(r.live)
 	r.nbw = nbw
+	r.nlive = need
 	r.liveOK = true
-	return r.live
+	return r.live[:need]
 }
 
 // Live returns the liveness bits of row k of the band Rows last computed: bit b
@@ -414,10 +430,20 @@ func (r *Rasterizer) ensureLive(rows, nbw int) []uint64 {
 // coverage; the other columns of the row are zero. It returns nil when the
 // band was not computed with coverage areas (then every column may be set).
 func (r *Rasterizer) Live(k int) []uint64 {
-	if !r.liveOK || (k+1)*r.nbw > len(r.live) {
+	if !r.liveOK || (k+1)*r.nbw > r.nlive {
 		return nil
 	}
 	return r.live[k*r.nbw : (k+1)*r.nbw]
+}
+
+// Full returns, for row k of the band Rows last computed, the bits of the
+// blocks whose columns all have coverage exactly 1 (a subset of the blocks
+// [Rasterizer.Live] has set), or nil when Live would.
+func (r *Rasterizer) Full(k int) []uint64 {
+	if !r.liveOK || (k+1)*r.nbw > r.nlive {
+		return nil
+	}
+	return r.live[r.nlive+k*r.nbw : r.nlive+(k+1)*r.nbw]
 }
 
 // accumulate adds one edge piece inside a pixel row, running from x sx at the

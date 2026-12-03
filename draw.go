@@ -304,7 +304,7 @@ func (j *drawJob) run(r, clip *raster.Rasterizer) {
 func (j *drawJob) rowLive(y, x0 int, cov []float32, live []uint64) {
 	p := j.dp.p
 	row := p.Pix8[y*p.Stride+x0*4 : y*p.Stride+(x0+len(cov))*4]
-	shape.SolidLive(row, cov, live, &j.solid, j.solid[3]*float32(j.o.opacity))
+	shape.SolidLive(row, cov, live, nil, &j.solid, j.solid[3]*float32(j.o.opacity))
 }
 
 // drawScratch holds the buffers one band worker reuses between fills.

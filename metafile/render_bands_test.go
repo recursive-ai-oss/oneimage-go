@@ -3,6 +3,7 @@ package metafile
 import (
 	"bytes"
 	"encoding/binary"
+	"image"
 	"testing"
 
 	"recursiveai.org/go/oneimage"
@@ -108,7 +109,7 @@ func TestPreparedRenderMatchesBandedReplay(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r := &renderer{base: Matrix{1, 0, 0, 1, 0, 0}, cfg: &renderConfig{}}
+	r := &renderer{pm: oneimage.NewPixmap(image.Rect(0, 0, 500, 380), oneimage.NRGBA8), base: Matrix{1, 0, 0, 1, 0, 0}, cfg: &renderConfig{}}
 	if _, ok := r.planPrepared(doc.cmds); !ok {
 		t.Fatal("the test picture should be drawn by the prepared path")
 	}

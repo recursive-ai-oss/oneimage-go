@@ -79,6 +79,16 @@ func bandPlan(cmds []Command, base Matrix) ([]bandBox, bool) {
 // reach from the centre line (half its width, square caps and miter joins
 // reach further) and a margin for edge pixels and half-pixel placement.
 func bandReach(p Outline, cur Matrix, width, miter float64, cosmetic, miterJoin bool) bandBox {
+	b := reachBox(p, cur, width, miter, cosmetic, miterJoin)
+	if !(b.Top <= b.Bottom) || math.IsInf(b.Top, 0) || math.IsInf(b.Bottom, 0) {
+		return bandBox{math.Inf(-1), math.Inf(1)}
+	}
+	return bandBox{b.Top, b.Bottom}
+}
+
+// reachBox is the box of output pixels a path under cur can touch: its mapped
+// box grown by the pen's reach and a margin (see bandReach).
+func reachBox(p Outline, cur Matrix, width, miter float64, cosmetic, miterJoin bool) Rect {
 	b := p.Transform(cur).Bounds()
 	w := 0.0
 	if width > 0 {
@@ -94,11 +104,7 @@ func bandReach(p Outline, cur Matrix, width, miter float64, cosmetic, miterJoin 
 		w = w / 2 * f
 	}
 	m := w + 4
-	top, bottom := b.Top-m, b.Bottom+m
-	if !(top <= bottom) || math.IsInf(top, 0) || math.IsInf(bottom, 0) {
-		return bandBox{math.Inf(-1), math.Inf(1)}
-	}
-	return bandBox{top, bottom}
+	return Rect{Left: b.Left - m, Top: b.Top - m, Right: b.Right + m, Bottom: b.Bottom + m}
 }
 
 // renderBands draws cmds into r.pm in bands; boxes is bandPlan's result.

@@ -51,10 +51,7 @@ type quickPoly struct {
 // collapses to fewer than three points is returned with ok set and no points.
 func qsnap(pts []float64) (poly quickPoly, ok bool) {
 	n := len(pts) / 2
-	if n > quickMaxPoints {
-		return poly, false
-	}
-	c := make([]qpt, 0, n)
+	c := make([]qpt, 0, min(n, quickMaxPoints+1))
 	for i := 0; i < n; i++ {
 		x, y := pts[2*i], pts[2*i+1]
 		if !(math.Abs(x) <= MaxCoord && math.Abs(y) <= MaxCoord) {
@@ -63,6 +60,9 @@ func qsnap(pts []float64) (poly quickPoly, ok bool) {
 		p := qpt{int64(math.Round(x * Grid)), int64(math.Round(y * Grid))}
 		if len(c) > 0 && c[len(c)-1] == p {
 			continue
+		}
+		if len(c) == quickMaxPoints {
+			return poly, false // too many distinct points for the quadratic checks
 		}
 		c = append(c, p)
 	}
@@ -73,25 +73,8 @@ func qsnap(pts []float64) (poly quickPoly, ok bool) {
 	if n < 3 {
 		return poly, true
 	}
-	for i := 0; i < n; i++ {
-		a, b := c[i], c[(i+1)%n]
-		for j := i + 1; j < n; j++ {
-			p, q := c[j], c[(j+1)%n]
-			if j == i+1 || (i == 0 && j == n-1) {
-				// Neighbours: collinear and folding back is a spike.
-				s, t, u := a, b, q
-				if j != i+1 {
-					s, t, u = p, q, b
-				}
-				if qorient(s, t, u) == 0 && (t[0]-s[0])*(u[0]-t[0])+(t[1]-s[1])*(u[1]-t[1]) < 0 {
-					return poly, false
-				}
-				continue
-			}
-			if qmeet(a, b, p, q) {
-				return poly, false
-			}
-		}
+	if !qsimple(c) {
+		return poly, false
 	}
 	poly.pts = c
 	poly.x0, poly.y0, poly.x1, poly.y1 = c[0][0], c[0][1], c[0][0], c[0][1]
@@ -105,6 +88,122 @@ func qsnap(pts []float64) (poly quickPoly, ok bool) {
 		return poly, false
 	}
 	return poly, true
+}
+
+// qstrips is how many horizontal strips the edge tests of a polygon of n
+// points sort their edges into: a pair of edges can only meet within a strip
+// both reach, so the pairs tested are the neighbours in a strip, not all.
+func qstrips(n int) int { return min(max(int(math.Sqrt(float64(n))), 1), 24) }
+
+// qedgeRange is the lowest and highest y of the edge from a to b.
+func qedgeRange(a, b qpt) (lo, hi int64) {
+	if a[1] < b[1] {
+		return a[1], b[1]
+	}
+	return b[1], a[1]
+}
+
+// qbuckets sorts the edges of the closed polygon c into k strips of its own y
+// range: edge i is in strips first[i] to last[i], and strip s holds
+// list[start[s]:start[s+1]], ascending.
+type qbuckets struct {
+	minY, span int64
+	k          int
+	first      [quickMaxPoints]int8
+	last       [quickMaxPoints]int8
+	start      [26]int32
+	list       []int16
+}
+
+func (q *qbuckets) strip(y int64) int {
+	return min(int((y-q.minY)*int64(q.k)/q.span), q.k-1)
+}
+
+func (q *qbuckets) build(c []qpt) {
+	n := len(c)
+	q.k = qstrips(n)
+	minY, maxY := c[0][1], c[0][1]
+	for _, p := range c {
+		minY, maxY = min(minY, p[1]), max(maxY, p[1])
+	}
+	q.minY, q.span = minY, maxY-minY+1
+	q.start = [26]int32{}
+	total := 0
+	for i := 0; i < n; i++ {
+		lo, hi := qedgeRange(c[i], c[(i+1)%n])
+		q.first[i], q.last[i] = int8(q.strip(lo)), int8(q.strip(hi))
+		for s := q.first[i]; s <= q.last[i]; s++ {
+			q.start[s+1]++
+			total++
+		}
+	}
+	for s := 0; s < q.k; s++ {
+		q.start[s+1] += q.start[s]
+	}
+	q.list = make([]int16, total)
+	var fill [26]int32
+	for i := 0; i < n; i++ {
+		for s := q.first[i]; s <= q.last[i]; s++ {
+			q.list[q.start[s]+fill[s]] = int16(i)
+			fill[s]++
+		}
+	}
+}
+
+// qsimple reports whether the closed polygon c (at least three points, no
+// repeated neighbours) is simple: no two edges meet except neighbours at their
+// shared vertex, and no edge folds back along its neighbour.
+func qsimple(c []qpt) bool {
+	n := len(c)
+	for i := 0; i < n; i++ {
+		// Neighbours: collinear and folding back is a spike.
+		a, b, d := c[i], c[(i+1)%n], c[(i+2)%n]
+		if qorient(a, b, d) == 0 && (b[0]-a[0])*(d[0]-b[0])+(b[1]-a[1])*(d[1]-b[1]) < 0 {
+			return false
+		}
+	}
+	var q qbuckets
+	q.build(c)
+	for s := 0; s < q.k; s++ {
+		l := q.list[q.start[s]:q.start[s+1]]
+		for x, i := range l {
+			for _, j := range l[x+1:] {
+				// the pair is tested in the first strip both edges reach
+				if int(max(q.first[i], q.first[j])) != s {
+					continue
+				}
+				if j == i+1 || (i == 0 && int(j) == n-1) {
+					continue
+				}
+				if qmeet(c[i], c[(int(i)+1)%n], c[j], c[(int(j)+1)%n]) {
+					return false
+				}
+			}
+		}
+	}
+	return true
+}
+
+// qcross reports whether an edge of polygon a meets an edge of polygon b.
+func qcross(a, b []qpt) bool {
+	var q qbuckets
+	q.build(b)
+	maxY := q.minY + q.span - 1
+	for k, p := range a {
+		r := a[(k+1)%len(a)]
+		lo, hi := qedgeRange(p, r)
+		if hi < q.minY || lo > maxY {
+			continue
+		}
+		for s := q.strip(max(lo, q.minY)); s <= q.strip(min(hi, maxY)); s++ {
+			for _, m := range q.list[q.start[s]:q.start[s+1]] {
+				if qmeet(p, r, b[m], b[(int(m)+1)%len(b)]) {
+					return true
+				}
+			}
+		}
+	}
+	return false
 }
 
 // qinside reports whether the point p is inside the polygon (even-odd
@@ -153,13 +252,8 @@ func ResolveQuick(fl *geom.Flat) (geom.Flat, bool) {
 			if a.x1 < b.x0 || b.x1 < a.x0 || a.y1 < b.y0 || b.y1 < a.y0 {
 				continue
 			}
-			for k, p := range a.pts {
-				q := a.pts[(k+1)%len(a.pts)]
-				for m, r := range b.pts {
-					if qmeet(p, q, r, b.pts[(m+1)%len(b.pts)]) {
-						return geom.Flat{}, false
-					}
-				}
+			if qcross(a.pts, b.pts) {
+				return geom.Flat{}, false
 			}
 		}
 	}
