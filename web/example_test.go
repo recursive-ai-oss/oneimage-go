@@ -71,7 +71,7 @@ func ExampleProcessor_ParseQuery() {
 
 // With a signing key, only URLs made by the signer are served.
 func ExampleSigner() {
-	signer := web.NewSigner([]byte("0123456789abcdef0123456789abcdef"), web.SHA256)
+	signer := web.NewSigner([]byte("0123456789abcdef0123456789abcdef"), web.HMACSHA256)
 	_, h := exampleServer(web.WithSigner(signer))
 	code := func(target string) int {
 		rec := httptest.NewRecorder()
@@ -88,7 +88,7 @@ func ExampleSigner() {
 func ExampleWithPresetsOnly() {
 	_, h := exampleServer(
 		web.WithPresets(map[string]string{"thumb": "width=16&height=16&fit=cover&format=png"}),
-		web.WithPresetsOnly())
+		web.WithPresetsOnly(true))
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest("GET", "/photos/cat.png?preset=thumb&width=999&format=jpeg", nil))
 	img, _ := oneimage.DecodeBytes(rec.Body.Bytes())

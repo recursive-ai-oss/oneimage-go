@@ -346,3 +346,19 @@ func warpLayer(src *layer, m mat, want image.Rectangle) *layer {
 	}
 	return out
 }
+
+// underlay composites the layer over a premultiplied background colour, so
+// that a pixel the layer leaves transparent takes the colour. A fully
+// transparent colour changes nothing.
+func (l *layer) underlay(bg [4]float32) {
+	if bg[3] <= 0 {
+		return
+	}
+	for i := 0; i < len(l.pix); i += 4 {
+		k := 1 - l.pix[i+3]
+		l.pix[i] += bg[0] * k
+		l.pix[i+1] += bg[1] * k
+		l.pix[i+2] += bg[2] * k
+		l.pix[i+3] += bg[3] * k
+	}
+}

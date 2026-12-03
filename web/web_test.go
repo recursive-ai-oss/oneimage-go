@@ -7,6 +7,7 @@ import (
 	"image"
 	"image/color"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -87,7 +88,7 @@ func newRig(t *testing.T, fsys fstest.MapFS, opts ...web.Option) *rig {
 			r.canons = append(r.canons, p.Canonical)
 			r.mu.Unlock()
 		}),
-		web.WithErrorLog(func(err error) { t.Errorf("error log: %v", err) }),
+		web.WithLogger(slog.New(slog.NewTextHandler(testWriter{t}, nil))),
 	}, opts...)
 	r.p, err = web.New(opts...)
 	if err != nil {
@@ -206,7 +207,7 @@ func TestStatusCodes(t *testing.T) {
 	good := encoded(t, testPicture(64, 48), "png")
 	fsys := newFS(map[string][]byte{"a.png": good, "junk.png": []byte("not an image at all"), "big.png": good}, modOld)
 	r := newRig(t, fsys, web.WithMaxSize(100, 80, 4000), web.WithMaxQueryLength(60),
-		web.WithRejectUnknown("utm_source"), web.WithPresets(map[string]string{"t": "width=8&format=png"}))
+		web.WithRejectUnknown(true, "utm_source"), web.WithPresets(map[string]string{"t": "width=8&format=png"}))
 	for _, tc := range []struct {
 		target string
 		want   int
@@ -255,7 +256,7 @@ func TestSourceLimits(t *testing.T) {
 
 func TestSignedURLs(t *testing.T) {
 	key := bytes.Repeat([]byte{7}, 32)
-	signer := web.NewSigner(key, web.SHA256)
+	signer := web.NewSigner(key, web.HMACSHA256)
 	fsys := newFS(map[string][]byte{"p/cat.png": encoded(t, testPicture(64, 48), "png"), "p/café.png": encoded(t, testPicture(8, 8), "png")}, modOld)
 	r := newRig(t, fsys, web.WithSigner(signer), web.WithPresets(map[string]string{"t": "width=8&format=png"}))
 
@@ -286,18 +287,18 @@ func TestSignedURLs(t *testing.T) {
 	if !signer.Verify("/p/cat.png", "width=8&format=png&hmac="+tok) || signer.Verify("/p/dog.png", "width=8&format=png&hmac="+tok) {
 		t.Error("Verify")
 	}
-	if got := web.NewSigner(nil, web.SHA256).Sign("/a.png?w=1"); got != "/a.png?w=1" {
+	if got := web.NewSigner(nil, web.HMACSHA256).Sign("/a.png?w=1"); got != "/a.png?w=1" {
 		t.Errorf("a disabled signer changed the URL: %s", got)
 	}
 }
 
 func TestHMACKnownAnswers(t *testing.T) {
 	// RFC 4231 test case 2.
-	got := web.Token("what do ya want for nothing?", []byte("Jefe"), web.SHA256)
+	got := web.NewSigner([]byte("Jefe"), web.HMACSHA256).Token("what do ya want for nothing?")
 	if want := "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843"; got != want {
 		t.Errorf("sha256 %s", got)
 	}
-	got = web.Token("what do ya want for nothing?", []byte("Jefe"), web.SHA384)
+	got = web.NewSigner([]byte("Jefe"), web.HMACSHA384).Token("what do ya want for nothing?")
 	if want := "af45d2e376484031617f78d2b58a6b1b9c7ef464f5a01b47e42ec3736322445e8e2240ca5e69e2c78b3239ecfab21649"; got != want {
 		t.Errorf("sha384 %s", got)
 	}
@@ -512,7 +513,7 @@ func TestMetadataAndOrientation(t *testing.T) {
 
 func TestPresetsOnly(t *testing.T) {
 	fsys := newFS(map[string][]byte{"a.png": encoded(t, testPicture(64, 48), "png")}, modOld)
-	r := newRig(t, fsys, web.WithPresetsOnly(), web.WithPresets(map[string]string{"thumb": "width=12&height=12&fit=cover&format=png"}))
+	r := newRig(t, fsys, web.WithPresetsOnly(true), web.WithPresets(map[string]string{"thumb": "width=12&height=12&fit=cover&format=png"}))
 	rec := r.get("/a.png?preset=thumb&width=100&format=jpeg&q=1")
 	if got := decodeBody(t, rec); rec.Code != 200 || got.Width() != 12 || got.Format != "png" {
 		t.Errorf("preset with extras: status %d", rec.Code)
@@ -595,7 +596,7 @@ func TestCanonicalCommands(t *testing.T) {
 
 func TestDiskCacheLayout(t *testing.T) {
 	dir := t.TempDir()
-	c, err := web.NewDiskCache(dir, web.CacheHashLength(40), web.CacheFolderDepth(1), web.CacheFolderNameLength(3))
+	c, err := web.NewDiskCache(dir, web.WithHashLength(40), web.WithFolderDepth(1), web.WithFolderNameLength(3))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -627,10 +628,10 @@ func TestDiskCacheLayout(t *testing.T) {
 	if err := c.Set(context.Background(), "../x", e); err == nil {
 		t.Error("Set accepted a non-hash name")
 	}
-	if _, err := web.NewDiskCache(dir, web.CacheHashLength(5)); err == nil {
+	if _, err := web.NewDiskCache(dir, web.WithHashLength(5)); err == nil {
 		t.Error("hash length 5 accepted")
 	}
-	if _, err := web.NewDiskCache(dir, web.CacheHashLength(12), web.CacheFolderDepth(8)); err == nil {
+	if _, err := web.NewDiskCache(dir, web.WithHashLength(12), web.WithFolderDepth(8)); err == nil {
 		t.Error("folders longer than the name accepted")
 	}
 }
@@ -659,11 +660,11 @@ func TestFSProviderRefusesEscapes(t *testing.T) {
 
 func TestProcessAll(t *testing.T) {
 	fsys := newFS(map[string][]byte{"a.png": encoded(t, testPicture(64, 48), "png")}, modOld)
-	r := newRig(t, fsys, web.WithProcessAll(), web.WithMaxSize(4096, 4096, 100))
+	r := newRig(t, fsys, web.WithProcessAll(true), web.WithMaxSize(4096, 4096, 100))
 	if rec := r.get("/a.png"); rec.Code != 400 {
 		t.Errorf("a plain request over the pixel limit: %d", rec.Code)
 	}
-	r = newRig(t, fsys, web.WithProcessAll())
+	r = newRig(t, fsys, web.WithProcessAll(true))
 	if rec := r.get("/a.png"); rec.Code != 200 || r.made.Load() != 1 {
 		t.Errorf("a plain request: %d, made %d", rec.Code, r.made.Load())
 	}
@@ -695,4 +696,12 @@ func TestReducedDecodeOfOrientedJPEG(t *testing.T) {
 			t.Errorf("%s: got %dx%d, want %dx%d", tc.q, got.Width(), got.Height(), tc.w, tc.h)
 		}
 	}
+}
+
+// testWriter fails the test on any logged error.
+type testWriter struct{ t *testing.T }
+
+func (w testWriter) Write(p []byte) (int, error) {
+	w.t.Errorf("error log: %s", p)
+	return len(p), nil
 }

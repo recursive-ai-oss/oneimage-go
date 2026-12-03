@@ -54,8 +54,8 @@ func (e *emfInterp) regionRects(o, n int) ([]Rect, bool) {
 	return rs, true
 }
 
-func rectsPath(rs []Rect, m Matrix) Path {
-	pb := NewPathBuilder(4*len(rs) + 8)
+func rectsPath(rs []Rect, m Matrix) Outline {
+	pb := newOutlineBuilder(4*len(rs) + 8)
 	for _, r := range rs {
 		r = r.Normalized()
 		pts := [4]Point{pt(r.Left, r.Top), pt(r.Right, r.Top), pt(r.Right, r.Bottom), pt(r.Left, r.Bottom)}
@@ -94,7 +94,7 @@ func (e *emfInterp) extSelectClipRgn() {
 	e.emit(Clip{Base: Base{e.rec}, Mode: m, Path: rectsPath(rs, e.total()), Rule: NonZero})
 }
 
-func (e *emfInterp) brushByHandle(h uint32) (Brush, bool) {
+func (e *emfInterp) brushByHandle(h uint32) (Paint, bool) {
 	var o object
 	if h&0x80000000 != 0 {
 		o = e.stock(int(h & 0x7FFFFFFF))
@@ -110,7 +110,7 @@ func (e *emfInterp) brushByHandle(h uint32) (Brush, bool) {
 func (e *emfInterp) regionPaint(typ int) {
 	var rs []Rect
 	var ok bool
-	var br Brush
+	var br Paint
 	mix := e.dc.rop2
 	var sw, sh float64
 	hdr := 0
@@ -141,7 +141,7 @@ func (e *emfInterp) regionPaint(typ int) {
 			return
 		}
 		e.ensureTransform()
-		e.emit(FillPath{Base: Base{e.rec}, Path: path, Rule: NonZero, Brush: br, Mix: mix})
+		e.emit(FillPath{Base: Base{e.rec}, Path: path, Rule: NonZero, Paint: br, Mix: mix})
 	case emrFrameRgn:
 		if br == nil {
 			return
@@ -153,7 +153,7 @@ func (e *emfInterp) regionPaint(typ int) {
 			e.emit(Clip{Base: Base{e.rec}, Mode: ClipIntersect, Path: path.Transform(t), Rule: NonZero})
 			e.emit(Clip{Base: Base{e.rec}, Mode: ClipExclude, Path: path.Transform(Matrix{1, 0, 0, 1, d.X, d.Y}).Transform(t), Rule: NonZero})
 			e.ensureTransform()
-			e.emit(FillPath{Base: Base{e.rec}, Path: path, Rule: NonZero, Brush: br, Mix: mix})
+			e.emit(FillPath{Base: Base{e.rec}, Path: path, Rule: NonZero, Paint: br, Mix: mix})
 			e.restore()
 		}
 	case emrInvertRgn:
@@ -162,7 +162,7 @@ func (e *emfInterp) regionPaint(typ int) {
 		e.ensureTransform()
 		d := &e.dc
 		e.emit(Blit{
-			Base: Base{e.rec}, Rop: 0x00550009, Brush: br, Stretch: d.stretch, ConstantAlpha: 255,
+			Base: Base{e.rec}, Rop: 0x00550009, Paint: br, Stretch: d.stretch, ConstantAlpha: 255,
 			TextColor: d.textColor, BackgroundColor: d.bkColor,
 			DestTopLeft: pt(bounds.Left, bounds.Top), DestTopRight: pt(bounds.Right, bounds.Top), DestBottomLeft: pt(bounds.Left, bounds.Bottom),
 		})
@@ -496,7 +496,7 @@ func (e *emfInterp) emitBlit(b blitRec, kind BlitKind, alpha uint8, perPixel boo
 	} else {
 		c.TransparentColor = color.NRGBA{}
 	}
-	c.Brush = e.brushSpec(d.brush.brush)
+	c.Paint = e.brushSpec(d.brush.brush)
 	if dest != nil {
 		c.DestTopLeft, c.DestTopRight, c.DestBottomLeft = dest[0], dest[1], dest[2]
 	} else {

@@ -92,7 +92,9 @@ func isFontFileName(name string) bool {
 	return false
 }
 
-// StandardFontDirs returns the directories where the running operating system
+// StandardFontDirs is a table of operating-system font paths, for the caller to
+// open; the library itself never opens them. It returns the directories where
+// the running operating system
 // installs fonts, as absolute paths that may or may not exist: on Linux
 // /usr/share/fonts, /usr/local/share/fonts and ~-less system locations; on
 // macOS /System/Library/Fonts, /Library/Fonts; on Windows C:\Windows\Fonts.

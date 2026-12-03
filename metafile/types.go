@@ -3,6 +3,8 @@ package metafile
 import (
 	"image/color"
 	"strconv"
+
+	"recursiveai.org/go/oneimage"
 )
 
 // Kind says which family a file belongs to.
@@ -37,7 +39,8 @@ type Info struct {
 	Frame Rect
 	// DeviceWidth and DeviceHeight are the reference device size in pixels;
 	// DeviceWidthMM and DeviceHeightMM the same device in millimetres.
-	DeviceWidth, DeviceHeight     int
+	DeviceWidth, DeviceHeight int
+	// DeviceWidth and DeviceHeight are the reference device size in pixels; DeviceWidthMM and DeviceHeightMM the same device in millimetres.
 	DeviceWidthMM, DeviceHeightMM float64
 	// PictureRectangle is the part of device space the picture occupies: the
 	// frame converted to reference-device pixels. Width and Height of the
@@ -74,7 +77,10 @@ type Command interface {
 }
 
 // Base carries the record index every command has.
-type Base struct{ Record int }
+type Base struct {
+	// Record is the index of the source record; see [Command.RecordIndex].
+	Record int
+}
 
 // RecordIndex implements [Command].
 func (b Base) RecordIndex() int { return b.Record }
@@ -82,6 +88,7 @@ func (b Base) RecordIndex() int { return b.Record }
 // BeginPicture is always the first command.
 type BeginPicture struct {
 	Base
+	// Info is the header's facts.
 	Info Info
 }
 
@@ -96,6 +103,7 @@ type Restore struct{ Base }
 // folded into it.
 type SetTransform struct {
 	Base
+	// Transform maps logical coordinates to picture device units.
 	Transform Matrix
 }
 
@@ -112,26 +120,33 @@ const (
 	ClipXor
 )
 
-// FillRule is the winding rule of a fill.
-type FillRule uint8
+// FillRule is the winding rule of a fill; it is [oneimage.FillRule], whose
+// values mean the same here.
+type FillRule = oneimage.FillRule
 
 // The fill rules.
 const (
-	NonZero FillRule = iota
-	EvenOdd
+	// NonZero encloses points whose winding number is not zero.
+	NonZero = oneimage.FillNonZero
+	// EvenOdd encloses points a ray from outside crosses an odd number of times.
+	EvenOdd = oneimage.FillEvenOdd
 )
 
 // Clip combines a shape, in picture device units, with the current clip.
 type Clip struct {
 	Base
+	// Mode says how Path combines with the current clip.
 	Mode ClipMode
-	Path Path
+	// Path is the clip shape in picture device units.
+	Path Outline
+	// Rule is the winding rule of Path.
 	Rule FillRule
 }
 
 // OffsetClip moves the current clip by Delta device units.
 type OffsetClip struct {
 	Base
+	// Delta is the offset in picture device units.
 	Delta Point
 }
 
@@ -162,10 +177,14 @@ const (
 // FillPath fills a path in logical units.
 type FillPath struct {
 	Base
-	Path  Path
-	Rule  FillRule
-	Brush Brush
-	Mix   MixMode
+	// Path is the shape to fill, in logical units.
+	Path Outline
+	// Rule is the winding rule of Path.
+	Rule FillRule
+	// Paint is what fills the shape.
+	Paint Paint
+	// Mix says how the paint combines with the destination; 0 and [MixCopyPen] replace it.
+	Mix MixMode
 }
 
 // LineCap is the shape of a stroke's ends.
@@ -199,22 +218,33 @@ const (
 
 // PlusPenData is what an EMF+ pen adds to a [PenSpec].
 type PlusPenData struct {
-	DashOffset       float64
-	DashCap          LineCap
-	Alignment        PenAlignment
+	// DashOffset is the distance into the dash pattern at which the line starts, in pen widths.
+	DashOffset float64
+	// DashCap is the shape of the ends of each dash.
+	DashCap LineCap
+	// Alignment says on which side of the path the pen draws.
+	Alignment PenAlignment
+	// StartCap and EndCap are the EMF+ line cap codes of the line's two ends (0 flat, 1 square, 2 round, 3 triangle, and the anchor caps from 0x10).
 	StartCap, EndCap int
-	Compound         []float32
-	Transform        *Matrix
+	// Compound lists the start and end of each compound line part as fractions of the pen width.
+	Compound []float32
+	// Transform is the pen's own transform, or nil.
+	Transform *Matrix
 }
 
 // PenSpec is a resolved pen.
 type PenSpec struct {
 	// Width is in logical units; a cosmetic pen is one device pixel.
-	Width      float64
+	Width float64
+	// IsCosmetic reports a cosmetic pen: one device pixel wide whatever Width says.
 	IsCosmetic bool
-	Color      color.NRGBA
-	Cap        LineCap
-	Join       LineJoin
+	// Color is the stroke colour, used when Paint is nil.
+	Color color.NRGBA
+	// Cap is the shape of the ends of open lines.
+	Cap LineCap
+	// Join is the shape of corners.
+	Join LineJoin
+	// MiterLimit is the longest miter, as a multiple of half the width.
 	MiterLimit float64
 	// Dashes are on/off lengths in logical units (pen widths for geometric
 	// preset styles are already multiplied out); nil for a solid pen.
@@ -222,8 +252,9 @@ type PenSpec struct {
 	// GapColor is what shows between dashes (the opaque background colour),
 	// nil when the gaps are transparent.
 	GapColor *color.NRGBA
-	// Brush, when not nil, paints the stroke instead of Color.
-	Brush         Brush
+	// Paint, when not nil, paints the stroke instead of Color.
+	Paint Paint
+	// IsInsideFrame reports a pen that draws inside the shape's frame (PS_INSIDEFRAME).
 	IsInsideFrame bool
 	// Plus is set for EMF+ pens.
 	Plus *PlusPenData
@@ -232,9 +263,12 @@ type PenSpec struct {
 // StrokePath strokes a path in logical units.
 type StrokePath struct {
 	Base
-	Path Path
-	Pen  PenSpec
-	Mix  MixMode
+	// Path is the shape to stroke, in logical units.
+	Path Outline
+	// Pen is the resolved pen.
+	Pen PenSpec
+	// Mix says how the stroke combines with the destination; 0 and [MixCopyPen] replace it.
+	Mix MixMode
 }
 
 // BlitKind says how a [Blit] combines source and destination.
@@ -262,24 +296,29 @@ const (
 // parallelogram, with a ternary raster operation.
 type Blit struct {
 	Base
+	// Bitmap is the source picture; nil means the Paint pattern.
 	Bitmap *DIB
 	// Source is the rectangle of the bitmap in pixels.
 	Source Rect
 	// DestTopLeft, DestTopRight and DestBottomLeft place the source rectangle.
 	DestTopLeft, DestTopRight, DestBottomLeft Point
 	// Rop is the ternary raster operation (SRCCOPY = 0x00CC0020).
-	Rop   uint32
-	Brush Brush
+	Rop uint32
+	// Paint is the brush a raster operation uses as its pattern.
+	Paint Paint
 	// Stretch is the stretch mode in force.
 	Stretch StretchMode
-	Kind    BlitKind
+	// Kind says how source and destination combine.
+	Kind BlitKind
 	// ConstantAlpha and UsePerPixelAlpha apply to BlitAlphaBlend.
-	ConstantAlpha    uint8
+	ConstantAlpha uint8
+	// ConstantAlpha and UsePerPixelAlpha apply to BlitAlphaBlend: the constant alpha, 0 to 255, and whether the source's own alpha counts.
 	UsePerPixelAlpha bool
 	// TransparentColor applies to BlitTransparentColor.
 	TransparentColor color.NRGBA
 	// Mask is a monochrome mask (MaskBlt) placed at MaskOrigin.
-	Mask       *DIB
+	Mask *DIB
+	// MaskOrigin is where Mask starts, in mask pixels.
 	MaskOrigin Point
 	// TextColor and BackgroundColor colour 1-bit sources.
 	TextColor, BackgroundColor color.NRGBA
@@ -287,8 +326,10 @@ type Blit struct {
 
 // GradientVertex is a vertex of a [GradientFill].
 type GradientVertex struct {
+	// Position is the vertex position in logical units.
 	Position Point
-	Color    color.NRGBA
+	// Color is the vertex colour.
+	Color color.NRGBA
 }
 
 // GradientMode is how a [GradientFill] reads its indices.
@@ -305,9 +346,12 @@ const (
 // rectangle modes, triples for triangles.
 type GradientFill struct {
 	Base
+	// Vertices are the points the indices refer to.
 	Vertices []GradientVertex
-	Indices  []int
-	Mode     GradientMode
+	// Indices are pairs of vertex indices for the rectangle modes and triples for triangles.
+	Indices []int
+	// Mode says how Indices are read.
+	Mode GradientMode
 }
 
 // TextHAlign is the horizontal text alignment.
@@ -333,15 +377,20 @@ const (
 // FontSpec is a resolved font. Fonts are not looked up here; the renderer
 // chooses the face.
 type FontSpec struct {
+	// FaceName is the requested face name; the renderer looks it up.
 	FaceName string
 	// Height is the character height in logical units (negative: em height).
-	Height, Width                float64
-	Weight                       int
+	Height, Width float64
+	// Weight is the CSS-like weight, 400 normal and 700 bold; 0 means the default.
+	Weight int
+	// Italic, Underline and StrikeOut are the font's style flags.
 	Italic, Underline, StrikeOut bool
 	// Escapement and Orientation are in tenths of a degree.
 	Escapement, Orientation int
+	// CharSet is GDI's character set number and PitchAndFamily its pitch and family flags; both help choose a substitute face.
 	CharSet, PitchAndFamily int
-	Quality                 int
+	// Quality is GDI's output quality number.
+	Quality int
 }
 
 // DrawText is a GDI text record: UTF-16 text decoded to a string, its font
@@ -349,22 +398,38 @@ type FontSpec struct {
 // and the opaque or clipped rectangle.
 type DrawText struct {
 	Base
-	Text            string
-	IsGlyphIndices  bool
-	Origin          Point
-	Horizontal      TextHAlign
-	Vertical        TextVAlign
-	Font            FontSpec
-	Color           color.NRGBA
-	Advances        []float64
-	Background      *color.NRGBA
+	// Text is the string drawn.
+	Text string
+	// IsGlyphIndices reports that Text holds glyph indices of the font rather than characters.
+	IsGlyphIndices bool
+	// Origin is the reference point in logical units.
+	Origin Point
+	// Horizontal is the horizontal alignment of Origin to the text.
+	Horizontal TextHAlign
+	// Vertical is the vertical alignment of Origin to the text.
+	Vertical TextVAlign
+	// Font is the resolved font.
+	Font FontSpec
+	// Color is the text colour.
+	Color color.NRGBA
+	// Advances are the per-character advances in logical units, or nil when the record has none.
+	Advances []float64
+	// Background is the colour drawn behind the text, or nil for a transparent one.
+	Background *color.NRGBA
+	// OpaqueRectangle is filled with OpaqueColor before the text is drawn, in logical units; nil for none.
 	OpaqueRectangle *Rect
-	OpaqueColor     color.NRGBA
-	ClipRectangle   *Rect
-	RightToLeft     bool
-	CharacterExtra  float64
-	BreakExtra      float64
-	BreakCount      int
+	// OpaqueColor is the fill colour of OpaqueRectangle.
+	OpaqueColor color.NRGBA
+	// ClipRectangle clips the text, in logical units; nil for none.
+	ClipRectangle *Rect
+	// RightToLeft reports right-to-left reading order.
+	RightToLeft bool
+	// CharacterExtra is the extra space after each character, in logical units.
+	CharacterExtra float64
+	// BreakExtra is the extra space for the break characters, in total, in logical units.
+	BreakExtra float64
+	// BreakCount is the number of break characters BreakExtra spreads over.
+	BreakCount int
 }
 
 // CommentKind classifies a metafile comment.
@@ -382,13 +447,16 @@ const (
 // appear as comments).
 type Comment struct {
 	Base
+	// Kind classifies the comment.
 	Kind CommentKind
+	// Data is the comment's payload as stored.
 	Data []byte
 }
 
 // Clear fills the whole surface with a colour (GDI+ Clear).
 type Clear struct {
 	Base
+	// Color is the fill colour.
 	Color color.NRGBA
 }
 
@@ -404,49 +472,72 @@ const (
 // RenderingHints is the whole GDI+ quality state after one of its records.
 type RenderingHints struct {
 	Base
+	// Smoothing, SourceCopy and PixelOffsetHalf are the GDI+ anti-aliasing, source-copy compositing and half-pixel offset settings.
 	Smoothing, SourceCopy, PixelOffsetHalf bool
-	Interpolation                          ImageInterpolation
-	TextHint, TextContrast                 int
-	CompositingQuality                     int
-	RenderingOrigin                        Point
+	// Interpolation is the image sampling in force.
+	Interpolation ImageInterpolation
+	// TextHint is the EMF+ text rendering hint and TextContrast the gamma setting, as stored.
+	TextHint, TextContrast int
+	// CompositingQuality is the EMF+ compositing quality, as stored.
+	CompositingQuality int
+	// RenderingOrigin is the origin of dithering and hatch patterns, in device units.
+	RenderingOrigin Point
 }
 
 // StringFormatSpec is a resolved GDI+ string format.
 type StringFormatSpec struct {
-	Alignment, LineAlignment              int
+	// Alignment and LineAlignment place the text along and across a line (0 near, 1 centre, 2 far).
+	Alignment, LineAlignment int
+	// NoWrap, Vertical, RightToLeft and NoClip are the string format flags: no line wrapping, vertical lines, right-to-left reading order and no clipping to the layout rectangle.
 	NoWrap, Vertical, RightToLeft, NoClip bool
-	Trimming                              int
+	// Trimming is the EMF+ trimming code as stored.
+	Trimming int
 	// HasFormat is false for a string drawn without a format; the margins are
 	// then the GDI+ defaults.
-	HasFormat                     bool
+	HasFormat bool
+	// LeadingMargin and TrailingMargin are the margins at the start and end of a line, in em.
 	LeadingMargin, TrailingMargin float64
 }
 
 // DrawString is a GDI+ string in a layout rectangle.
 type DrawString struct {
 	Base
-	Text   string
-	Font   FontSpec
+	// Text is the string drawn.
+	Text string
+	// Font is the resolved font.
+	Font FontSpec
+	// Layout is the layout rectangle in logical units.
 	Layout Rect
+	// Format is the resolved string format.
 	Format StringFormatSpec
-	Brush  Brush
+	// Paint fills the glyphs.
+	Paint Paint
 }
 
 // DrawGlyphs is a GDI+ driver string: text with a position per character.
 type DrawGlyphs struct {
 	Base
-	Text           string
+	// Text is the string drawn, one character per position.
+	Text string
+	// IsGlyphIndices reports that Text holds glyph indices of the font rather than characters.
 	IsGlyphIndices bool
-	Positions      []Point
-	Origin         Point
-	Font           FontSpec
-	Brush          Brush
-	Vertical       bool
-	Transform      *Matrix
+	// Positions are the character positions relative to Origin, or nil to advance by the font's widths.
+	Positions []Point
+	// Origin is the position of the first character in logical units.
+	Origin Point
+	// Font is the resolved font.
+	Font FontSpec
+	// Paint fills the glyphs.
+	Paint Paint
+	// Vertical reports vertical text.
+	Vertical bool
+	// Transform applies to the glyph positions, or nil.
+	Transform *Matrix
 }
 
-// Image is a decoded picture: NRGBA, top row first.
-type Image struct {
+// Bitmap is a decoded picture: NRGBA, top row first.
+type Bitmap struct {
+	// Width and Height are the size in pixels.
 	Width, Height int
 	// Pixels holds Width*Height*4 bytes of NRGBA.
 	Pixels []byte
@@ -467,13 +558,20 @@ const (
 // DrawImage draws an image into a parallelogram.
 type DrawImage struct {
 	Base
-	Image                                     *Image
-	Source                                    Rect
+	// Bitmap is the picture to draw.
+	Bitmap *Bitmap
+	// Source is the part of the bitmap drawn, in pixels.
+	Source Rect
+	// DestTopLeft, DestTopRight and DestBottomLeft place the source rectangle in logical units.
 	DestTopLeft, DestTopRight, DestBottomLeft Point
-	Interpolation                             ImageInterpolation
-	Wrap                                      EdgeWrap
-	ClampColor                                color.NRGBA
-	Opacity                                   float64
+	// Interpolation is the sampling used when the image is scaled.
+	Interpolation ImageInterpolation
+	// Wrap says what the image does outside its bounds.
+	Wrap EdgeWrap
+	// ClampColor is the colour outside the bounds for WrapClamp.
+	ClampColor color.NRGBA
+	// Opacity is the image opacity, 0 to 1.
+	Opacity float64
 }
 
 // Severity ranks a [Diagnostic].
@@ -499,8 +597,10 @@ var severityNames = [...]string{"info", "warning", "error"}
 // Diagnostic reports something the interpreter skipped or could not honour.
 type Diagnostic struct {
 	Base
+	// Severity ranks the diagnostic.
 	Severity Severity
-	Message  string
+	// Message says what was skipped and why, in plain words.
+	Message string
 	// RecordType is the type number of the source record (EMF record type,
 	// WMF function number, EMF+ record type).
 	RecordType int
@@ -562,16 +662,19 @@ func (DrawImage) Name() string { return "draw-image" }
 // Name implements [Command].
 func (Diagnostic) Name() string { return "diagnostic" }
 
-// Brush is a resolved fill source: [SolidBrush], [HatchBrush],
-// [StyleHatchBrush], [PatternBrush], [TextureBrush], [LinearGradientBrush]
-// or [PathGradientBrush].
-type Brush interface {
-	// BrushType is the language-neutral type name ("solid", "hatch", ...).
-	BrushType() string
+// Paint is a resolved fill source: [SolidPaint], [HatchPaint],
+// [StyleHatchPaint], [PatternPaint], [TexturePaint], [LinearGradientPaint]
+// or [PathGradientPaint].
+type Paint interface {
+	// PaintType is the language-neutral type name ("solid", "hatch", ...).
+	PaintType() string
 }
 
-// SolidBrush is one colour.
-type SolidBrush struct{ Color color.NRGBA }
+// SolidPaint is one colour.
+type SolidPaint struct {
+	// Color is the colour.
+	Color color.NRGBA
+}
 
 // HatchKind is a GDI hatch style.
 type HatchKind uint8
@@ -586,78 +689,101 @@ const (
 	HatchDiagonalCross
 )
 
-// HatchBrush is a GDI hatch: 8 by 8 output pixels, anchored at Origin.
-type HatchBrush struct {
-	Kind       HatchKind
+// HatchPaint is a GDI hatch: 8 by 8 output pixels, anchored at Origin.
+type HatchPaint struct {
+	// Kind is the hatch style.
+	Kind HatchKind
+	// Foreground is the colour of the hatch lines.
 	Foreground color.NRGBA
 	// Background is nil for a transparent background (SetBkMode TRANSPARENT).
 	Background *color.NRGBA
-	Origin     Point
+	// Origin is the anchor of the pattern in device pixels.
+	Origin Point
 }
 
-// StyleHatchBrush is a GDI+ hatch style (0 to 53).
-type StyleHatchBrush struct {
-	Style                  int
+// StyleHatchPaint is a GDI+ hatch style (0 to 53).
+type StyleHatchPaint struct {
+	// Style is the GDI+ hatch style number, 0 to 53.
+	Style int
+	// Foreground and Background are the colours of the hatch lines and of the gaps.
 	Foreground, Background color.NRGBA
 }
 
-// PatternBrush is a GDI bitmap pattern brush.
-type PatternBrush struct {
-	Bitmap                 *DIB
+// PatternPaint is a GDI bitmap pattern brush.
+type PatternPaint struct {
+	// Bitmap is the pattern's picture.
+	Bitmap *DIB
+	// Foreground and Background colour a 1-bit pattern.
 	Foreground, Background color.NRGBA
-	Origin                 Point
+	// Origin is the anchor of the pattern in device pixels.
+	Origin Point
 	// UseTextColors colours a 1-bit pattern with the text and background colours.
 	UseTextColors bool
 }
 
-// TextureBrush is a GDI+ texture brush.
-type TextureBrush struct {
-	Image     *Image
-	Wrap      EdgeWrap
+// TexturePaint is a GDI+ texture brush.
+type TexturePaint struct {
+	// Bitmap is the texture's picture.
+	Bitmap *Bitmap
+	// Wrap says what the texture does outside its bounds.
+	Wrap EdgeWrap
+	// Transform maps texture space to logical units.
 	Transform Matrix
 }
 
 // GradientStop is a colour at a position in 0..1.
 type GradientStop struct {
+	// Position is where the stop lies along the gradient, 0 to 1.
 	Position float32
-	Color    color.NRGBA
+	// Color is the colour at the stop.
+	Color color.NRGBA
 }
 
-// LinearGradientBrush is a GDI+ linear gradient.
-type LinearGradientBrush struct {
+// LinearGradientPaint is a GDI+ linear gradient.
+type LinearGradientPaint struct {
+	// Start and End are the gradient line's end points in logical units.
 	Start, End Point
-	Stops      []GradientStop
-	Wrap       EdgeWrap
-	Transform  Matrix
+	// Stops are the colours along the line, by position.
+	Stops []GradientStop
+	// Wrap says what the gradient does beyond its end points.
+	Wrap EdgeWrap
+	// Transform maps gradient space to logical units.
+	Transform Matrix
 }
 
-// PathGradientBrush is a GDI+ path gradient.
-type PathGradientBrush struct {
-	Boundary       []Point
+// PathGradientPaint is a GDI+ path gradient.
+type PathGradientPaint struct {
+	// Boundary is the points of the outline the gradient follows, in logical units.
+	Boundary []Point
+	// BoundaryColors is the colour of each boundary point.
 	BoundaryColors []color.NRGBA
-	CenterColor    color.NRGBA
-	Center         Point
-	Wrap           EdgeWrap
-	Transform      Matrix
+	// CenterColor is the colour at Center.
+	CenterColor color.NRGBA
+	// Center is the centre point in logical units.
+	Center Point
+	// Wrap says what the gradient does beyond its boundary.
+	Wrap EdgeWrap
+	// Transform maps gradient space to logical units.
+	Transform Matrix
 }
 
-// BrushType implements [Brush].
-func (SolidBrush) BrushType() string { return "solid" }
+// PaintType implements [Paint].
+func (SolidPaint) PaintType() string { return "solid" }
 
-// BrushType implements [Brush].
-func (HatchBrush) BrushType() string { return "hatch" }
+// PaintType implements [Paint].
+func (HatchPaint) PaintType() string { return "hatch" }
 
-// BrushType implements [Brush].
-func (StyleHatchBrush) BrushType() string { return "style-hatch" }
+// PaintType implements [Paint].
+func (StyleHatchPaint) PaintType() string { return "style-hatch" }
 
-// BrushType implements [Brush].
-func (PatternBrush) BrushType() string { return "pattern" }
+// PaintType implements [Paint].
+func (PatternPaint) PaintType() string { return "pattern" }
 
-// BrushType implements [Brush].
-func (TextureBrush) BrushType() string { return "texture" }
+// PaintType implements [Paint].
+func (TexturePaint) PaintType() string { return "texture" }
 
-// BrushType implements [Brush].
-func (LinearGradientBrush) BrushType() string { return "linear-gradient" }
+// PaintType implements [Paint].
+func (LinearGradientPaint) PaintType() string { return "linear-gradient" }
 
-// BrushType implements [Brush].
-func (PathGradientBrush) BrushType() string { return "path-gradient" }
+// PaintType implements [Paint].
+func (PathGradientPaint) PaintType() string { return "path-gradient" }

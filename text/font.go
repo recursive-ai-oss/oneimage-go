@@ -2,7 +2,6 @@ package text
 
 import (
 	"encoding/binary"
-	"errors"
 	"fmt"
 	"io"
 	"math"
@@ -13,17 +12,30 @@ import (
 	"recursiveai.org/go/oneimage/internal/woff"
 )
 
+// categoryError is a sentinel that also matches a category of the root
+// package, so one test serves every library error.
+type categoryError struct {
+	msg string
+	cat error
+}
+
+func (e *categoryError) Error() string { return e.msg }
+func (e *categoryError) Unwrap() error { return e.cat }
+
 // ErrFormat reports a font file that is damaged, not a font, or larger than
-// [MaxFontFileBytes]. Errors from loading a font wrap it.
-var ErrFormat = errors.New("text: invalid font")
+// [MaxFontFileBytes]. Errors from loading a font wrap it, and
+// errors.Is(err, oneimage.ErrFormat) holds for them too.
+var ErrFormat error = &categoryError{"text: invalid font", oneimage.ErrFormat}
 
 // ErrLimit reports a request over one of the documented limits: more runs
 // than [MaxRuns], more fallback families than [MaxFallbackFamilies], and the
-// like.
-var ErrLimit = errors.New("text: limit exceeded")
+// like. errors.Is(err, oneimage.ErrLimit) holds for it too.
+var ErrLimit error = &categoryError{"text: limit exceeded", oneimage.ErrLimit}
 
-// ErrNotFound reports a family name a [FontCollection] does not hold.
-var ErrNotFound = errors.New("text: font family not found")
+// ErrNotFound reports a family name a [FontCollection] does not hold. It is a
+// request that cannot be carried out, so errors.Is(err, oneimage.ErrOperation)
+// holds for it too.
+var ErrNotFound error = &categoryError{"text: font family not found", oneimage.ErrOperation}
 
 // Limits on what fonts and layouts may ask for. Font files, strings and
 // options are untrusted input.
@@ -48,45 +60,63 @@ type FontStyle uint8
 
 // The four styles a family can hold.
 const (
-	Regular FontStyle = iota
-	Bold
-	Italic
-	BoldItalic
+	StyleRegular FontStyle = iota
+	StyleBold
+	StyleItalic
+	StyleBoldItalic
 )
 
+// String returns the lower-case name: "regular", "bold", "italic" or
+// "bold-italic", or FontStyle(n) for an unknown value.
 func (s FontStyle) String() string {
 	switch s {
-	case Regular:
+	case StyleRegular:
 		return "regular"
-	case Bold:
+	case StyleBold:
 		return "bold"
-	case Italic:
+	case StyleItalic:
 		return "italic"
-	case BoldItalic:
+	case StyleBoldItalic:
 		return "bold-italic"
 	}
 	return fmt.Sprintf("FontStyle(%d)", uint8(s))
 }
 
-func (s FontStyle) bold() bool   { return s == Bold || s == BoldItalic }
-func (s FontStyle) italic() bool { return s == Italic || s == BoldItalic }
+func (s FontStyle) bold() bool   { return s == StyleBold || s == StyleBoldItalic }
+func (s FontStyle) italic() bool { return s == StyleItalic || s == StyleBoldItalic }
 
 // FontMetrics are a face's vertical and decoration metrics in design units.
 // The ascender and descender are the OS/2 typographic ones when the font sets
 // USE_TYPO_METRICS, otherwise the hhea ones; the descender is negative.
 type FontMetrics struct {
-	UnitsPerEm         int
-	Ascender           int
-	Descender          int
-	LineGap            int
-	LineHeight         int // Ascender - Descender + LineGap
-	UnderlinePosition  int
+	// UnitsPerEm is the size of the design grid; every other metric is in
+	// these units.
+	UnitsPerEm int
+	// Ascender is the height above the baseline of the line box (positive).
+	Ascender int
+	// Descender is the depth below the baseline of the line box (negative).
+	Descender int
+	// LineGap is the extra space between lines.
+	LineGap int
+	// LineHeight is Ascender - Descender + LineGap.
+	LineHeight int
+	// UnderlinePosition is the distance of the underline's centre from the
+	// baseline (negative below it) and UnderlineThickness its thickness.
+	UnderlinePosition int
+	// UnderlineThickness is the thickness of the underline.
 	UnderlineThickness int
-	StrikeoutPosition  int
-	StrikeoutSize      int
-	XHeight            int
-	CapHeight          int
-	GlyphCount         int
+	// StrikeoutPosition is the distance of the strikeout's top edge from the
+	// baseline and StrikeoutSize its thickness.
+	StrikeoutPosition int
+	// StrikeoutSize is the thickness of the strikeout.
+	StrikeoutSize int
+	// XHeight and CapHeight are the heights of lower-case x and of capitals,
+	// zero when the font does not say.
+	XHeight int
+	// CapHeight is the height of capitals.
+	CapHeight int
+	// GlyphCount is the number of glyphs in the face.
+	GlyphCount int
 }
 
 // face is one parsed font face with the data layout needs derived once.
@@ -123,11 +153,11 @@ func newFace(f *onefont.Face) *face {
 	fc := &face{f: f, family: f.Family(), full: f.FullName(), upem: float64(f.UnitsPerEm())}
 	switch {
 	case m.IsBold && m.IsItalic:
-		fc.style = BoldItalic
+		fc.style = StyleBoldItalic
 	case m.IsBold:
-		fc.style = Bold
+		fc.style = StyleBold
 	case m.IsItalic:
-		fc.style = Italic
+		fc.style = StyleItalic
 	}
 	fc.italic = m.IsItalic
 	fc.weight = m.Weight
@@ -195,8 +225,8 @@ type FontFamily struct {
 // font has one, otherwise the family name (ID 1).
 func (f *FontFamily) Name() string { return f.name }
 
-// Styles lists the styles the family has a face for, in the order Regular,
-// Bold, Italic, BoldItalic.
+// Styles lists the styles the family has a face for, in the order
+// StyleRegular, StyleBold, StyleItalic, StyleBoldItalic.
 func (f *FontFamily) Styles() []FontStyle {
 	var s []FontStyle
 	for i, fc := range f.faces {
@@ -281,9 +311,9 @@ func (c *FontCollection) Lookup(name string) (*FontFamily, bool) {
 	return nil, false
 }
 
-// Get is Lookup that reports a missing family as an error wrapping
-// [ErrNotFound].
-func (c *FontCollection) Get(name string) (*FontFamily, error) {
+// Family is [FontCollection.Lookup] that reports a missing family as an error
+// wrapping [ErrNotFound].
+func (c *FontCollection) Family(name string) (*FontFamily, error) {
 	if f, ok := c.Lookup(name); ok {
 		return f, nil
 	}
@@ -535,7 +565,9 @@ type Axis struct {
 
 // Variation sets one axis to a value on the axis's own scale.
 type Variation struct {
-	Tag   string
+	// Tag is the four-letter axis tag ("wght", "wdth").
+	Tag string
+	// Value is the setting, clamped to the axis's range.
 	Value float64
 }
 

@@ -25,18 +25,18 @@ const (
 )
 
 type plusPath struct {
-	path    Path
+	path    Outline
 	winding bool
 }
 
 type plusImage struct {
-	img  *Image
+	img  *Bitmap
 	meta *Document
 }
 
 type plusObj struct {
 	kind   int
-	brush  Brush
+	brush  Paint
 	pen    PenSpec
 	path   *plusPath
 	region *plusRegion
@@ -171,14 +171,14 @@ func lerpARGB(a, b color.NRGBA, f float64) color.NRGBA {
 
 // plusBrush reads an EmfPlusBrush at o: version, type, data ([MS-EMFPLUS]
 // 2.2.1.1). It returns the offset after the brush.
-func (e *emfInterp) plusBrush(r *plusBuf, o int) (Brush, int) {
+func (e *emfInterp) plusBrush(r *plusBuf, o int) (Paint, int) {
 	btype := r.u32(o + 4)
 	o += 8
 	switch btype {
 	case 0:
-		return SolidBrush{r.argb(o)}, o + 4
+		return SolidPaint{r.argb(o)}, o + 4
 	case 1:
-		return StyleHatchBrush{Style: int(r.u32(o)), Foreground: r.argb(o + 4), Background: r.argb(o + 8)}, o + 12
+		return StyleHatchPaint{Style: int(r.u32(o)), Foreground: r.argb(o + 4), Background: r.argb(o + 8)}, o + 12
 	case 2:
 		bflags, wrap := r.u32(o), r.u32(o+4)
 		o += 8
@@ -192,7 +192,7 @@ func (e *emfInterp) plusBrush(r *plusBuf, o int) (Brush, int) {
 			r.bad = true
 			return nil, end
 		}
-		return TextureBrush{Image: im.img, Wrap: plusWrap(wrap, WrapTile), Transform: xf}, end
+		return TexturePaint{Bitmap: im.img, Wrap: plusWrap(wrap, WrapTile), Transform: xf}, end
 	case 3:
 		bflags, wrap := r.u32(o), r.u32(o+4)
 		center := r.argb(o + 8)
@@ -247,7 +247,7 @@ func (e *emfInterp) plusBrush(r *plusBuf, o int) (Brush, int) {
 				colors[i] = c
 			}
 		}
-		return PathGradientBrush{Boundary: boundary, BoundaryColors: colors, CenterColor: center, Center: cp,
+		return PathGradientPaint{Boundary: boundary, BoundaryColors: colors, CenterColor: center, Center: cp,
 			Wrap: plusWrap(wrap, WrapTile), Transform: xf}, o
 	case 4:
 		bflags, wrap := r.u32(o), r.u32(o+4)
@@ -286,7 +286,7 @@ func (e *emfInterp) plusBrush(r *plusBuf, o int) (Brush, int) {
 			}
 			o += 4 + 8*cnt
 		}
-		return LinearGradientBrush{Start: pt(x, y), End: pt(x+w, y), Stops: stops, Wrap: plusWrap(wrap, WrapTile), Transform: xf}, o
+		return LinearGradientPaint{Start: pt(x, y), End: pt(x+w, y), Stops: stops, Wrap: plusWrap(wrap, WrapTile), Transform: xf}, o
 	}
 	e.warn(fmt.Sprintf("EMF+ brush type %d is not supported", btype))
 	r.bad = true
@@ -401,10 +401,10 @@ func (e *emfInterp) plusPen(r *plusBuf) PenSpec {
 			ps.Dashes[i] = d * ps.Width
 		}
 	}
-	if sb, ok := br.(SolidBrush); ok {
+	if sb, ok := br.(SolidPaint); ok {
 		ps.Color = sb.Color
 	} else {
-		ps.Brush = br
+		ps.Paint = br
 	}
 	return ps
 }
@@ -439,7 +439,7 @@ func (e *emfInterp) plusPathObject(r *plusBuf) *plusPath {
 		}
 	}
 	types := r.b[o+cnt*psz : o+cnt*psz+cnt]
-	pb := NewPathBuilder(cnt + 2)
+	pb := newOutlineBuilder(cnt + 2)
 	for i := 0; i < cnt; {
 		switch types[i] & 0x0F {
 		case 0:
@@ -635,7 +635,7 @@ func (e *emfInterp) plusBitmap(r *plusBuf, o int) (*plusImage, int) {
 			out[4*x], out[4*x+1], out[4*x+2], out[4*x+3] = c.R, c.G, c.B, c.A
 		}
 	}
-	return &plusImage{img: &Image{Width: w, Height: h, Pixels: pix}}, o + stride*h
+	return &plusImage{img: &Bitmap{Width: w, Height: h, Pixels: pix}}, o + stride*h
 }
 
 func (e *emfInterp) plusCompressed(r *plusBuf, o int) (*plusImage, int) {
@@ -661,7 +661,7 @@ func (e *emfInterp) plusCompressed(r *plusBuf, o int) (*plusImage, int) {
 	}
 	dst := image.NewNRGBA(image.Rect(0, 0, b.Dx(), b.Dy()))
 	draw.Draw(dst, dst.Bounds(), img.Frames[0].Image, b.Min, draw.Src)
-	return &plusImage{img: &Image{Width: b.Dx(), Height: b.Dy(), Pixels: dst.Pix}}, len(r.b)
+	return &plusImage{img: &Bitmap{Width: b.Dx(), Height: b.Dy(), Pixels: dst.Pix}}, len(r.b)
 }
 
 // plusDrawImage handles DrawImage (rectangle) and DrawImagePoints
@@ -706,7 +706,7 @@ func (e *emfInterp) plusDrawImage(ps *plusState, typ, flags int, b *plusBuf) {
 		return
 	}
 	e.plusSync(ps)
-	e.emit(DrawImage{Base: Base{e.rec}, Image: ob.image.img, Source: src, DestTopLeft: tl, DestTopRight: tr, DestBottomLeft: bl,
+	e.emit(DrawImage{Base: Base{e.rec}, Bitmap: ob.image.img, Source: src, DestTopLeft: tl, DestTopRight: tr, DestBottomLeft: bl,
 		Interpolation: ps.hints.Interpolation, Wrap: wrap, ClampColor: clamp, Opacity: 1})
 }
 
@@ -835,7 +835,7 @@ func (e *emfInterp) plusDrawString(ps *plusState, flags int, b *plusBuf) {
 		format = ps.objs[fmtID].format
 	}
 	e.plusSync(ps)
-	e.emit(DrawString{Base: Base{e.rec}, Text: plusUTF16(text), Font: fo.font, Layout: layout, Format: format, Brush: br})
+	e.emit(DrawString{Base: Base{e.rec}, Text: plusUTF16(text), Font: fo.font, Layout: layout, Format: format, Paint: br})
 }
 
 func plusUTF16(b []byte) string {
@@ -881,7 +881,7 @@ func (e *emfInterp) plusDrawDriverString(ps *plusState, flags int, b *plusBuf) {
 		return
 	}
 	cmd := DrawGlyphs{Base: Base{e.rec}, Text: plusUTF16(text), IsGlyphIndices: options&1 == 0, Origin: pos[0],
-		Font: fo.font, Brush: br, Vertical: options&2 != 0}
+		Font: fo.font, Paint: br, Vertical: options&2 != 0}
 	if options&4 == 0 {
 		cmd.Positions = pos
 	}
@@ -987,11 +987,11 @@ const plusInfinite = 4194304.0
 
 // plusRegionPath evaluates a region to an outline in world units and the rule
 // that reads it.
-func (e *emfInterp) plusRegionPath(ps *plusState, id int) (Path, FillRule, bool) {
+func (e *emfInterp) plusRegionPath(ps *plusState, id int) (Outline, FillRule, bool) {
 	ob := ps.objs[id]
 	if ob == nil || ob.kind != plusObjRegion || ob.region == nil || len(ob.region.nodes) == 0 {
 		e.warn("EMF+ record names a region that is not defined; it is skipped")
-		return Path{}, NonZero, false
+		return Outline{}, NonZero, false
 	}
 	nodes := ob.region.nodes
 	if nodes[0].kind == rgnPath {
@@ -1019,7 +1019,7 @@ func (e *emfInterp) plusRegionPath(ps *plusState, id int) (Path, FillRule, bool)
 		} else {
 			e.warn("this region could not be combined: " + err.Error())
 		}
-		return Path{}, NonZero, false
+		return Outline{}, NonZero, false
 	}
 	return p, NonZero, true
 }
@@ -1065,7 +1065,7 @@ func rgnRectOf(n rgnNode) (Rect, bool) {
 // regionGrid evaluates a tree of rectangles on the grid their edges make and
 // returns the outline of the covered cells: one figure per boundary, holes
 // included, with straight runs merged.
-func (e *emfInterp) regionGrid(nodes []rgnNode) (Path, bool) {
+func (e *emfInterp) regionGrid(nodes []rgnNode) (Outline, bool) {
 	var xs, ys []float64
 	for _, n := range nodes {
 		if r, ok := rgnRectOf(n); ok {
@@ -1074,11 +1074,11 @@ func (e *emfInterp) regionGrid(nodes []rgnNode) (Path, bool) {
 	}
 	xs, ys = sortedUnique(xs), sortedUnique(ys)
 	if len(xs) < 2 || len(ys) < 2 {
-		return Path{}, true
+		return Outline{}, true
 	}
 	nx, ny := len(xs)-1, len(ys)-1
 	if int64(nx)*int64(ny) > 1<<22 || !e.addWork(int64(nx)*int64(ny)/16) {
-		return Path{}, false
+		return Outline{}, false
 	}
 	cells := map[int][]bool{}
 	for _, i := range regionOrder(nodes) {
@@ -1130,7 +1130,7 @@ func sortedUnique(v []float64) []float64 {
 // gridOutline walks the boundary of a set of grid cells. Edges run with the
 // interior on the right; where two figures touch at a vertex the walk turns
 // towards the interior so each stays its own figure.
-func gridOutline(cells []bool, xs, ys []float64) Path {
+func gridOutline(cells []bool, xs, ys []float64) Outline {
 	nx, ny := len(xs)-1, len(ys)-1
 	at := func(i, j int) bool { return i >= 0 && j >= 0 && i < nx && j < ny && cells[j*nx+i] }
 	edges := map[Point][]Point{}
@@ -1217,7 +1217,7 @@ func gridOutline(cells []bool, xs, ys []float64) Path {
 		}
 		return ax < bx
 	})
-	pb := NewPathBuilder(len(keys)*2 + 8)
+	pb := newOutlineBuilder(len(keys)*2 + 8)
 	for _, f := range figures {
 		for i, q := range f {
 			if i == 0 {
@@ -1236,7 +1236,7 @@ func gridOutline(cells []bool, xs, ys []float64) Path {
 
 // regionBoolean evaluates a tree that holds paths with the exact path
 // booleans of the core.
-func (e *emfInterp) regionBoolean(nodes []rgnNode) (Path, error) {
+func (e *emfInterp) regionBoolean(nodes []rgnNode) (Outline, error) {
 	type val struct {
 		p    oneimage.Path
 		rule oneimage.FillRule
@@ -1245,13 +1245,13 @@ func (e *emfInterp) regionBoolean(nodes []rgnNode) (Path, error) {
 	for _, i := range regionOrder(nodes) {
 		n := nodes[i]
 		if !e.addWork(16) {
-			return Path{}, e.err
+			return Outline{}, e.err
 		}
 		switch n.kind {
 		case rgnPath:
-			p, err := n.path.path.Outline()
+			p, err := n.path.path.Path()
 			if err != nil {
-				return Path{}, err
+				return Outline{}, err
 			}
 			rule := oneimage.FillEvenOdd
 			if n.path.winding {
@@ -1262,9 +1262,9 @@ func (e *emfInterp) regionBoolean(nodes []rgnNode) (Path, error) {
 			vals[i] = val{oneimage.Path{}, oneimage.FillNonZero}
 		case rgnRect, rgnInfinite:
 			r, _ := rgnRectOf(n)
-			p, err := rectFigure(r).Outline()
+			p, err := rectFigure(r).Path()
 			if err != nil {
-				return Path{}, err
+				return Outline{}, err
 			}
 			vals[i] = val{p, oneimage.FillNonZero}
 		default:
@@ -1286,16 +1286,16 @@ func (e *emfInterp) regionBoolean(nodes []rgnNode) (Path, error) {
 			}
 			p, err := subject.p.Boolean(op, clip.p, oneimage.WithRule(subject.rule), oneimage.WithClipRule(clip.rule))
 			if err != nil {
-				return Path{}, err
+				return Outline{}, err
 			}
 			vals[i] = val{p, oneimage.FillNonZero}
 		}
 	}
 	lines, err := vals[0].p.Flatten(oneimage.DefaultFlatnessTolerance)
 	if err != nil {
-		return Path{}, err
+		return Outline{}, err
 	}
-	pb := NewPathBuilder(0)
+	pb := newOutlineBuilder(0)
 	for _, pl := range lines {
 		for i, q := range pl.Points {
 			if i == 0 {

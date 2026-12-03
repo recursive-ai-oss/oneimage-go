@@ -83,11 +83,7 @@ func (d decoder) cfgFor(lim oneimage.Limits) []Option {
 }
 
 func (d decoder) Identify(data []byte, lim oneimage.Limits) (oneimage.Info, error) {
-	w, h, err := Identify(data, d.cfgFor(lim)...)
-	if err != nil {
-		return oneimage.Info{}, err
-	}
-	return oneimage.Info{Format: formatName, Width: w, Height: h, NumFrames: 1, BitDepth: 8, HasAlpha: true}, nil
+	return Identify(data, d.cfgFor(lim)...)
 }
 
 func (d decoder) Decode(data []byte, req *oneimage.DecodeRequest) (*oneimage.Image, error) {
@@ -128,8 +124,9 @@ func Format(opts ...Option) oneimage.Format {
 	}
 }
 
-// Render parses data and draws it at width by height pixels (both zero for
-// the natural size).
+// Render parses data and draws it at width by height pixels; zero sides
+// follow the rules of [Document.Render]. The options are those of [Parse];
+// [WithBackground] sets the background.
 func Render(data []byte, width, height int, opts ...Option) (*oneimage.Pixmap, error) {
 	return RenderContext(context.Background(), data, width, height, opts...)
 }

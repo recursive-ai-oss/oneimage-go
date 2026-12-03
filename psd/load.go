@@ -22,6 +22,7 @@ type readConfig struct {
 	spill     *layers.SpillOptions
 	ctx       context.Context
 	par       int
+	keepMatte bool
 }
 
 // WithParallelism caps the goroutines the plane decoding of one [Parse] uses
@@ -29,6 +30,12 @@ type readConfig struct {
 // [oneimage.SetParallelism]). It changes speed only. For the registered
 // decoder the cap comes from [oneimage.WithParallelism] instead.
 func WithParallelism(n int) ReadOption { return func(c *readConfig) { c.par = n } }
+
+// WithKeepMatte keeps the white matte Photoshop blends a merged image's
+// transparency with: the registered decoder then returns the stored samples
+// instead of straight colours. The default is false (the matte is removed).
+// Only [NewFormat] reads it; [Parse] always works on the layers.
+func WithKeepMatte(on bool) ReadOption { return func(c *readConfig) { c.keepMatte = on } }
 
 // WithLimits sets the PSD structure limits (default [DefaultLimits]).
 func WithLimits(l Limits) ReadOption { return func(c *readConfig) { c.lim = l } }

@@ -2,15 +2,22 @@ package web
 
 import (
 	"context"
-	"errors"
 	"io"
 	"io/fs"
 	"strings"
 	"time"
 )
 
+// notFoundError is [ErrNotFound]: it also matches [fs.ErrNotExist].
+type notFoundError struct{}
+
+func (notFoundError) Error() string        { return "web: source not found" }
+func (notFoundError) Is(target error) bool { return target == fs.ErrNotExist }
+
 // ErrNotFound is what a [Provider] returns when it has no source for a path.
-var ErrNotFound = errors.New("web: source not found")
+// errors.Is(ErrNotFound, fs.ErrNotExist) holds, so a provider may return
+// either, and an error from the file system works as a miss.
+var ErrNotFound error = notFoundError{}
 
 // Source is one image a [Provider] found: its version and a way to read it.
 type Source struct {
@@ -18,7 +25,8 @@ type Source struct {
 	// the cache only while both are unchanged, so they must change when the
 	// content does. Size -1 means unknown (it is then measured on reading).
 	ModTime time.Time
-	Size    int64
+	// Size is the length in bytes, or -1 when unknown.
+	Size int64
 	// Open returns the source's bytes. The processor reads at most
 	// MaxSourceBytes+1 of them and closes the reader.
 	Open func(ctx context.Context) (io.ReadCloser, error)
@@ -28,9 +36,11 @@ type Source struct {
 // Providers are asked in the order they were added until one has the source.
 // A provider decides which paths it serves; one that never returns anything
 // outside its own store cannot be used to read other files. Find returns
-// [ErrNotFound] for a path it does not serve; any other error is a failure of
-// the store and ends the request with a 502.
+// [ErrNotFound] (or any error matching [fs.ErrNotExist]) for a path it does not
+// serve; any other error is a failure of the store and ends the request with a
+// 502.
 type Provider interface {
+	// Find returns the source for urlPath, or an error matching ErrNotFound.
 	Find(ctx context.Context, urlPath string) (Source, error)
 }
 

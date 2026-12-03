@@ -52,6 +52,34 @@ func DrawImage(img *oneimage.Image, text string, o *Options, brush oneimage.Brus
 	return img.Edit(func(p *oneimage.Pixmap) error { return Draw(p, text, o, brush, pen, opts...) })
 }
 
+// ParseFont reads one font file (TrueType, OpenType with CFF outlines, WOFF or
+// WOFF2; face 0 of a collection) and returns it at sizePt points, without a
+// [FontCollection]. It is for programs that use one font; errors are those of
+// [FontCollection.Add] and [FontFamily.Font]. The data is used in place and
+// must not change afterwards.
+func ParseFont(data []byte, sizePt float64) (*Font, error) {
+	fam, err := NewFontCollection().Add(data)
+	if err != nil {
+		return nil, err
+	}
+	return fam.Font(sizePt, StyleRegular)
+}
+
+// DrawString draws s onto dst in f with its colour c, the top-left corner of
+// the text block at (x, y) in pixels, on one line unless s holds newlines. It
+// is [Draw] with default [Options] (72 dpi, left-aligned, left to right,
+// no wrapping) and a solid brush; use Draw for anything more. c is converted
+// to straight 8-bit RGBA.
+func DrawString(dst *oneimage.Pixmap, s string, f *Font, x, y float64, c color.Color) error {
+	return Draw(dst, s, &Options{Font: f, Origin: oneimage.Vec2{X: x, Y: y}}, oneimage.SolidBrush(color.NRGBAModel.Convert(c).(color.NRGBA)), nil)
+}
+
+// DrawStringImage is [DrawString] on a copy of img, returning the edited
+// image; see [DrawImage].
+func DrawStringImage(img *oneimage.Image, s string, f *Font, x, y float64, c color.Color) (*oneimage.Image, error) {
+	return img.Edit(func(p *oneimage.Pixmap) error { return DrawString(p, s, f, x, y, c) })
+}
+
 func (l *layout) paint(dst *oneimage.Pixmap, parts []part, brush oneimage.Brush, pen *oneimage.Pen, opts []oneimage.DrawOption) error {
 	type layerKey struct {
 		index int

@@ -200,11 +200,13 @@ func (r *renderer) resolveTextStyle(n *node, parent *style, s *style) {
 
 // faceEnt is one loaded face and what CSS font matching needs to know of it.
 type faceEnt struct {
-	fam    *text.FontFamily
-	style  text.FontStyle
+	proto  *text.Font // the face at a nominal size; WithSize makes the sized fonts
 	weight int
 	italic bool
+	name   string // family name
 }
+
+func (e faceEnt) sized(size float64) (*text.Font, error) { return e.proto.WithSize(size) }
 
 // fontSet is the fonts of a document, loaded once on first use.
 type fontSet struct {
@@ -220,39 +222,45 @@ type fontHolder struct {
 	designs map[fontKey]*text.Font
 }
 
+// protoFonts lists one nominal-size font per face of the families, in family
+// and style order.
+func protoFonts(fams []*text.FontFamily) []*text.Font {
+	var out []*text.Font
+	for _, f := range fams {
+		for _, st := range f.Styles() {
+			if fo, err := f.Font(12, st); err == nil {
+				out = append(out, fo)
+			}
+		}
+	}
+	return out
+}
+
 func (c *config) fontSet() *fontSet {
 	c.fh.once.Do(func() {
 		c.fh.designs = map[fontKey]*text.Font{}
 		fs := &fontSet{byName: map[string][]faceEnt{}}
 		// Every font file gets a collection of its own: faces of one family
 		// that differ only in weight would otherwise share a style slot.
-		var sources [][]*text.FontFamily
+		var sources [][]*text.Font
 		for _, data := range c.fonts {
 			coll := text.NewFontCollection()
 			fl, err := coll.AddCollection(data)
 			if err != nil {
 				continue
 			}
-			sources = append(sources, fl)
+			sources = append(sources, protoFonts(fl))
 		}
-		for _, coll := range c.colls {
-			sources = append(sources, coll.Families())
-		}
+		sources = append(sources, c.collFonts...)
 		for _, fl := range sources {
-			for _, f := range fl {
-				for _, st := range f.Styles() {
-					fo, err := f.Font(12, st)
-					if err != nil {
-						continue
-					}
-					e := faceEnt{fam: f, style: st, weight: fo.Weight(), italic: fo.IsItalic()}
-					k := asciiLower(f.Name())
-					if len(fs.byName[k]) == 0 {
-						fs.names = append(fs.names, k)
-					}
-					fs.byName[k] = append(fs.byName[k], e)
-					fs.first = append(fs.first, e)
+			for _, fo := range fl {
+				e := faceEnt{proto: fo, weight: fo.Weight(), italic: fo.IsItalic(), name: fo.Family().Name()}
+				k := asciiLower(e.name)
+				if len(fs.byName[k]) == 0 {
+					fs.names = append(fs.names, k)
 				}
+				fs.byName[k] = append(fs.byName[k], e)
+				fs.first = append(fs.first, e)
 			}
 		}
 		c.fh.fs = fs
@@ -341,7 +349,7 @@ func (r *renderer) faceList(ts *textStyle, size float64) []*text.Font {
 		}
 		seen[k] = true
 		e := pickFace(faces, ts.weight, ts.italic)
-		if fo, err := e.fam.Font(size, e.style); err == nil {
+		if fo, err := e.sized(size); err == nil {
 			out = append(out, r.variableFont(fo, ts, size))
 		}
 	}
@@ -363,7 +371,7 @@ func (r *renderer) faceList(ts *textStyle, size float64) []*text.Font {
 	}
 	if len(out) == 0 && len(fs.first) > 0 {
 		e := fs.first[0]
-		if fo, err := e.fam.Font(size, e.style); err == nil {
+		if fo, err := e.sized(size); err == nil {
 			out = append(out, fo)
 		}
 	}
@@ -510,9 +518,9 @@ func (tc *textCollector) addText(s string, st *style, el *node, path *node) {
 			// collapsing of the default-space text that follows.
 			tc.lastSp = ch == ' '
 		}
-		tc.r.cfg.budget.textChars++
-		if tc.r.cfg.budget.textChars > int64(tc.r.lim.MaxTextCharacters) {
-			tc.err = errLimit("text characters", tc.r.cfg.budget.textChars, int64(tc.r.lim.MaxTextCharacters))
+		tc.r.budget.textChars++
+		if tc.r.budget.textChars > int64(tc.r.lim.MaxTextCharacters) {
+			tc.err = errLimit("text characters", tc.r.budget.textChars, int64(tc.r.lim.MaxTextCharacters))
 			return
 		}
 		tc.chars = append(tc.chars, tchar{r: ch, st: st, el: el, x: math.NaN(), y: math.NaN(), rot: math.NaN(), path: path, hidden: st.hidden})

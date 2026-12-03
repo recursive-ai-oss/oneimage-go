@@ -15,7 +15,7 @@ func TestEnumText(t *testing.T) {
 		zero func() encoding.TextUnmarshaler
 		bad  enum
 	}{
-		{[]enum{Regular, BoldItalic}, func() encoding.TextUnmarshaler { return new(FontStyle) }, FontStyle(99)},
+		{[]enum{StyleRegular, StyleBoldItalic}, func() encoding.TextUnmarshaler { return new(FontStyle) }, FontStyle(99)},
 		{[]enum{DirectionAuto, DirectionRTL}, func() encoding.TextUnmarshaler { return new(Direction) }, Direction(99)},
 		{[]enum{HorizontalTopBottom, VerticalMixedRightLeft}, func() encoding.TextUnmarshaler { return new(LayoutMode) }, LayoutMode(99)},
 		{[]enum{HintingNone, HintingStandard}, func() encoding.TextUnmarshaler { return new(Hinting) }, Hinting(99)},

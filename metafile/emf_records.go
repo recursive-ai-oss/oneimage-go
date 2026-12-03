@@ -154,7 +154,7 @@ func (e *emfInterp) record(typ int) {
 	case emrAngleArc:
 		e.angleArc()
 	case emrBeginPath:
-		e.br = pathBracket{open: true, b: NewPathBuilder(e.lim.MaxPathPoints)}
+		e.br = pathBracket{open: true, b: newOutlineBuilder(e.lim.MaxPathPoints)}
 	case emrEndPath:
 		e.br.open = false
 	case emrAbortPath:
@@ -421,11 +421,11 @@ func utf16z(b []byte, o, max int) string {
 
 // ---------------------------------------------------------------- resolving
 
-func (e *emfInterp) brushSpec(b brushObj) Brush {
+func (e *emfInterp) brushSpec(b brushObj) Paint {
 	d := &e.dc
 	switch b.kind {
 	case bsSolid:
-		return SolidBrush{b.color}
+		return SolidPaint{b.color}
 	case bsNull:
 		return nil
 	case bsHatch:
@@ -438,9 +438,9 @@ func (e *emfInterp) brushSpec(b brushObj) Brush {
 		if b.hatch < 0 || b.hatch > 5 {
 			k = HatchHorizontal
 		}
-		return HatchBrush{Kind: k, Foreground: b.color, Background: bg, Origin: d.brushOrg}
+		return HatchPaint{Kind: k, Foreground: b.color, Background: bg, Origin: d.brushOrg}
 	case bsDIB, bsMono:
-		return PatternBrush{Bitmap: b.dib, Foreground: d.textColor, Background: d.bkColor, Origin: d.brushOrg, UseTextColors: b.kind == bsMono}
+		return PatternPaint{Bitmap: b.dib, Foreground: d.textColor, Background: d.bkColor, Origin: d.brushOrg, UseTextColors: b.kind == bsMono}
 	}
 	return nil
 }
@@ -527,7 +527,7 @@ func (e *emfInterp) penSpec() (PenSpec, bool) {
 		}
 	}
 	if p.brush != nil {
-		ps.Brush = e.brushSpec(*p.brush)
+		ps.Paint = e.brushSpec(*p.brush)
 	}
 	return ps, true
 }

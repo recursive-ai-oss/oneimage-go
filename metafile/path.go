@@ -21,7 +21,11 @@ var Identity = oneimage.IdentityMatrix
 
 // Rect is a rectangle given by its edges. It is not normalised: Right may be
 // less than Left.
-type Rect struct{ Left, Top, Right, Bottom float64 }
+type Rect struct {
+	// Left, Top, Right and Bottom are the edges, in the units of the command
+	// the rectangle belongs to.
+	Left, Top, Right, Bottom float64
+}
 
 // Width is Right - Left.
 func (r Rect) Width() float64 { return r.Right - r.Left }
@@ -40,7 +44,7 @@ func (r Rect) Normalized() Rect {
 	return r
 }
 
-// Verb is one step of a [Path].
+// Verb is one step of a [Outline].
 type Verb uint8
 
 // The path verbs. A cubic takes three points; a close takes none.
@@ -54,26 +58,26 @@ const (
 // Letter is the verb's SVG path letter: M, L, C or Z.
 func (v Verb) Letter() byte { return "MLCZ"[v&3] }
 
-// Path is an immutable outline of straight lines and cubic Béziers. The zero
-// value is the empty path. Build one with a [PathBuilder].
-type Path struct {
+// Outline is an immutable outline of straight lines and cubic Béziers. The zero
+// value is the empty path. Build one with a [OutlineBuilder].
+type Outline struct {
 	verbs []Verb
 	pts   []Point
 }
 
 // Verbs returns the verbs in drawing order. The slice must not be modified.
-func (p Path) Verbs() []Verb { return p.verbs }
+func (p Outline) Verbs() []Verb { return p.verbs }
 
 // Points returns the points the verbs consume, in order. The slice must not
 // be modified.
-func (p Path) Points() []Point { return p.pts }
+func (p Outline) Points() []Point { return p.pts }
 
 // IsEmpty reports whether the path has no verbs.
-func (p Path) IsEmpty() bool { return len(p.verbs) == 0 }
+func (p Outline) IsEmpty() bool { return len(p.verbs) == 0 }
 
 // Bounds returns the extent of all points, control points included. An empty
 // path has the zero rectangle.
-func (p Path) Bounds() Rect {
+func (p Outline) Bounds() Rect {
 	if len(p.pts) == 0 {
 		return Rect{}
 	}
@@ -86,8 +90,8 @@ func (p Path) Bounds() Rect {
 }
 
 // Transform returns the path with every point mapped through m.
-func (p Path) Transform(m Matrix) Path {
-	q := Path{verbs: p.verbs, pts: make([]Point, len(p.pts))}
+func (p Outline) Transform(m Matrix) Outline {
+	q := Outline{verbs: p.verbs, pts: make([]Point, len(p.pts))}
 	for i, pt := range p.pts {
 		q.pts[i] = m.Apply(pt)
 	}
@@ -96,7 +100,7 @@ func (p Path) Transform(m Matrix) Path {
 
 // SVG returns the path as SVG 1.1 path data (section 8.3), absolute commands
 // only, with numbers in the shortest form that reads back exactly.
-func (p Path) SVG() string {
+func (p Outline) SVG() string {
 	var sb strings.Builder
 	i := 0
 	num := func(f float64) string { return strconv.FormatFloat(f, 'g', -1, 64) }
@@ -125,9 +129,9 @@ func (p Path) SVG() string {
 	return sb.String()
 }
 
-// Outline converts the path to the drawing engine's path type. Non-finite
+// Path converts the path to the drawing engine's path type. Non-finite
 // points make the conversion fail.
-func (p Path) Outline() (oneimage.Path, error) {
+func (p Outline) Path() (oneimage.Path, error) {
 	var b oneimage.PathBuilder
 	i := 0
 	for _, v := range p.verbs {
@@ -148,11 +152,11 @@ func (p Path) Outline() (oneimage.Path, error) {
 	return b.Path()
 }
 
-// PathBuilder builds a [Path] one verb at a time, with a bound on the number
-// of points. The zero value is not usable; start with [NewPathBuilder]. A
+// OutlineBuilder builds a [Outline] one verb at a time, with a bound on the number
+// of points. The zero value is not usable; start with [NewOutlineBuilder]. A
 // builder that hits its bound keeps the error and ignores later calls;
-// [PathBuilder.Err] and [PathBuilder.Build] report it.
-type PathBuilder struct {
+// [OutlineBuilder.Err] and [OutlineBuilder.Build] report it.
+type OutlineBuilder struct {
 	max     int
 	verbs   []Verb
 	pts     []Point
@@ -163,16 +167,40 @@ type PathBuilder struct {
 	openFig bool
 }
 
-// NewPathBuilder returns a builder that holds at most maxPoints points; a
-// value below 1 means [DefaultLimits]().MaxPathPoints.
-func NewPathBuilder(maxPoints int) *PathBuilder {
-	if maxPoints < 1 {
-		maxPoints = DefaultLimits().MaxPathPoints
+// OutlineBuilderOption configures [NewOutlineBuilder].
+type OutlineBuilderOption func(*OutlineBuilder)
+
+// WithMaxPoints bounds the points the builder holds. A value below 1 keeps
+// the default, [DefaultLimits]().MaxPathPoints.
+func WithMaxPoints(n int) OutlineBuilderOption {
+	return func(b *OutlineBuilder) {
+		if n >= 1 {
+			b.max = n
+		}
 	}
-	return &PathBuilder{max: maxPoints}
 }
 
-func (b *PathBuilder) room(n int) bool {
+// newOutlineBuilder returns a builder that holds at most max points.
+func newOutlineBuilder(max int) *OutlineBuilder {
+	if max < 1 {
+		max = DefaultLimits().MaxPathPoints
+	}
+	return &OutlineBuilder{max: max}
+}
+
+// NewOutlineBuilder returns an empty builder. It holds at most
+// [DefaultLimits]().MaxPathPoints points unless [WithMaxPoints] says otherwise.
+func NewOutlineBuilder(opts ...OutlineBuilderOption) *OutlineBuilder {
+	b := &OutlineBuilder{max: DefaultLimits().MaxPathPoints}
+	for _, o := range opts {
+		if o != nil {
+			o(b)
+		}
+	}
+	return b
+}
+
+func (b *OutlineBuilder) room(n int) bool {
 	if b.err != nil {
 		return false
 	}
@@ -184,7 +212,7 @@ func (b *PathBuilder) room(n int) bool {
 }
 
 // MoveTo starts a new figure at p.
-func (b *PathBuilder) MoveTo(p Point) *PathBuilder {
+func (b *OutlineBuilder) MoveTo(p Point) *OutlineBuilder {
 	if !b.room(1) {
 		return b
 	}
@@ -195,7 +223,7 @@ func (b *PathBuilder) MoveTo(p Point) *PathBuilder {
 }
 
 // LineTo draws a line to p. Without a current point it starts a figure at p.
-func (b *PathBuilder) LineTo(p Point) *PathBuilder {
+func (b *OutlineBuilder) LineTo(p Point) *OutlineBuilder {
 	if !b.has || !b.openFig {
 		if !b.has {
 			return b.MoveTo(p)
@@ -220,7 +248,7 @@ func (b *PathBuilder) LineTo(p Point) *PathBuilder {
 
 // CubicTo draws a cubic Bézier to end. Without a current point the figure
 // starts at the first control point.
-func (b *PathBuilder) CubicTo(c1, c2, end Point) *PathBuilder {
+func (b *OutlineBuilder) CubicTo(c1, c2, end Point) *OutlineBuilder {
 	if !b.has {
 		if !b.room(4) {
 			return b
@@ -245,7 +273,7 @@ func (b *PathBuilder) CubicTo(c1, c2, end Point) *PathBuilder {
 }
 
 // Close closes the current figure; the current point returns to its start.
-func (b *PathBuilder) Close() *PathBuilder {
+func (b *OutlineBuilder) Close() *OutlineBuilder {
 	if b.err != nil || !b.has || !b.openFig {
 		return b
 	}
@@ -255,7 +283,7 @@ func (b *PathBuilder) Close() *PathBuilder {
 }
 
 // Rect adds a closed rectangle of four points, starting at its top left.
-func (b *PathBuilder) Rect(left, top, right, bottom float64) *PathBuilder {
+func (b *OutlineBuilder) Rect(left, top, right, bottom float64) *OutlineBuilder {
 	if !b.room(4) {
 		return b
 	}
@@ -264,7 +292,7 @@ func (b *PathBuilder) Rect(left, top, right, bottom float64) *PathBuilder {
 }
 
 // AddPath appends the figures of p.
-func (b *PathBuilder) AddPath(p Path) *PathBuilder {
+func (b *OutlineBuilder) AddPath(p Outline) *OutlineBuilder {
 	if !b.room(len(p.pts)) {
 		return b
 	}
@@ -293,34 +321,34 @@ func (b *PathBuilder) AddPath(p Path) *PathBuilder {
 }
 
 // Reset empties the builder and clears its error.
-func (b *PathBuilder) Reset() {
+func (b *OutlineBuilder) Reset() {
 	b.verbs, b.pts = b.verbs[:0], b.pts[:0]
 	b.cur, b.start, b.has, b.openFig, b.err = Point{}, Point{}, false, false, nil
 }
 
 // Len is the number of points added so far.
-func (b *PathBuilder) Len() int { return len(b.pts) }
+func (b *OutlineBuilder) Len() int { return len(b.pts) }
 
 // IsEmpty reports whether nothing has been added.
-func (b *PathBuilder) IsEmpty() bool { return len(b.verbs) == 0 }
+func (b *OutlineBuilder) IsEmpty() bool { return len(b.verbs) == 0 }
 
 // HasCurrentPoint reports whether a figure has been started.
-func (b *PathBuilder) HasCurrentPoint() bool { return b.has }
+func (b *OutlineBuilder) HasCurrentPoint() bool { return b.has }
 
 // CurrentPoint is where the next line starts; the zero point when there is none.
-func (b *PathBuilder) CurrentPoint() Point { return b.cur }
+func (b *OutlineBuilder) CurrentPoint() Point { return b.cur }
 
 // FigureStart is where the current figure began; the zero point when there is none.
-func (b *PathBuilder) FigureStart() Point { return b.start }
+func (b *OutlineBuilder) FigureStart() Point { return b.start }
 
 // Err returns the limit error the builder hit, if any.
-func (b *PathBuilder) Err() error { return b.err }
+func (b *OutlineBuilder) Err() error { return b.err }
 
 // Build returns the path so far. Later calls on the builder do not change it.
 // It returns the builder's error when a limit was hit.
-func (b *PathBuilder) Build() (Path, error) {
+func (b *OutlineBuilder) Build() (Outline, error) {
 	if b.err != nil {
-		return Path{}, b.err
+		return Outline{}, b.err
 	}
-	return Path{verbs: append([]Verb(nil), b.verbs...), pts: append([]Point(nil), b.pts...)}, nil
+	return Outline{verbs: append([]Verb(nil), b.verbs...), pts: append([]Point(nil), b.pts...)}, nil
 }

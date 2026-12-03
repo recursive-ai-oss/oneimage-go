@@ -11,13 +11,13 @@ import (
 	"recursiveai.org/go/oneimage/text"
 )
 
-// Fonts says where text gets its faces. Metafile text names a face; it is
+// fontSettings says where text gets its faces. Metafile text names a face; it is
 // looked for in this order: the Collection, then Substitutions (a face name,
 // compared ignoring ASCII case, mapped to alternatives tried in order), then
 // a small table of common Windows faces and the record's pitch and family,
 // then DefaultFamily. Text for which no face is found draws nothing. Installed
 // fonts are never read: the library opens no files.
-type Fonts struct {
+type fontSettings struct {
 	// Collection holds the faces to draw with. Nil means none.
 	Collection *text.FontCollection
 	// Substitutions maps a requested face name to alternatives, tried in order
@@ -27,51 +27,83 @@ type Fonts struct {
 	DefaultFamily string
 }
 
-// RenderOption configures [Document.Render].
-type RenderOption func(*renderConfig)
+// optionSet is what an [Option] changes: the settings of reading and of
+// rendering. A call uses the ones it has a use for and ignores the rest.
+type optionSet struct {
+	readConfig
+	renderConfig
+}
 
 type renderConfig struct {
 	w, h    int
 	noAA    bool
 	bg      *color.NRGBA
-	fonts   Fonts
+	fonts   fontSettings
 	hasSize bool
 }
 
 // WithRenderSize stretches the picture over w by h pixels. The default is the
 // natural size of the picture (see [Info.Width]).
-func WithRenderSize(w, h int) RenderOption {
-	return func(c *renderConfig) { c.w, c.h, c.hasSize = w, h, true }
+func WithRenderSize(w, h int) Option {
+	return func(c *optionSet) { c.w, c.h, c.hasSize = w, h, true }
 }
 
 // WithAntialiasing chooses smooth edges (the default, true) or the hard edges
 // GDI draws (false).
-func WithAntialiasing(on bool) RenderOption { return func(c *renderConfig) { c.noAA = !on } }
+func WithAntialiasing(on bool) Option { return func(c *optionSet) { c.noAA = !on } }
 
 // WithBackground paints the picture over a colour; the default is a
 // transparent background. Raster operations that read the destination treat a
 // transparent destination as white.
-func WithBackground(c color.NRGBA) RenderOption { return func(r *renderConfig) { r.bg = &c } }
+func WithBackground(c color.NRGBA) Option { return func(r *optionSet) { r.bg = &c } }
 
-// WithFonts sets where text gets its faces.
-func WithFonts(f Fonts) RenderOption { return func(c *renderConfig) { c.fonts = f } }
+// WithFonts gives text the faces of a collection; text names a face and the
+// renderer looks for it here first (see [WithFontSubstitutions] and
+// [WithDefaultFamily] for the other places it looks). Read by Render. The
+// collection is used while a render runs, so it must not change during one.
+// The svg package's WithFonts means the same.
+func WithFonts(c *text.FontCollection) Option {
+	return func(s *optionSet) { s.fonts.Collection = c }
+}
+
+// WithFontSubstitutions maps a face name, compared ignoring ASCII case, to
+// alternatives tried in order when the collection lacks the requested face.
+// The map is copied. Read by Render.
+func WithFontSubstitutions(m map[string][]string) Option {
+	return func(s *optionSet) {
+		s.fonts.Substitutions = make(map[string][]string, len(m))
+		for k, v := range m {
+			s.fonts.Substitutions[k] = append([]string(nil), v...)
+		}
+	}
+}
+
+// WithDefaultFamily names the family used when no other face is found; the
+// default is none, and text for which no face is found draws nothing. Read by
+// Render.
+func WithDefaultFamily(name string) Option {
+	return func(s *optionSet) { s.fonts.DefaultFamily = name }
+}
 
 const maxRenderSide = 1 << 14
 
 // Render draws the document into a new NRGBA8 pixmap. Drawing that cannot be
 // carried out (a non-finite coordinate, a singular transform, a shape too large
 // for the drawing engine) draws nothing and the walk goes on.
-func (d *Document) Render(opts ...RenderOption) (*oneimage.Pixmap, error) {
+func (d *Document) Render(opts ...Option) (*oneimage.Pixmap, error) {
 	return d.RenderContext(context.Background(), opts...)
 }
 
 // RenderContext is [Document.Render] that stops when ctx is done: it is
 // checked before each command is drawn, and the error wraps ctx.Err().
-func (d *Document) RenderContext(ctx context.Context, opts ...RenderOption) (*oneimage.Pixmap, error) {
-	var c renderConfig
+func (d *Document) RenderContext(ctx context.Context, opts ...Option) (*oneimage.Pixmap, error) {
+	var set optionSet
 	for _, o := range opts {
-		o(&c)
+		if o != nil {
+			o(&set)
+		}
 	}
+	c := set.renderConfig
 	pr := d.info.PictureRectangle
 	if !c.hasSize {
 		c.w, c.h = int(math.Round(pr.Width())), int(math.Round(pr.Height()))
@@ -136,7 +168,7 @@ const maxDeviceReach = 1 << 24
 
 // farOff reports whether a path, mapped to output pixels, or a pen of the
 // given logical width, reaches beyond [maxDeviceReach].
-func (r *renderer) farOff(p Path, penWidth float64) bool {
+func (r *renderer) farOff(p Outline, penWidth float64) bool {
 	b := p.Transform(r.cur).Bounds()
 	scale := math.Hypot(r.cur[0], r.cur[1]) + math.Hypot(r.cur[2], r.cur[3])
 	return !(math.Abs(b.Left) < maxDeviceReach && math.Abs(b.Top) < maxDeviceReach &&
@@ -199,7 +231,7 @@ func (r *renderer) doClip(c Clip) {
 		r.clip = nil
 		return
 	}
-	np, err := c.Path.Transform(r.base).Outline()
+	np, err := c.Path.Transform(r.base).Path()
 	if err != nil {
 		return
 	}
@@ -216,7 +248,7 @@ func (r *renderer) doClip(c Clip) {
 		case ClipUnion:
 			return
 		}
-		all, _ := rectFigure(bigRect).Outline()
+		all, _ := rectFigure(bigRect).Path()
 		cur, curRule = &all, oneimage.FillNonZero
 	}
 	op := oneimage.BoolIntersection
@@ -382,7 +414,7 @@ func wrapRep(w EdgeWrap) oneimage.Repetition {
 	return oneimage.GradientRepeat
 }
 
-func nrgbaOf(img *Image) *image.NRGBA {
+func nrgbaOf(img *Bitmap) *image.NRGBA {
 	return &image.NRGBA{Pix: img.Pixels, Stride: 4 * img.Width, Rect: image.Rect(0, 0, img.Width, img.Height)}
 }
 
@@ -392,11 +424,11 @@ func dibImage(d *DIB, alpha bool) *image.NRGBA {
 
 // brush turns a command's brush into a drawing brush. m maps the brush's own
 // space (logical units) to pixels.
-func (r *renderer) brush(b Brush, m Matrix) oneimage.Brush {
+func (r *renderer) brush(b Paint, m Matrix) oneimage.Brush {
 	switch b := b.(type) {
-	case SolidBrush:
+	case SolidPaint:
 		return oneimage.SolidBrush(b.Color)
-	case HatchBrush:
+	case HatchPaint:
 		bg := color.NRGBA{}
 		if b.Background != nil {
 			bg = *b.Background
@@ -407,13 +439,13 @@ func (r *renderer) brush(b Brush, m Matrix) oneimage.Brush {
 			return nil
 		}
 		return br
-	case StyleHatchBrush:
+	case StyleHatchPaint:
 		br, err := oneimage.ImageBrush(styleHatchImage(b.Style, b.Foreground, b.Background))
 		if err != nil {
 			return nil
 		}
 		return br
-	case PatternBrush:
+	case PatternPaint:
 		if b.Bitmap == nil {
 			return nil
 		}
@@ -433,8 +465,8 @@ func (r *renderer) brush(b Brush, m Matrix) oneimage.Brush {
 			return nil
 		}
 		return br
-	case TextureBrush:
-		if b.Image == nil {
+	case TexturePaint:
+		if b.Bitmap == nil {
 			return nil
 		}
 		opts := []oneimage.BrushOption{oneimage.WithBrushTransform(b.Transform.Mul(m))}
@@ -444,12 +476,12 @@ func (r *renderer) brush(b Brush, m Matrix) oneimage.Brush {
 		if r.hints.Interpolation == InterpBilinear {
 			opts = append(opts, oneimage.WithSampling(oneimage.SampleBilinear))
 		}
-		br, err := oneimage.ImageBrush(nrgbaOf(b.Image), opts...)
+		br, err := oneimage.ImageBrush(nrgbaOf(b.Bitmap), opts...)
 		if err != nil {
 			return nil
 		}
 		return br
-	case LinearGradientBrush:
+	case LinearGradientPaint:
 		stops := make([]oneimage.Stop, len(b.Stops))
 		for i, s := range b.Stops {
 			stops[i] = oneimage.Stop{Position: float64(s.Position), Color: s.Color}
@@ -459,7 +491,7 @@ func (r *renderer) brush(b Brush, m Matrix) oneimage.Brush {
 			return nil
 		}
 		return br
-	case PathGradientBrush:
+	case PathGradientPaint:
 		if len(b.Boundary) < 3 || len(b.Boundary) != len(b.BoundaryColors) {
 			return nil
 		}
@@ -546,19 +578,19 @@ func mixOp(m MixMode, p color.NRGBA) func(d [3]uint8) [3]uint8 {
 
 func (r *renderer) fill(c FillPath) {
 	m := r.cur
-	p, err := c.Path.Outline()
+	p, err := c.Path.Path()
 	if err != nil {
 		return
 	}
 	rule := c.Rule
 	var br oneimage.Brush
-	if sb, ok := c.Brush.(SolidBrush); ok && c.Mix != MixCopyPen && c.Mix != 0 {
+	if sb, ok := c.Paint.(SolidPaint); ok && c.Mix != MixCopyPen && c.Mix != 0 {
 		if c.Mix == MixNop {
 			return
 		}
 		br = &ropBrush{op: mixOp(c.Mix, sb.Color)}
 	} else {
-		br = r.brush(c.Brush, m)
+		br = r.brush(c.Paint, m)
 	}
 	if br == nil {
 		return
@@ -567,21 +599,21 @@ func (r *renderer) fill(c FillPath) {
 }
 
 func (r *renderer) penBrush(p PenSpec, m Matrix) oneimage.Brush {
-	if p.Brush != nil {
-		return r.brush(p.Brush, m)
+	if p.Paint != nil {
+		return r.brush(p.Paint, m)
 	}
 	return oneimage.SolidBrush(p.Color)
 }
 
 func (r *renderer) stroke(c StrokePath) {
-	p, err := c.Path.Outline()
+	p, err := c.Path.Path()
 	if err != nil {
 		return
 	}
 	pen := c.Pen
 	m := r.cur
 	br := r.penBrush(pen, m)
-	if c.Mix != MixCopyPen && c.Mix != 0 && pen.Brush == nil {
+	if c.Mix != MixCopyPen && c.Mix != 0 && pen.Paint == nil {
 		if c.Mix == MixNop {
 			return
 		}
@@ -647,7 +679,7 @@ func affineFor(src Rect, tl, tr, bl Point) Matrix {
 	return Matrix{ux, uy, vx, vy, tl.X - src.Left*ux - src.Top*vx, tl.Y - src.Left*uy - src.Top*vy}
 }
 
-func parallelogram(tl, tr, bl Point) Path {
+func parallelogram(tl, tr, bl Point) Outline {
 	return plusPolygon([]Point{tl, tr, pt(tr.X+bl.X-tl.X, tr.Y+bl.Y-tl.Y), bl}, true)
 }
 
@@ -672,7 +704,7 @@ func (r *renderer) paintImage(img *image.NRGBA, src Rect, tl, tr, bl Point, near
 	if err != nil {
 		return
 	}
-	p, err := parallelogram(tl, tr, bl).Outline()
+	p, err := parallelogram(tl, tr, bl).Path()
 	if err != nil {
 		return
 	}
@@ -684,10 +716,10 @@ func (r *renderer) paintImage(img *image.NRGBA, src Rect, tl, tr, bl Point, near
 }
 
 func (r *renderer) drawImage(c DrawImage) {
-	if c.Image == nil {
+	if c.Bitmap == nil {
 		return
 	}
-	r.paintImage(nrgbaOf(c.Image), c.Source, c.DestTopLeft, c.DestTopRight, c.DestBottomLeft, c.Interpolation == InterpNearest, c.Opacity)
+	r.paintImage(nrgbaOf(c.Bitmap), c.Source, c.DestTopLeft, c.DestTopRight, c.DestBottomLeft, c.Interpolation == InterpNearest, c.Opacity)
 }
 
 func (r *renderer) blit(c Blit) {
@@ -730,30 +762,30 @@ func rop3(code uint32, p, s, d uint8) uint8 {
 	return o
 }
 
-func (r *renderer) patternColor(b Brush) color.NRGBA {
+func (r *renderer) patternColor(b Paint) color.NRGBA {
 	switch b := b.(type) {
-	case SolidBrush:
+	case SolidPaint:
 		return b.Color
-	case HatchBrush:
+	case HatchPaint:
 		return b.Foreground
-	case StyleHatchBrush:
+	case StyleHatchPaint:
 		return b.Foreground
 	}
 	return color.NRGBA{A: 255}
 }
 
 func (r *renderer) patternBlit(c Blit, tl, tr, bl Point) {
-	p, err := parallelogram(tl, tr, bl).Outline()
+	p, err := parallelogram(tl, tr, bl).Path()
 	if err != nil {
 		return
 	}
 	if c.Rop == 0x00F00021 { // PATCOPY
-		if br := r.brush(c.Brush, r.cur); br != nil {
+		if br := r.brush(c.Paint, r.cur); br != nil {
 			_ = r.pm.FillPath(br, p, r.opts(r.cur, NonZero)...)
 		}
 		return
 	}
-	pc := r.patternColor(c.Brush)
+	pc := r.patternColor(c.Paint)
 	rop := c.Rop
 	br := &ropBrush{op: func(d [3]uint8) [3]uint8 {
 		return [3]uint8{rop3(rop, pc.R, 0, d[0]), rop3(rop, pc.G, 0, d[1]), rop3(rop, pc.B, 0, d[2])}
@@ -773,11 +805,11 @@ func (r *renderer) ropBlit(c Blit, tl, tr, bl Point) {
 		return
 	}
 	img := dibImage(c.Bitmap, false)
-	pc := r.patternColor(c.Brush)
+	pc := r.patternColor(c.Paint)
 	rop := c.Rop
 	bw, bh := c.Bitmap.Width, c.Bitmap.Height
 	bb := &ropSrcBrush{inv: inv, img: img, bw: bw, bh: bh, rop: rop, pc: pc}
-	p, err := parallelogram(tl, tr, bl).Outline()
+	p, err := parallelogram(tl, tr, bl).Path()
 	if err != nil {
 		return
 	}
@@ -863,7 +895,7 @@ func (r *renderer) gradient(c GradientFill) {
 			if b.denom == 0 {
 				continue
 			}
-			p, err := plusPolygon(c.vertexPoints(idx[:]), true).Outline()
+			p, err := plusPolygon(c.vertexPoints(idx[:]), true).Path()
 			if err != nil {
 				continue
 			}
@@ -889,7 +921,7 @@ func (r *renderer) gradient(c GradientFill) {
 			if err != nil {
 				continue
 			}
-			p, err := rectFigure(rc).Outline()
+			p, err := rectFigure(rc).Path()
 			if err != nil {
 				continue
 			}
@@ -909,7 +941,7 @@ func (c GradientFill) vertexPoints(idx []int) []Point {
 // ---------------------------------------------------------------- text
 
 type fontResolver struct {
-	f     Fonts
+	f     fontSettings
 	subs  map[string][]string
 	cache map[string]*text.FontFamily
 }
@@ -924,7 +956,7 @@ func asciiFold(s string) string {
 	return string(b)
 }
 
-func newFontResolver(f Fonts) *fontResolver {
+func newFontResolver(f fontSettings) *fontResolver {
 	fr := &fontResolver{f: f, subs: map[string][]string{}, cache: map[string]*text.FontFamily{}}
 	keys := make([]string, 0, len(f.Substitutions))
 	for k := range f.Substitutions {
@@ -1011,14 +1043,14 @@ func (fr *fontResolver) font(spec FontSpec, size float64) *text.Font {
 	if fam == nil || !(size > 0) || size > 1e5 {
 		return nil
 	}
-	style := text.Regular
+	style := text.StyleRegular
 	switch {
 	case spec.Weight >= 600 && spec.Italic:
-		style = text.BoldItalic
+		style = text.StyleBoldItalic
 	case spec.Weight >= 600:
-		style = text.Bold
+		style = text.StyleBold
 	case spec.Italic:
-		style = text.Italic
+		style = text.StyleItalic
 	}
 	f, err := fam.Font(size, style)
 	if err != nil {
@@ -1122,18 +1154,18 @@ func (r *renderer) drawText(c DrawText) {
 	}
 	tm := r.textMatrix(m, c.Font.Escapement)
 	if c.OpaqueRectangle != nil {
-		if p, err := rectFigure(*c.OpaqueRectangle).Outline(); err == nil {
+		if p, err := rectFigure(*c.OpaqueRectangle).Path(); err == nil {
 			_ = r.pm.FillPath(oneimage.SolidBrush(c.OpaqueColor), p, r.opts(r.cur, NonZero)...)
 		}
 	} else if c.Background != nil && c.OpaqueRectangle == nil {
-		if p, err := rectFigure(Rect{ox, oy - asc, ox + width, oy + desc}).Outline(); err == nil {
+		if p, err := rectFigure(Rect{ox, oy - asc, ox + width, oy + desc}).Path(); err == nil {
 			bm := Matrix{1, 0, 0, 1, 0, 0}.Mul(tm)
 			_ = r.pm.FillPath(oneimage.SolidBrush(*c.Background), p, r.opts(bm, NonZero)...)
 		}
 	}
 	saved := r.clip
 	if c.ClipRectangle != nil {
-		if cp, err := rectFigure(*c.ClipRectangle).Transform(r.cur).Outline(); err == nil {
+		if cp, err := rectFigure(*c.ClipRectangle).Transform(r.cur).Path(); err == nil {
 			r.intersectClip(cp)
 		}
 	}
@@ -1146,7 +1178,7 @@ func (r *renderer) drawText(c DrawText) {
 			off float64
 		}{{c.Font.Underline, 0.1 * em}, {c.Font.StrikeOut, -0.3 * em}} {
 			if ln.on {
-				if p, err := rectFigure(Rect{ox, oy + ln.off, ox + width, oy + ln.off + th}).Outline(); err == nil {
+				if p, err := rectFigure(Rect{ox, oy + ln.off, ox + width, oy + ln.off + th}).Path(); err == nil {
 					_ = r.pm.FillPath(br, p, r.opts(tm, NonZero)...)
 				}
 			}
@@ -1163,7 +1195,7 @@ func (r *renderer) drawTextBackdrop(c DrawText) {
 	if c.OpaqueRectangle == nil {
 		return
 	}
-	if p, err := rectFigure(*c.OpaqueRectangle).Outline(); err == nil {
+	if p, err := rectFigure(*c.OpaqueRectangle).Path(); err == nil {
 		_ = r.pm.FillPath(oneimage.SolidBrush(c.OpaqueColor), p, r.opts(r.cur, NonZero)...)
 	}
 }
@@ -1181,10 +1213,10 @@ func (r *renderer) intersectClip(cp oneimage.Path) {
 func (r *renderer) drawString(c DrawString) {
 	em := math.Abs(c.Font.Height)
 	f := r.fonts.font(c.Font, em)
-	if f == nil || c.Brush == nil {
+	if f == nil || c.Paint == nil {
 		return
 	}
-	br := r.brush(c.Brush, r.cur)
+	br := r.brush(c.Paint, r.cur)
 	if br == nil {
 		return
 	}
@@ -1218,10 +1250,10 @@ func (r *renderer) drawString(c DrawString) {
 func (r *renderer) drawGlyphs(c DrawGlyphs) {
 	em := math.Abs(c.Font.Height)
 	f := r.fonts.font(c.Font, em)
-	if f == nil || c.Brush == nil {
+	if f == nil || c.Paint == nil {
 		return
 	}
-	br := r.brush(c.Brush, r.cur)
+	br := r.brush(c.Paint, r.cur)
 	if br == nil {
 		return
 	}

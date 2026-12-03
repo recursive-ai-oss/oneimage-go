@@ -208,15 +208,15 @@ func (e *emfInterp) plusRecords(data []byte) {
 
 func (e *emfInterp) plusSync(ps *plusState) { e.setTransform(ps.total()) }
 
-func (e *emfInterp) plusFill(ps *plusState, p Path, rule FillRule, br Brush) {
+func (e *emfInterp) plusFill(ps *plusState, p Outline, rule FillRule, br Paint) {
 	if br == nil || p.IsEmpty() {
 		return
 	}
 	e.plusSync(ps)
-	e.emit(FillPath{Base: Base{e.rec}, Path: p, Rule: rule, Brush: br, Mix: MixCopyPen})
+	e.emit(FillPath{Base: Base{e.rec}, Path: p, Rule: rule, Paint: br, Mix: MixCopyPen})
 }
 
-func (e *emfInterp) plusStroke(ps *plusState, p Path, pen PenSpec) {
+func (e *emfInterp) plusStroke(ps *plusState, p Outline, pen PenSpec) {
 	if p.IsEmpty() {
 		return
 	}
@@ -226,9 +226,9 @@ func (e *emfInterp) plusStroke(ps *plusState, p Path, pen PenSpec) {
 
 // plusBrushArg reads the brush a record names: its flags' bit 15 says the
 // four bytes at o are an ARGB colour, otherwise an object id.
-func (e *emfInterp) plusBrushArg(ps *plusState, flags int, b *plusBuf, o int) (Brush, bool) {
+func (e *emfInterp) plusBrushArg(ps *plusState, flags int, b *plusBuf, o int) (Paint, bool) {
 	if flags&0x8000 != 0 {
-		return SolidBrush{b.argb(o)}, true
+		return SolidPaint{b.argb(o)}, true
 	}
 	id := b.u32(o)
 	if id < 256 {
@@ -310,15 +310,15 @@ func (e *emfInterp) plusRects(b *plusBuf, o, count, flags int) []Rect {
 	return rs
 }
 
-func plusRectPath(r Rect) Path {
-	pb := NewPathBuilder(8)
+func plusRectPath(r Rect) Outline {
+	pb := newOutlineBuilder(8)
 	pb.Rect(r.Left, r.Top, r.Right, r.Bottom)
 	p, _ := pb.Build()
 	return p
 }
 
-func plusPolygon(pts []Point, closed bool) Path {
-	pb := NewPathBuilder(len(pts) + 2)
+func plusPolygon(pts []Point, closed bool) Outline {
+	pb := newOutlineBuilder(len(pts) + 2)
 	for i, p := range pts {
 		if i == 0 {
 			pb.MoveTo(p)
@@ -519,7 +519,7 @@ func (e *emfInterp) plusRecord(ps *plusState, typ, flags int, b *plusBuf) {
 		if len(pts) == 0 {
 			return
 		}
-		pb := NewPathBuilder(len(pts) + 1)
+		pb := newOutlineBuilder(len(pts) + 1)
 		pb.MoveTo(pts[0])
 		for i := 1; i+2 < len(pts); i += 3 {
 			pb.CubicTo(pts[i], pts[i+1], pts[i+2])
@@ -651,7 +651,7 @@ func (e *emfInterp) plusPop(ps *plusState, index uint32) {
 
 // plusClip combines a path in world units with the clip. Complement is
 // replaced by Replace, as the interpreter documents.
-func (e *emfInterp) plusClip(ps *plusState, flags int, p Path, rule FillRule) {
+func (e *emfInterp) plusClip(ps *plusState, flags int, p Outline, rule FillRule) {
 	mode := [...]ClipMode{ClipReplace, ClipIntersect, ClipUnion, ClipXor, ClipExclude, ClipReplace}
 	m := (flags >> 8) & 0xF
 	if m == 5 {
@@ -667,10 +667,10 @@ func (e *emfInterp) plusClip(ps *plusState, flags int, p Path, rule FillRule) {
 // plusCardinal builds a cardinal spline: the tangent at a point is the tension
 // times (next - previous), the Bézier controls sit a third of a tangent from
 // each end, and an open spline's end tangents use the one neighbour.
-func plusCardinal(pts []Point, tension float64, closed bool) Path {
+func plusCardinal(pts []Point, tension float64, closed bool) Outline {
 	n := len(pts)
 	if n < 2 {
-		return Path{}
+		return Outline{}
 	}
 	tangent := func(i int) Point {
 		var a, c Point
@@ -687,7 +687,7 @@ func plusCardinal(pts []Point, tension float64, closed bool) Path {
 		}
 		return pt(tension*(c.X-a.X), tension*(c.Y-a.Y))
 	}
-	pb := NewPathBuilder(3*n + 2)
+	pb := newOutlineBuilder(3*n + 2)
 	pb.MoveTo(pts[0])
 	segs := n - 1
 	if closed {
@@ -708,7 +708,7 @@ func plusCardinal(pts []Point, tension float64, closed bool) Path {
 // plusArcPath draws an arc or pie. [MS-EMFPLUS] angles are degrees clockwise
 // from the x axis, measured as rays from the ellipse's centre; they are
 // converted to the ellipse's parametric angle.
-func plusArcPath(r Rect, start, sweep float64, pie bool) Path {
+func plusArcPath(r Rect, start, sweep float64, pie bool) Outline {
 	r = r.Normalized()
 	cx, cy, rx, ry := (r.Left+r.Right)/2, (r.Top+r.Bottom)/2, r.Width()/2, r.Height()/2
 	param := func(phi float64) float64 { return math.Atan2(rx*math.Sin(phi), ry*math.Cos(phi)) }
@@ -724,7 +724,7 @@ func plusArcPath(r Rect, start, sweep float64, pie bool) Path {
 			delta = -math.Mod(math.Mod(-delta, 2*math.Pi)+2*math.Pi, 2*math.Pi)
 		}
 	}
-	pb := NewPathBuilder(64)
+	pb := newOutlineBuilder(64)
 	sp := pt(cx+rx*math.Cos(t0), cy+ry*math.Sin(t0))
 	if pie {
 		pb.MoveTo(pt(cx, cy)).LineTo(sp)

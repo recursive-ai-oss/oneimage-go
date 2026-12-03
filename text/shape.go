@@ -27,6 +27,7 @@ type ShapeOptions struct {
 // text. Advances and outlines are in pixels at the font's size (72 DPI), y
 // down, with the pen at the origin.
 type Cluster struct {
+	// Start and Length are the byte range of the cluster in the shaped text.
 	Start, Length int
 	// Advance is the horizontal advance, kerning included.
 	Advance float64

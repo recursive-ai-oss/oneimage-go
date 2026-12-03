@@ -39,7 +39,7 @@
 //	orient, autoorient    1 or 0; apply the Exif orientation (default 1)
 //	preset                a name from [WithPresets]; explicit commands override it
 //
-// The ImageSharp.Web spellings are accepted alongside: rmode crop, pad,
+// The spellings used by other image middleware are accepted alongside: rmode crop, pad,
 // boxpad, max, min and stretch map onto fit and upscale; rsampler, ranchor,
 // xy, color, bgcolor and autoorient are aliases; compand is accepted and
 // ignored. rmode=manual and the filters welch, hermite, spline, robidoux,

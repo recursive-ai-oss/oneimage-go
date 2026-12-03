@@ -10,11 +10,18 @@
 // colour or none, a missing filter removes the element, a missing clip path
 // or mask is ignored). Only data: URIs resolve.
 //
-// Two layers: [Parse], [Document.Render] and [Document.RenderRegion] are
-// the low level; each has a Context twin ([ParseContext],
-// [Document.RenderContext], [Document.RenderRegionContext], [RenderContext])
-// that stops when its context is done. [Render] and [Format] (registered as "svg" with the
-// oneimage registry when this package is imported) are the happy path.
+// Two layers: [Parse], [Read], [Document.Render] and [Document.RenderRegion]
+// are the low level; each has a Context twin ([ParseContext], [ReadContext],
+// [Document.RenderContext], [Document.RenderRegionContext]) that stops when
+// its context is done. [Render] (with its twin [RenderContext]) and [Format]
+// (registered as "svg" with the oneimage registry when this package is
+// imported) are the happy path.
+//
+// A render takes a width and a height in pixels: both zero is the natural
+// size, one zero side follows the document's aspect ratio. The fonts of text
+// come from [WithFont] and [WithFonts] only; the package never reads installed
+// fonts. Every [Limits] field follows one rule: zero is the default, negative
+// switches the bound off ([UnrestrictedLimits]).
 //
 // Static SVG 1.1 and the parts of SVG 2 and CSS that documents use are
 // drawn: shapes, paths, strokes with dashes and markers, gradients and
@@ -58,6 +65,7 @@ import (
 	"fmt"
 	"hash/crc32"
 	"image"
+	stdcolor "image/color"
 	"io"
 	"math"
 	"strings"
@@ -78,11 +86,11 @@ func errLimit(what string, v, max int64) error {
 	return &oneimage.LimitError{Format: formatName, Limit: what, Value: v, Max: max}
 }
 
-// Limits bounds what one document may cost. A zero field takes its default;
-// a negative field is replaced by the default as well, since an unbounded
-// document is never wanted. Every bound is checked before the allocation or
-// work it guards, and breaking one returns an error matching
-// [oneimage.ErrLimit].
+// Limits bounds what one document may cost. A zero field takes its default and
+// a negative field switches that bound off, as in [oneimage.Limits]; switching
+// one off removes a safety bound, so do it only for documents you trust (see
+// [UnrestrictedLimits]). Every bound is checked before the allocation or work
+// it guards, and breaking one returns an error matching [oneimage.ErrLimit].
 type Limits struct {
 	// MaxDocumentBytes bounds the document, and the output of gzip. Default 32 MiB.
 	MaxDocumentBytes int
@@ -136,7 +144,7 @@ type Limits struct {
 	MaxPatternTilePixels int
 }
 
-// DefaultLimits returns the limits used when none are given.
+// DefaultLimits returns the limits a zero [Limits] stands for.
 func DefaultLimits() Limits {
 	return Limits{
 		MaxDocumentBytes: 32 << 20, MaxElements: 500_000, MaxDepth: 256, MaxAttributesPerElement: 512,
@@ -149,12 +157,35 @@ func DefaultLimits() Limits {
 	}
 }
 
-// resolved fills zero and negative fields with the defaults.
+// UnrestrictedLimits returns limits that are all off. A document read with
+// them can use as much time and memory as it asks for, so they are for input
+// you trust.
+func UnrestrictedLimits() Limits {
+	var l Limits
+	for _, f := range l.fields() {
+		*f = -1
+	}
+	return l
+}
+
+// fields lists the addresses of every limit.
+func (l *Limits) fields() []*int {
+	return []*int{&l.MaxDocumentBytes, &l.MaxElements, &l.MaxDepth, &l.MaxAttributesPerElement,
+		&l.MaxNameLength, &l.MaxNamespaceBindings, &l.MaxRootTagScanBytes, &l.MaxFilterPrimitives,
+		&l.MaxPathSegments, &l.MaxCSSBytes, &l.MaxCSSRules, &l.MaxCSSMatchSteps, &l.MaxTextCharacters,
+		&l.MaxInstances, &l.MaxReferenceDepth, &l.MaxLayerDepth, &l.MaxImageDepth, &l.MaxImageBytes,
+		&l.MaxTotalImageBytes, &l.MaxFilterPixels, &l.MaxFilterDepth, &l.MaxPatternTilePixels}
+}
+
+// resolved fills zero fields with the defaults and turns negative fields into
+// a bound too large to matter.
 func (l Limits) resolved() Limits {
 	d := DefaultLimits()
 	f := func(v *int, def int) {
-		if *v <= 0 {
+		if *v == 0 {
 			*v = def
+		} else if *v < 0 {
+			*v = math.MaxInt32
 		}
 	}
 	f(&l.MaxDocumentBytes, d.MaxDocumentBytes)
@@ -187,11 +218,11 @@ type config struct {
 	imgLimits  oneimage.Limits
 	fontSize   float64
 	languages  []string
-	noSystem   bool
 	fonts      [][]byte
-	colls      []*text.FontCollection
+	collFonts  [][]*text.Font // snapshots of the collections given to WithFonts
 	generic    map[string][]string
 	fallback   []string
+	bg         [4]float32 // premultiplied background of every render; zero is none
 	imageDepth int
 	budget     *sharedBudget
 	fh         *fontHolder
@@ -205,77 +236,131 @@ type sharedBudget struct {
 	textChars  int64
 }
 
-// Option configures parsing and rendering.
-type Option func(*config)
+// Option configures parsing and rendering: [Parse], [Read], [Identify],
+// [Render] and [Format] take them. Options are applied in order, and where two
+// set the same thing the later wins; a few collect (see [WithFont]).
+type Option interface{ applyOption(*config) }
 
-// WithLimits sets the document limits; zero fields keep their defaults.
-func WithLimits(l Limits) Option { return func(c *config) { c.limits = l } }
+type optionFunc func(*config)
+
+func (f optionFunc) applyOption(c *config) { f(c) }
+
+// RenderOption configures one render of a [Document].
+type RenderOption interface{ applyRender(*renderConfig) }
+
+type renderConfig struct{ bg [4]float32 }
+
+type renderOptionFunc func(*renderConfig)
+
+func (f renderOptionFunc) applyRender(c *renderConfig) { f(c) }
+
+// CommonOption is an option that is both an [Option] and a [RenderOption]:
+// [WithBackground] returns one, so it can be set for every render of a
+// document at [Parse] or for one call of [Document.Render].
+type CommonOption interface {
+	Option
+	RenderOption
+}
+
+type commonOption struct {
+	opt optionFunc
+	ren renderOptionFunc
+}
+
+func (o commonOption) applyOption(c *config)       { o.opt(c) }
+func (o commonOption) applyRender(c *renderConfig) { o.ren(c) }
+
+// WithBackground draws the render over an opaque or translucent colour
+// instead of leaving it transparent where nothing is drawn: the document is
+// composited source-over onto c. The default is none (fully transparent
+// black). Given to [Parse] or [Read] it applies to every render of the
+// document; given to [Document.Render] it applies to that call and wins.
+func WithBackground(c stdcolor.Color) CommonOption {
+	r, g, b, a := c.RGBA()
+	p := [4]float32{float32(r) / 65535, float32(g) / 65535, float32(b) / 65535, float32(a) / 65535}
+	return commonOption{
+		opt: func(cfg *config) { cfg.bg = p },
+		ren: func(rc *renderConfig) { rc.bg = p },
+	}
+}
+
+// WithLimits sets the document limits; a zero field keeps its default and a
+// negative field switches the bound off (see [Limits]).
+func WithLimits(l Limits) Option { return optionFunc(func(c *config) { c.limits = l }) }
 
 // WithImageLimits sets the oneimage limits that bound the output raster and
 // the decoding of embedded images. The default is [oneimage.DefaultLimits].
-func WithImageLimits(l oneimage.Limits) Option { return func(c *config) { c.imgLimits = l } }
+func WithImageLimits(l oneimage.Limits) Option {
+	return optionFunc(func(c *config) { c.imgLimits = l })
+}
 
 // WithDefaultFontSize sets the size in CSS pixels of the medium font: the
 // size of text, and the em of lengths, that nothing in the document sets.
-// The default is 16, as in browsers.
+// The default is 16, as in browsers. A value that is not positive and finite
+// is ignored.
 func WithDefaultFontSize(px float64) Option {
-	return func(c *config) {
+	return optionFunc(func(c *config) {
 		if px > 0 && !math.IsInf(px, 0) && !math.IsNaN(px) {
 			c.fontSize = px
 		}
-	}
+	})
 }
 
 // WithLanguages sets the user's languages, most preferred first, that
 // systemLanguage is tested against. The default is "en".
 func WithLanguages(langs ...string) Option {
-	return func(c *config) { c.languages = append([]string(nil), langs...) }
+	return optionFunc(func(c *config) { c.languages = append([]string(nil), langs...) })
 }
 
-// WithSystemFonts allows (the default) or forbids installed fonts. This
-// library never reads the file system, so the setting only records the
-// caller's intent for text rendering; fonts come from [WithFont].
-func WithSystemFonts(allow bool) Option { return func(c *config) { c.noSystem = !allow } }
-
-// WithFont registers a font file (TrueType, OpenType, TTC, WOFF) for text.
+// WithFont adds a font file (TrueType, OpenType, TTC, WOFF) to the fonts text
+// can use. It may be given many times and together with [WithFonts]; the
+// order of the options does not matter: faces from WithFont come first, in
+// the order given, then those of the collections given with WithFonts. The
+// library never reads installed fonts, so text draws only with fonts given
+// this way. A file that is not a font is ignored.
 func WithFont(data []byte) Option {
-	return func(c *config) { c.fonts = append(c.fonts, data) }
+	return optionFunc(func(c *config) { c.fonts = append(c.fonts, data) })
 }
 
 // WithFonts adds every face of a font collection to the fonts text can use,
 // after those given with [WithFont]; a collection filled with
-// [text.FontCollection.AddFS] serves a document that way. The collection is
-// read when the first text is drawn, so it should not change during a render.
-// A nil collection is ignored.
+// [text.FontCollection.AddFS] serves a document that way. The families and
+// faces the collection holds when the option is applied are copied, so the
+// [Document] stays immutable: later changes to the collection do not reach
+// it, and it can be rendered from many goroutines while the caller goes on
+// using the collection. A nil collection is ignored. The metafile package's
+// WithFonts means the same.
 func WithFonts(c *text.FontCollection) Option {
-	return func(cfg *config) {
+	return optionFunc(func(cfg *config) {
 		if c != nil {
-			cfg.colls = append(cfg.colls, c)
+			cfg.collFonts = append(cfg.collFonts, protoFonts(c.Families()))
 		}
-	}
+	})
 }
 
 // WithGenericFamily sets the families tried, in order, for a CSS generic
 // family name (serif, sans-serif, monospace, cursive, fantasy).
 func WithGenericFamily(generic string, families ...string) Option {
-	return func(c *config) {
+	return optionFunc(func(c *config) {
 		if c.generic == nil {
 			c.generic = map[string][]string{}
 		}
 		c.generic[asciiLower(generic)] = append([]string(nil), families...)
-	}
+	})
 }
 
 // WithFallbackFamilies sets the families tried, in order, for characters the
 // document's own font-family list cannot show.
 func WithFallbackFamilies(families ...string) Option {
-	return func(c *config) { c.fallback = append([]string(nil), families...) }
+	return optionFunc(func(c *config) { c.fallback = append([]string(nil), families...) })
 }
 
 func newConfig(opts []Option) *config {
 	c := &config{fontSize: 16, languages: []string{"en"}}
 	for _, o := range opts {
-		o(c)
+		if o != nil {
+			o.applyOption(c)
+		}
 	}
 	c.limits = c.limits.resolved()
 	c.imgLimits = c.imgLimits.Resolved()
@@ -318,7 +403,7 @@ func ceilPx(v float64) int {
 }
 
 // ErrNotSVG is wrapped by the format error for data that is not an SVG document.
-var ErrNotSVG = errors.New("svg: the document root is not an svg element")
+var ErrNotSVG = errors.New("the document root is not an svg element")
 
 // gzipDataStart returns the offset of the deflate data after the header of
 // RFC 1952 section 2.3.
@@ -418,6 +503,35 @@ func Parse(data []byte, opts ...Option) (*Document, error) {
 	return ParseContext(context.Background(), data, opts...)
 }
 
+// Read reads a document from r, which may deliver plain or gzip-compressed
+// SVG, and parses it like [Parse]. It reads at most [Limits.MaxDocumentBytes]
+// bytes (a larger input is a limit error), so a reader that never ends costs
+// that much memory at most.
+func Read(r io.Reader, opts ...Option) (*Document, error) {
+	return ReadContext(context.Background(), r, opts...)
+}
+
+// ReadContext is [Read] that gives up when ctx is done: it checks before
+// reading and again before parsing, and the error wraps ctx.Err().
+func ReadContext(ctx context.Context, r io.Reader, opts ...Option) (*Document, error) {
+	if err := ctxErr(ctx); err != nil {
+		return nil, err
+	}
+	cfg := newConfig(opts)
+	max := int64(cfg.limits.MaxDocumentBytes)
+	data, err := io.ReadAll(io.LimitReader(r, max+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(data)) > max {
+		return nil, errLimit("document bytes", int64(len(data)), max)
+	}
+	if err := ctxErr(ctx); err != nil {
+		return nil, err
+	}
+	return parseWith(data, cfg)
+}
+
 // ParseContext is [Parse] that gives up when ctx is done: it checks before it
 // starts and returns an error wrapping ctx.Err(), so errors.Is(err,
 // context.Canceled) holds. Parsing is a single pass bounded by the limits and
@@ -454,7 +568,7 @@ func parseWith(data []byte, cfg *config) (*Document, error) {
 		return nil, err
 	}
 	if root.name != "svg" || root.ns != nsSVG {
-		return nil, fmt.Errorf("%w: %w", &oneimage.FormatError{Format: formatName, Msg: "the document root is not an svg element"}, ErrNotSVG)
+		return nil, &oneimage.FormatError{Format: formatName, Msg: "not an SVG document", Err: ErrNotSVG}
 	}
 	if err := applyStyles(root, lim); err != nil {
 		return nil, err
@@ -585,11 +699,20 @@ func (d *Document) contentExtent() (float64, float64, bool) {
 }
 
 // Identify reads only the root start tag of data and returns the natural
-// size in pixels, rounded up. A root start tag that does not end within
-// [Limits.MaxRootTagScanBytes] is a limit error; a document whose root
-// gives no size is parsed whole.
-func Identify(data []byte, opts ...Option) (width, height int, err error) {
+// size in pixels, rounded up, in a [oneimage.Info] (one frame, 8 bits, with
+// alpha). A root start tag that does not end within
+// [Limits.MaxRootTagScanBytes] is a limit error; a document whose root gives
+// no size is parsed whole.
+func Identify(data []byte, opts ...Option) (oneimage.Info, error) {
 	cfg := newConfig(opts)
+	w, h, err := identifySize(data, cfg)
+	if err != nil {
+		return oneimage.Info{}, err
+	}
+	return oneimage.Info{Format: formatName, Width: w, Height: h, NumFrames: 1, BitDepth: 8, HasAlpha: true}, nil
+}
+
+func identifySize(data []byte, cfg *config) (int, int, error) {
 	if !isGzip(data) {
 		if w, h, ok, err := identifyRoot(data, cfg); err != nil || ok {
 			return w, h, err

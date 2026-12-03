@@ -27,7 +27,7 @@ func loadFont(name string) *text.FontFamily {
 
 func ExampleMeasure() {
 	fam := loadFont("own/KitBox-Regular.ttf")
-	font, err := fam.Font(20, text.Regular)
+	font, err := fam.Font(20, text.StyleRegular)
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -42,7 +42,7 @@ func ExampleMeasure() {
 
 func ExampleMeasure_wrapping() {
 	fam := loadFont("own/KitBox-Regular.ttf")
-	font, _ := fam.Font(20, text.Regular)
+	font, _ := fam.Font(20, text.StyleRegular)
 	o := &text.Options{Font: font, WrappingLength: 90}
 	m, err := text.Measure("one two three four", o)
 	if err != nil {
@@ -60,7 +60,7 @@ func ExampleMeasure_wrapping() {
 
 func ExampleDraw() {
 	fam := loadFont("own/KitBox-Regular.ttf")
-	font, _ := fam.Font(40, text.Regular)
+	font, _ := fam.Font(40, text.StyleRegular)
 	img := oneimage.NewPixmap(image.Rect(0, 0, 120, 60), oneimage.NRGBA8)
 	if err := img.ClearColor(color.NRGBA{255, 255, 255, 255}); err != nil {
 		log.Fatal(err)
@@ -89,8 +89,8 @@ func ExampleOptions_fallback() {
 	}
 	fams := c.Families()
 	main, other := fams[0], fams[1]
-	font, _ := main.Font(20, text.Regular)
-	fb, _ := other.Font(20, text.Regular)
+	font, _ := main.Font(20, text.StyleRegular)
+	fb, _ := other.Font(20, text.StyleRegular)
 	var r rune
 	for c := rune(0x21); c < 0x3000 && r == 0; c++ {
 		if fb.HasGlyph(c) && !font.HasGlyph(c) {
@@ -106,7 +106,7 @@ func ExampleOptions_fallback() {
 
 func ExampleShapeRun() {
 	fam := loadFont("noto/NotoSansDevanagari-Subset-Regular.ttf")
-	font, _ := fam.Font(40, text.Regular)
+	font, _ := fam.Font(40, text.StyleRegular)
 	// A conjunct is one cluster: letters that cannot be placed apart.
 	clusters, err := text.ShapeRun("\u0915\u094d\u0937\u0928", font, false, text.ShapeOptions{})
 	if err != nil {
@@ -122,7 +122,7 @@ func ExampleShapeRun() {
 
 func ExampleOutline() {
 	fam := loadFont("own/KitBox-Regular.ttf")
-	font, _ := fam.Font(20, text.Regular)
+	font, _ := fam.Font(20, text.StyleRegular)
 	line := oneimage.PathBuilder{}
 	line.MoveTo(0, 100)
 	line.LineTo(200, 100)
@@ -141,7 +141,7 @@ func ExampleOutline() {
 
 func ExampleFont_ColorPaletteCount() {
 	fam := loadFont("own/KitColorV0-Regular.ttf")
-	font, _ := fam.Font(100, text.Regular)
+	font, _ := fam.Font(100, text.StyleRegular)
 	fmt.Println(font.ColorPaletteCount(), font.HasColorGlyph('A'), font.HasColorGlyph(' '))
 	// Output:
 	// 2 true false

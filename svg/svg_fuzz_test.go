@@ -84,7 +84,7 @@ func FuzzDocument(f *testing.F) {
 	f.Add([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><mask id="a"><rect width="8" height="8" mask="url(#b)"/></mask><mask id="b"><rect width="8" height="8" mask="url(#a)"/></mask><rect width="8" height="8" mask="url(#a)"/></svg>`))
 	f.Fuzz(func(t *testing.T, data []byte) {
 		lim := fuzzLimits()
-		d, err := Parse(data, WithLimits(lim), WithSystemFonts(false))
+		d, err := Parse(data, WithLimits(lim))
 		if err != nil {
 			fuzzErr(t, err)
 			return
@@ -123,7 +123,7 @@ func FuzzText(f *testing.F) {
 	}
 	f.Fuzz(func(t *testing.T, attrs, body string) {
 		doc := `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="64" height="64" font-family="KitBox" font-size="10"><defs><path id="p" d="M5 40 C 20 5 40 60 60 30"/><text id="t">ref</text></defs><text x="5" y="30" ` + attrs + `>` + body + `</text></svg>`
-		opts := []Option{WithLimits(fuzzLimits()), WithSystemFonts(false)}
+		opts := []Option{WithLimits(fuzzLimits())}
 		for _, fd := range fonts {
 			opts = append(opts, WithFont(fd))
 		}

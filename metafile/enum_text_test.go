@@ -20,7 +20,6 @@ func TestEnumText(t *testing.T) {
 		{[]enum{MixBlack, MixWhite}, func() encoding.TextUnmarshaler { return new(MixMode) }, MixMode(99)},
 		{[]enum{WrapTile, WrapClamp}, func() encoding.TextUnmarshaler { return new(EdgeWrap) }, EdgeWrap(99)},
 		{[]enum{SeverityInfo, SeverityError}, func() encoding.TextUnmarshaler { return new(Severity) }, Severity(9)},
-		{[]enum{NonZero, EvenOdd}, func() encoding.TextUnmarshaler { return new(FillRule) }, FillRule(9)},
 	}
 	for _, c := range cases {
 		for _, v := range c.vals {

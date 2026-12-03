@@ -30,6 +30,8 @@ type CommandError struct {
 	Reason string
 }
 
+// Error returns "web: invalid image command", with the command's name when
+// there is one, and the reason.
 func (e *CommandError) Error() string {
 	if e.Name == "" {
 		return "web: invalid image command: " + e.Reason
@@ -59,7 +61,8 @@ type Commands struct {
 	Anchor oneimage.Anchor
 	// HasFocus makes FocusX and FocusY (each 0 to 1) the centre of a cover crop
 	// in place of Anchor.
-	HasFocus       bool
+	HasFocus bool
+	// FocusX and FocusY are the focus point, each from 0 to 1.
 	FocusX, FocusY float64
 	// Upscale allows enlarging past the source size.
 	Upscale bool
@@ -69,7 +72,8 @@ type Commands struct {
 	Filter oneimage.Filter
 	// Background is the padding colour and the colour transparency is
 	// flattened onto for formats without alpha; HasBackground says it was set.
-	Background    color.NRGBA
+	Background color.NRGBA
+	// HasBackground reports that Background was set by the request.
 	HasBackground bool
 	// Format is "jpeg", "png", "webp", "gif" or "bmp"; empty means the source's
 	// format when it is allowed, else "png".
@@ -165,7 +169,7 @@ const (
 )
 
 // webNames maps every accepted spelling (lower case) to its command. The
-// ImageSharp.Web spellings are included; rmode is handled apart because it sets
+// spellings of other image middleware are included; rmode is handled apart because it sets
 // two commands, and compand is accepted and ignored.
 var webNames = map[string]string{
 	"width": cmdWidth, "w": cmdWidth, "height": cmdHeight, "h": cmdHeight,
@@ -330,7 +334,7 @@ func (p *Processor) maxDim(name string) int {
 	return p.maxHeight
 }
 
-// parseRmode maps ImageSharp.Web's resize modes onto fit and upscale. Its
+// parseRmode maps the resize modes of other image middleware onto fit and upscale. Its
 // "manual" mode has no equivalent and is rejected.
 func (p *Processor) parseRmode(set cmdSet, spelled, v string) error {
 	var fit, up string

@@ -26,7 +26,7 @@ func textDoc(body string) string {
 
 func textRender(t testing.TB, doc string, opts ...Option) *oneimage.Pixmap {
 	t.Helper()
-	opts = append([]Option{textFont(t, "own/KitBox-Regular.ttf"), WithSystemFonts(false)}, opts...)
+	opts = append([]Option{textFont(t, "own/KitBox-Regular.ttf")}, opts...)
 	pm, err := Render([]byte(doc), 100, 60, opts...)
 	if err != nil {
 		t.Fatalf("render: %v", err)
@@ -214,7 +214,7 @@ func TestTextFontVariationSettings(t *testing.T) {
 
 func TestTextColourGlyphs(t *testing.T) {
 	doc := `<svg xmlns="http://www.w3.org/2000/svg" width="100" height="60"><text x="5" y="40" font-family="Kit Color" font-size="30">A</text></svg>`
-	pm, err := Render([]byte(doc), 100, 60, textFont(t, "own/KitColorV0-Regular.ttf"), WithSystemFonts(false))
+	pm, err := Render([]byte(doc), 100, 60, textFont(t, "own/KitColorV0-Regular.ttf"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -231,7 +231,7 @@ func TestTextBidiNonASCII(t *testing.T) {
 	// letter is the leftmost. Levels are per character, not per byte.
 	doc := `<svg xmlns="http://www.w3.org/2000/svg" width="100" height="60" font-family="Noto Sans Arabic" font-size="20"><text x="5" y="40"><tspan fill="#f00">&#x628;</tspan><tspan fill="#00f">&#x62c;</tspan></text></svg>`
 	opt := textFont(t, "noto/NotoSansArabic-Subset-Regular.ttf")
-	pm, err := Render([]byte(doc), 100, 60, opt, WithSystemFonts(false))
+	pm, err := Render([]byte(doc), 100, 60, opt)
 	if err != nil {
 		t.Fatal(err)
 	}

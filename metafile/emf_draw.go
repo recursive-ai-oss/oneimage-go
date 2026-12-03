@@ -40,7 +40,7 @@ func (e *emfInterp) inclusiveBox(r Rect) Rect {
 }
 
 // strokeShift moves stroke geometry by half a device pixel.
-func (e *emfInterp) strokeShift(p Path) Path {
+func (e *emfInterp) strokeShift(p Outline) Outline {
 	h, _, ok := e.devPixel()
 	if !ok {
 		return p
@@ -66,9 +66,9 @@ func (e *emfInterp) lineTo(p Point) {
 		e.br.b.LineTo(t.Apply(p))
 		return
 	}
-	var b PathBuilder
+	var b OutlineBuilder
 	_ = b
-	pb := NewPathBuilder(8)
+	pb := newOutlineBuilder(8)
 	pb.MoveTo(from).LineTo(p)
 	path, _ := pb.Build()
 	e.stroke(e.strokeShift(path))
@@ -81,14 +81,14 @@ func (e *emfInterp) setPixel() {
 	if !ok {
 		w = pt(1, 1)
 	}
-	pb := NewPathBuilder(8)
+	pb := newOutlineBuilder(8)
 	pb.Rect(p.X, p.Y, p.X+w.X, p.Y+w.Y)
 	path, _ := pb.Build()
 	if e.br.open {
 		return
 	}
 	e.ensureTransform()
-	e.emit(FillPath{Base: Base{e.rec}, Path: path, Rule: NonZero, Brush: SolidBrush{c}, Mix: e.dc.rop2})
+	e.emit(FillPath{Base: Base{e.rec}, Path: path, Rule: NonZero, Paint: SolidPaint{c}, Mix: e.dc.rop2})
 }
 
 // fillRule is the rule a filled polygon or path uses: the polygon fill mode.
@@ -100,17 +100,17 @@ func (e *emfInterp) fillRule() FillRule {
 }
 
 // fill emits a fill with the selected brush (nothing for a hollow brush).
-func (e *emfInterp) fill(p Path, rule FillRule) {
+func (e *emfInterp) fill(p Outline, rule FillRule) {
 	br := e.brushSpec(e.dc.brush.brush)
 	if br == nil || p.IsEmpty() {
 		return
 	}
 	e.ensureTransform()
-	e.emit(FillPath{Base: Base{e.rec}, Path: p, Rule: rule, Brush: br, Mix: e.dc.rop2})
+	e.emit(FillPath{Base: Base{e.rec}, Path: p, Rule: rule, Paint: br, Mix: e.dc.rop2})
 }
 
 // stroke emits a stroke with the selected pen (nothing for a null pen).
-func (e *emfInterp) stroke(p Path) {
+func (e *emfInterp) stroke(p Outline) {
 	pen, ok := e.penSpec()
 	if !ok || p.IsEmpty() {
 		return
@@ -121,7 +121,7 @@ func (e *emfInterp) stroke(p Path) {
 
 // shape draws a closed shape: the box-adjusted fill, then the shifted stroke.
 // Inside a path bracket the fill geometry joins the path instead.
-func (e *emfInterp) shape(fill, stroke Path, rule FillRule, doFill, shift bool) {
+func (e *emfInterp) shape(fill, stroke Outline, rule FillRule, doFill, shift bool) {
 	if e.br.open {
 		e.addToBracket(fill)
 		return
@@ -137,15 +137,15 @@ func (e *emfInterp) shape(fill, stroke Path, rule FillRule, doFill, shift bool) 
 
 // addToBracket appends path figures (logical units) to the open path,
 // converted to device units.
-func (e *emfInterp) addToBracket(p Path) {
+func (e *emfInterp) addToBracket(p Outline) {
 	if p.IsEmpty() {
 		return
 	}
 	e.br.b.AddPath(p.Transform(e.total()))
 }
 
-func rectFigure(r Rect) Path {
-	pb := NewPathBuilder(8)
+func rectFigure(r Rect) Outline {
+	pb := newOutlineBuilder(8)
 	pb.Rect(r.Left, r.Top, r.Right, r.Bottom)
 	p, _ := pb.Build()
 	return p
@@ -153,12 +153,12 @@ func rectFigure(r Rect) Path {
 
 const kappa = 0.5522847498307936
 
-func ellipseFigure(r Rect) Path {
+func ellipseFigure(r Rect) Outline {
 	r = r.Normalized()
 	cx, cy := (r.Left+r.Right)/2, (r.Top+r.Bottom)/2
 	rx, ry := (r.Right-r.Left)/2, (r.Bottom-r.Top)/2
 	kx, ky := rx*kappa, ry*kappa
-	pb := NewPathBuilder(16)
+	pb := newOutlineBuilder(16)
 	pb.MoveTo(pt(r.Right, cy))
 	pb.CubicTo(pt(r.Right, cy+ky), pt(cx+kx, r.Bottom), pt(cx, r.Bottom))
 	pb.CubicTo(pt(cx-kx, r.Bottom), pt(r.Left, cy+ky), pt(r.Left, cy))
@@ -169,7 +169,7 @@ func ellipseFigure(r Rect) Path {
 	return p
 }
 
-func roundRectFigure(r Rect, cw, ch float64) Path {
+func roundRectFigure(r Rect, cw, ch float64) Outline {
 	r = r.Normalized()
 	rx, ry := math.Abs(cw)/2, math.Abs(ch)/2
 	rx, ry = math.Min(rx, r.Width()/2), math.Min(ry, r.Height()/2)
@@ -177,7 +177,7 @@ func roundRectFigure(r Rect, cw, ch float64) Path {
 		return rectFigure(r)
 	}
 	kx, ky := rx*kappa, ry*kappa
-	pb := NewPathBuilder(32)
+	pb := newOutlineBuilder(32)
 	pb.MoveTo(pt(r.Left+rx, r.Top))
 	pb.LineTo(pt(r.Right-rx, r.Top))
 	pb.CubicTo(pt(r.Right-rx+kx, r.Top), pt(r.Right, r.Top+ry-ky), pt(r.Right, r.Top+ry))
@@ -234,10 +234,22 @@ func (e *emfInterp) boxShape(typ int) {
 	}
 }
 
+// maxArcSweep is the longest sweep one arc is built for: 16 full turns.
+const maxArcSweep = 32 * math.Pi
+
 // arcSegments appends the cubic Béziers of an elliptical arc to pb, from
 // parametric angle a0 sweeping by sweep radians (positive is clockwise on
 // screen, y down). The pen is assumed to be at the arc's start.
-func arcSegments(pb *PathBuilder, cx, cy, rx, ry, a0, sweep float64) {
+//
+// The sweep of ANGLEARC and similar records is a 32-bit float the file
+// controls: a non-finite value draws nothing and a huge one is cut to 16 full
+// turns, which paints the same curve over itself, so the work follows the
+// record and not the number it holds.
+func arcSegments(pb *OutlineBuilder, cx, cy, rx, ry, a0, sweep float64) {
+	if math.IsNaN(sweep) || math.IsInf(sweep, 0) || math.IsNaN(a0) || math.IsInf(a0, 0) {
+		return
+	}
+	sweep = max(-maxArcSweep, min(maxArcSweep, sweep))
 	n := int(math.Ceil(math.Abs(sweep)/(math.Pi/2) - 1e-9))
 	if n < 1 {
 		n = 1
@@ -245,7 +257,7 @@ func arcSegments(pb *PathBuilder, cx, cy, rx, ry, a0, sweep float64) {
 	d := sweep / float64(n)
 	k := 4.0 / 3.0 * math.Tan(d/4)
 	a := a0
-	for i := 0; i < n; i++ {
+	for i := 0; i < n && pb.Err() == nil; i++ {
 		b := a + d
 		c1, s1 := math.Cos(a), math.Sin(a)
 		c2, s2 := math.Cos(b), math.Sin(b)
@@ -290,7 +302,7 @@ func (e *emfInterp) arcShape(typ int) {
 	cx, cy, rx, ry, a0, sweep := e.arcParams(r, ps, pe)
 	start := pt(cx+rx*math.Cos(a0), cy+ry*math.Sin(a0))
 	end := pt(cx+rx*math.Cos(a0+sweep), cy+ry*math.Sin(a0+sweep))
-	pb := NewPathBuilder(64)
+	pb := newOutlineBuilder(64)
 	switch typ {
 	case emrArc, emrChord, emrPie:
 		pb.MoveTo(start)
@@ -324,7 +336,7 @@ func (e *emfInterp) arcShape(typ int) {
 			p, _ := pb.Build()
 			// join the arc to the figure with a line to its start
 			e.br.b.LineTo(t.Apply(start))
-			e.br.b.AddPath(Path{verbs: p.verbs[1:], pts: p.pts[1:]}.Transform(t))
+			e.br.b.AddPath(Outline{verbs: p.verbs[1:], pts: p.pts[1:]}.Transform(t))
 		} else {
 			pb.MoveTo(from).LineTo(start)
 			arcSegments(pb, cx, cy, rx, ry, a0, sweep)
@@ -343,7 +355,7 @@ func (e *emfInterp) angleArc() {
 	// counter-clockwise angles with y down: the point is (cx + r cos, cy - r sin)
 	start := pt(c.X+r*math.Cos(a0), c.Y-r*math.Sin(a0))
 	end := pt(c.X+r*math.Cos(a0+sw), c.Y-r*math.Sin(a0+sw))
-	pb := NewPathBuilder(64)
+	pb := newOutlineBuilder(64)
 	from := e.dc.pos
 	if e.br.open {
 		t := e.total()
@@ -354,7 +366,7 @@ func (e *emfInterp) angleArc() {
 		arcSegments(pb, c.X, c.Y, r, r, -a0, -sw)
 		p, _ := pb.Build()
 		e.br.b.LineTo(t.Apply(start))
-		e.br.b.AddPath(Path{verbs: p.verbs[1:], pts: p.pts[1:]}.Transform(t))
+		e.br.b.AddPath(Outline{verbs: p.verbs[1:], pts: p.pts[1:]}.Transform(t))
 	} else {
 		pb.MoveTo(from).LineTo(start)
 		arcSegments(pb, c.X, c.Y, r, r, -a0, -sw)
@@ -405,7 +417,7 @@ func (e *emfInterp) poly(typ int, small bool) {
 		e.polyInBracket(typ, pts)
 		return
 	}
-	pb := NewPathBuilder(len(pts)*3 + 8)
+	pb := newOutlineBuilder(len(pts)*3 + 8)
 	switch typ {
 	case emrPolyline, emrPolygon:
 		pb.MoveTo(pts[0])
@@ -441,7 +453,7 @@ func (e *emfInterp) poly(typ int, small bool) {
 	}
 }
 
-func bezierPoints(pb *PathBuilder, pts []Point) {
+func bezierPoints(pb *OutlineBuilder, pts []Point) {
 	for i := 0; i+2 < len(pts); i += 3 {
 		pb.CubicTo(pts[i], pts[i+1], pts[i+2])
 	}
@@ -508,7 +520,7 @@ func (e *emfInterp) polyPoly(typ int, small bool) {
 		e.warn("point list lies outside its record; the record is skipped")
 		return
 	}
-	pb := NewPathBuilder(total + np + 8)
+	pb := newOutlineBuilder(total + np + 8)
 	closed := typ == emrPolyPolygon
 	i := 0
 	for _, c := range counts {
@@ -552,7 +564,7 @@ func (e *emfInterp) polyDraw(small bool) {
 	}
 	types := e.rbuf[28+n*ptSize : 28+n*ptSize+n]
 	t := e.total()
-	pb := NewPathBuilder(n*3 + 8)
+	pb := newOutlineBuilder(n*3 + 8)
 	open := e.br.open
 	b := pb
 	if open {
@@ -623,7 +635,7 @@ func (e *emfInterp) paintPath(typ int) {
 	e.setTransform(Identity)
 	if typ == emrFillPath || typ == emrStrokeAndFillPath {
 		if br := e.brushSpec(e.dc.brush.brush); br != nil {
-			e.emit(FillPath{Base: Base{e.rec}, Path: path, Rule: e.fillRule(), Brush: br, Mix: e.dc.rop2})
+			e.emit(FillPath{Base: Base{e.rec}, Path: path, Rule: e.fillRule(), Paint: br, Mix: e.dc.rop2})
 		}
 	}
 	if typ == emrStrokePath || typ == emrStrokeAndFillPath {
