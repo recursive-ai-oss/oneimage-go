@@ -345,6 +345,14 @@ func (p Path) Transform(m Matrix) Path {
 	return q
 }
 
+// TransformInPlace maps every point of p, which must not be shared with
+// another path (the result of a stroke is not).
+func (p *Path) TransformInPlace(m Matrix) {
+	for i := 0; i+1 < len(p.Pts); i += 2 {
+		p.Pts[i], p.Pts[i+1] = m.Apply(p.Pts[i], p.Pts[i+1])
+	}
+}
+
 // Finite reports whether every coordinate is finite.
 func (p Path) Finite() bool {
 	for _, v := range p.Pts {

@@ -618,7 +618,7 @@ func (p *Pixmap) StrokePath(pen Pen, path Path, opts ...DrawOption) error {
 		return mapGeomErr(err)
 	}
 	if !o.identity() {
-		outline = outline.Transform(m)
+		outline.TransformInPlace(m) // a stroke's outline is its own
 	}
 	cull := [4]float64{-1, -1, float64(w) + 1, float64(h) + 1}
 	ofl, err := outline.Flatten(o.tol, &cull)

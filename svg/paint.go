@@ -241,7 +241,7 @@ func (r *renderer) strokeOutline(c *rctx, path geom.Path) (*geom.Flat, bool) {
 		if st.cap != geom.CapButt && len(gs.Dash) == 0 {
 			outline = r.addZeroLengthCaps(outline, path, gs)
 		}
-		outline = outline.Transform(m)
+		outline.TransformInPlace(m) // a stroke's outline is its own
 	}
 	ofl, err := outline.Flatten(flatTol, cull)
 	if err != nil {
