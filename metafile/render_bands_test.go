@@ -146,3 +146,46 @@ func TestPreparedRenderMatchesBandedReplay(t *testing.T) {
 		t.Fatalf("%d of %d samples differ from the banded replay", diff, len(got[0].Pix8))
 	}
 }
+
+// Scratch buffers are kept between renders (of other sizes too): a render
+// repeated after others gives the same pixels as the first one.
+func TestPreparedRenderAfterOtherRenders(t *testing.T) {
+	doc, err := Parse(bandEMF(300))
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldPar := oneimage.Parallelism()
+	defer oneimage.SetParallelism(oldPar)
+	for _, par := range []int{1, 4} {
+		oneimage.SetParallelism(par)
+		first, err := doc.Render(WithRenderSize(500, 380))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, sz := range [][2]int{{2000, 100}, {90, 70}, {700, 500}} {
+			if _, err := doc.Render(WithRenderSize(sz[0], sz[1])); err != nil {
+				t.Fatal(err)
+			}
+		}
+		again, err := doc.Render(WithRenderSize(500, 380))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(first.Pix8, again.Pix8) {
+			t.Fatalf("parallelism %d: a render after other renders differs from the first", par)
+		}
+	}
+}
+
+// boundsUnder is the bounds of the mapped path without building it.
+func TestBoundsUnderMatchesTransform(t *testing.T) {
+	p := ellipseFigure(Rect{Left: -5, Top: 3, Right: 40, Bottom: 90})
+	for _, m := range []Matrix{{1, 0, 0, 1, 0, 0}, {2, 0.5, -1, 3, 7, -9}, {-1, 0, 0, -1, 4, 4}} {
+		if got, want := p.boundsUnder(m), p.Transform(m).Bounds(); got != want {
+			t.Fatalf("matrix %v: bounds %v, want %v", m, got, want)
+		}
+	}
+	if (Outline{}).boundsUnder(Matrix{1, 0, 0, 1, 0, 0}) != (Rect{}) {
+		t.Fatal("an empty path has empty bounds")
+	}
+}

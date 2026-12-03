@@ -5,6 +5,7 @@ import (
 	"image"
 	"image/color"
 	"math"
+	"sort"
 	"sync"
 	"sync/atomic"
 
@@ -38,7 +39,8 @@ type preparedStep struct {
 	clear bool
 	color color.NRGBA
 	rz    *raster.Rasterizer
-	cs    [4]float32 // the solid colour, clamped
+	cs    [4]float32  // the solid colour, clamped
+	col   color.NRGBA // the colour cs is made from
 
 	// what is needed to prepare a shape: its command, the fill or stroke
 	cmd Command
@@ -48,7 +50,7 @@ type preparedStep struct {
 // planPrepared walks the commands and returns the steps of a picture the
 // prepared path can draw, or false when it has a command it cannot.
 func (r *renderer) planPrepared(cmds []Command) ([]preparedStep, bool) {
-	var steps []preparedStep
+	steps := make([]preparedStep, 0, len(cmds)/8+16)
 	cur := r.base
 	var stack []Matrix
 	defer func() { r.cur = r.base }()
@@ -67,7 +69,8 @@ func (r *renderer) planPrepared(cmds []Command) ([]preparedStep, bool) {
 			steps = append(steps, preparedStep{clear: true, color: c.Color})
 		case FillPath:
 			r.cur = cur
-			if r.farOff(c.Path, 0) || c.Mix == MixNop || !r.reaches(reachBox(c.Path, cur, 0, 1, false, false)) {
+			b := c.Path.boundsUnder(cur)
+			if farOffBox(b, cur, 0) || c.Mix == MixNop || !r.reaches(reachBoxFrom(b, cur, 0, 1, false, false)) {
 				continue
 			}
 			if c.Mix != MixCopyPen && c.Mix != 0 {
@@ -77,7 +80,7 @@ func (r *renderer) planPrepared(cmds []Command) ([]preparedStep, bool) {
 			case nil:
 				continue // no brush: nothing is drawn
 			case SolidPaint:
-				steps = append(steps, preparedStep{cmd: c, m: cur, cs: solidFloats(p.Color)})
+				steps = append(steps, preparedStep{cmd: c, m: cur, col: p.Color})
 			default:
 				return nil, false
 			}
@@ -87,14 +90,15 @@ func (r *renderer) planPrepared(cmds []Command) ([]preparedStep, bool) {
 			if p.Paint != nil || p.Plus != nil || p.IsInsideFrame || p.GapColor != nil {
 				return nil, false
 			}
-			if r.farOff(c.Path, p.Width) || c.Mix == MixNop ||
-				!r.reaches(reachBox(c.Path, cur, p.Width, p.MiterLimit, p.IsCosmetic, p.Join == JoinMiter)) {
+			b := c.Path.boundsUnder(cur)
+			if farOffBox(b, cur, p.Width) || c.Mix == MixNop ||
+				!r.reaches(reachBoxFrom(b, cur, p.Width, p.MiterLimit, p.IsCosmetic, p.Join == JoinMiter)) {
 				continue
 			}
 			if c.Mix != MixCopyPen && c.Mix != 0 {
 				return nil, false
 			}
-			steps = append(steps, preparedStep{cmd: c, m: cur, cs: solidFloats(p.Color)})
+			steps = append(steps, preparedStep{cmd: c, m: cur, col: p.Color})
 		default:
 			return nil, false
 		}
@@ -127,50 +131,77 @@ func solidFloats(c color.NRGBA) [4]float32 {
 }
 
 // geomPath is an outline as the drawing engine's own path.
-func (p Outline) geomPath() (geom.Path, error) {
+func (p Outline) geomPath(buf *geom.Path) (geom.Path, error) {
+	return p.geomPathUnder(geom.Matrix{1, 0, 0, 1, 0, 0}, buf)
+}
+
+// geomPathUnder is geomPath with every point mapped through m on the way, one
+// pass instead of a path and a mapped copy of it. The identity leaves
+// every point as it is.
+func (p Outline) geomPathUnder(m geom.Matrix, buf *geom.Path) (geom.Path, error) {
 	var b geom.Builder
+	if buf != nil {
+		b.Use(*buf)
+	}
 	b.Grow(len(p.verbs), 2*len(p.pts))
+	ident := m == geom.Matrix{1, 0, 0, 1, 0, 0}
+	at := func(i int) (float64, float64) {
+		if ident {
+			return p.pts[i].X, p.pts[i].Y
+		}
+		return m.Apply(p.pts[i].X, p.pts[i].Y)
+	}
 	i := 0
 	for _, v := range p.verbs {
 		switch v {
 		case MoveTo:
-			b.MoveTo(p.pts[i].X, p.pts[i].Y)
+			x, y := at(i)
+			b.MoveTo(x, y)
 			i++
 		case LineTo:
-			b.LineTo(p.pts[i].X, p.pts[i].Y)
+			x, y := at(i)
+			b.LineTo(x, y)
 			i++
 		case CubicTo:
-			b.CubicTo(p.pts[i].X, p.pts[i].Y, p.pts[i+1].X, p.pts[i+1].Y, p.pts[i+2].X, p.pts[i+2].Y)
+			x1, y1 := at(i)
+			x2, y2 := at(i + 1)
+			x3, y3 := at(i + 2)
+			b.CubicTo(x1, y1, x2, y2, x3, y3)
 			i += 3
 		case Close:
 			b.Close()
 		}
 	}
-	return b.Path()
+	g, err := b.Take()
+	if buf != nil {
+		*buf = b.Storage()
+	}
+	return g, err
 }
 
 // prepare computes the raster of a shape step for a w by h picture. A shape
 // that cannot be drawn (an invalid pen, a non-finite transform) is left
 // without one, which paints nothing, as a failed draw call does.
-func (s *preparedStep) prepare(w, h int, aa bool) {
+func (s *preparedStep) prepare(w, h int, aa bool, sc *shape.Scratch) {
+	s.cs = solidFloats(s.col)
 	var fl geom.Flat
 	var err error
 	rule := raster.NonZero
 	if f, isFill := s.cmd.(FillPath); isFill {
-		g, perr := f.Path.geomPath()
-		if perr != nil {
-			return
-		}
 		if f.Rule == EvenOdd {
 			rule = raster.EvenOdd
 		}
 		if !geom.Matrix(s.m).Finite() {
 			return
 		}
-		fl, err = shape.FillFlat(g, geom.Matrix(s.m), oneimage.DefaultFlatnessTolerance, w, h)
+		g, perr := f.Path.geomPathUnder(geom.Matrix(s.m), &sc.Build)
+		if perr != nil {
+			return
+		}
+		fl, err = shape.FillFlat(g, geom.Matrix{1, 0, 0, 1, 0, 0}, oneimage.DefaultFlatnessTolerance, w, h, sc)
 	} else {
 		c := s.cmd.(StrokePath)
-		g, perr := c.Path.geomPath()
+		g, perr := c.Path.geomPath(&sc.Build)
 		if perr != nil {
 			return
 		}
@@ -210,7 +241,7 @@ func (s *preparedStep) prepare(w, h int, aa bool) {
 		if scale := m.MaxScale(); !(scale > 0) || math.IsInf(scale, 0) {
 			return
 		}
-		fl, err = shape.StrokeFlat(g, st, m, oneimage.DefaultFlatnessTolerance, w, h, 1)
+		fl, err = shape.StrokeFlat(g, st, m, oneimage.DefaultFlatnessTolerance, w, h, 1, sc)
 	}
 	if err != nil {
 		return
@@ -233,13 +264,13 @@ func (r *renderer) renderPrepared(ctx context.Context, cmds []Command) (bool, er
 	w, h := r.pm.Rect.Dx(), r.pm.Rect.Dy()
 	workers := oneimage.Parallelism()
 	aa := !r.cfg.noAA
-	preparedEach(workers, len(steps), 8, func(lo, hi int) {
+	preparedEachScratch(workers, len(steps), 2, func(lo, hi int, ws *workerScratch) {
 		if ctxErr(ctx) != nil {
 			return
 		}
 		for i := lo; i < hi; i++ {
 			if !steps[i].clear {
-				steps[i].prepare(w, h, aa)
+				steps[i].prepare(w, h, aa, &ws.shape)
 			}
 		}
 	})
@@ -263,13 +294,21 @@ func (r *renderer) renderPrepared(ctx context.Context, cmds []Command) (bool, er
 			}
 		}
 	}
+	// Bands with more shapes take longer; starting with those leaves the cheap
+	// ones to fill the gaps at the end. The bands do not overlap, so the order
+	// does not change a pixel.
+	order := make([]int, nb)
+	for i := range order {
+		order[i] = i
+	}
+	sort.SliceStable(order, func(a, b int) bool { return len(lists[order[a]]) > len(lists[order[b]]) })
 	pm := r.pm
-	preparedEachScratch(workers, nb, 1, func(lo, hi int, sc *raster.Scratch, covp *[]float32) {
-		if len(*covp) < w*preparedBand {
-			*covp = make([]float32, w*preparedBand)
+	preparedEachScratch(workers, nb, 1, func(lo, hi int, ws *workerScratch) {
+		if len(ws.cov) < w*preparedBand {
+			ws.cov = make([]float32, w*preparedBand)
 		}
-		cov := *covp
-		for b := lo; b < hi; b++ {
+		cov := ws.cov
+		for _, b := range order[lo:hi] {
 			if ctxErr(ctx) != nil {
 				return
 			}
@@ -284,9 +323,9 @@ func (r *renderer) renderPrepared(ctx context.Context, cmds []Command) (bool, er
 				}
 				rc := *s.rz
 				rc.ResetScratch()
-				rc.SetScratch(*sc)
+				rc.SetScratch(ws.raster)
 				paintPreparedBand(pm, &rc, b, cov, &s.cs)
-				*sc = rc.Scratch()
+				ws.raster = rc.Scratch()
 			}
 		}
 	})
@@ -319,27 +358,49 @@ func paintPreparedBand(pm *oneimage.Pixmap, rc *raster.Rasterizer, b int, cov []
 	}
 }
 
-// preparedEach calls fn over [0, n) in chunks of chunk items, taken in turn by
-// up to workers goroutines (the caller's goroutine is one of them). The chunks
-// never overlap, so the result does not depend on who takes which.
-func preparedEach(workers, n, chunk int, fn func(lo, hi int)) {
-	preparedEachScratch(workers, n, chunk, func(lo, hi int, _ *raster.Scratch, _ *[]float32) { fn(lo, hi) })
+// workerScratch is what each goroutine of a pass keeps between its chunks:
+// the rasteriser's buffers, a coverage band and the flattening buffers.
+type workerScratch struct {
+	raster raster.Scratch
+	cov    []float32
+	shape  shape.Scratch
 }
 
-// preparedEachScratch is preparedEach with a rasteriser scratch and a coverage
-// buffer that each goroutine keeps between its chunks.
-func preparedEachScratch(workers, n, chunk int, fn func(lo, hi int, sc *raster.Scratch, cov *[]float32)) {
+// trim drops buffers that one large picture grew, so the pool does not keep
+// them.
+func (ws *workerScratch) trim() {
+	const limit = 1 << 18
+	ws.shape.Trim(limit)
+	if len(ws.raster.Acc) > limit {
+		ws.raster = raster.Scratch{}
+	}
+	if len(ws.cov) > limit {
+		ws.cov = nil
+	}
+}
+
+// workerPool keeps the scratch of finished passes for the next render: its
+// buffers are all-zero or overwritten before use, so reuse changes no result.
+var workerPool = sync.Pool{New: func() any { return new(workerScratch) }}
+
+// preparedEachScratch calls fn over [0, n) in chunks of chunk items, taken in
+// turn by up to workers goroutines (the caller's goroutine is one of them).
+// The chunks never overlap, so the result does not depend on who takes which.
+func preparedEachScratch(workers, n, chunk int, fn func(lo, hi int, ws *workerScratch)) {
 	workers = max(1, min(workers, (n+chunk-1)/chunk))
 	var next atomic.Int64
 	work := func() {
-		var sc raster.Scratch
-		var cov []float32
+		ws := workerPool.Get().(*workerScratch)
 		for {
 			lo := int(next.Add(int64(chunk))) - chunk
 			if lo >= n {
+				// Not deferred: a scratch that was in use when a panic
+				// unwound is not handed on.
+				ws.trim()
+				workerPool.Put(ws)
 				return
 			}
-			fn(lo, min(lo+chunk, n), &sc, &cov)
+			fn(lo, min(lo+chunk, n), ws)
 		}
 	}
 	var wg sync.WaitGroup

@@ -48,6 +48,20 @@ func (e *emfInterp) strokeShift(p Outline) Outline {
 	return p.Transform(Matrix{1, 0, 0, 1, h.X, h.Y})
 }
 
+// strokeShiftOwned is strokeShift for a path nothing else holds: it moves the
+// points where they are.
+func (e *emfInterp) strokeShiftOwned(p Outline) Outline {
+	h, _, ok := e.devPixel()
+	if !ok {
+		return p
+	}
+	m := Matrix{1, 0, 0, 1, h.X, h.Y}
+	for i, pt := range p.pts {
+		p.pts[i] = m.Apply(pt)
+	}
+	return p
+}
+
 func (e *emfInterp) moveTo(p Point) {
 	e.dc.pos = p
 	if e.br.open {
@@ -70,8 +84,8 @@ func (e *emfInterp) lineTo(p Point) {
 	_ = b
 	pb := newOutlineBuilder(8)
 	pb.MoveTo(from).LineTo(p)
-	path, _ := pb.Build()
-	e.stroke(e.strokeShift(path))
+	path, _ := pb.buildOnce()
+	e.stroke(e.strokeShiftOwned(path))
 }
 
 func (e *emfInterp) setPixel() {
@@ -83,7 +97,7 @@ func (e *emfInterp) setPixel() {
 	}
 	pb := newOutlineBuilder(8)
 	pb.Rect(p.X, p.Y, p.X+w.X, p.Y+w.Y)
-	path, _ := pb.Build()
+	path, _ := pb.buildOnce()
 	if e.br.open {
 		return
 	}
@@ -147,7 +161,7 @@ func (e *emfInterp) addToBracket(p Outline) {
 func rectFigure(r Rect) Outline {
 	pb := newOutlineBuilder(8)
 	pb.Rect(r.Left, r.Top, r.Right, r.Bottom)
-	p, _ := pb.Build()
+	p, _ := pb.buildOnce()
 	return p
 }
 
@@ -165,7 +179,7 @@ func ellipseFigure(r Rect) Outline {
 	pb.CubicTo(pt(r.Left, cy-ky), pt(cx-kx, r.Top), pt(cx, r.Top))
 	pb.CubicTo(pt(cx+kx, r.Top), pt(r.Right, cy-ky), pt(r.Right, cy))
 	pb.Close()
-	p, _ := pb.Build()
+	p, _ := pb.buildOnce()
 	return p
 }
 
@@ -188,7 +202,7 @@ func roundRectFigure(r Rect, cw, ch float64) Outline {
 	pb.LineTo(pt(r.Left, r.Top+ry))
 	pb.CubicTo(pt(r.Left, r.Top+ry-ky), pt(r.Left+rx-kx, r.Top), pt(r.Left+rx, r.Top))
 	pb.Close()
-	p, _ := pb.Build()
+	p, _ := pb.buildOnce()
 	return p
 }
 

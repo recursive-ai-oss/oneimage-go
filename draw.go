@@ -450,7 +450,7 @@ func (p *Pixmap) fillPath(brush Brush, g geom.Path, o *drawOpts, rule raster.Rul
 	if w == 0 || h == 0 {
 		return nil
 	}
-	fl, err := shape.FillFlat(g, geom.Matrix(o.m), o.tol, w, h)
+	fl, err := shape.FillFlat(g, geom.Matrix(o.m), o.tol, w, h, nil)
 	if err != nil {
 		return mapGeomErr(err)
 	}
@@ -525,7 +525,7 @@ func (p *Pixmap) StrokePath(pen Pen, path Path, opts ...DrawOption) error {
 		}
 		return nil // everything collapses to a point
 	}
-	ofl, err := shape.StrokeFlat(path.g, st, m, o.tol, w, h, workersFor(0))
+	ofl, err := shape.StrokeFlat(path.g, st, m, o.tol, w, h, workersFor(0), nil)
 	if err != nil {
 		return mapGeomErr(err)
 	}

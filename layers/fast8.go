@@ -119,18 +119,9 @@ func (c *lctx) fast8Eligible() bool {
 	return true
 }
 
-// computeTile8 folds the layers over the background for tile tr into buf
-// (tile-sized, 4 bytes a pixel). It reports false, with buf unusable, when a
-// layer turns out not to be 8-bit RGBA.
-func (c *lctx) computeTile8(tr image.Rectangle, buf []uint8) bool {
-	return c.computeTile8Rows(tr, buf, tr.Dx()*4)
-}
-
-// computeTile8Rows is computeTile8 into rows of stride bytes, so a tile can
-// be drawn straight into the output; buf starts at the tile's first pixel.
-func (c *lctx) computeTile8Rows(tr image.Rectangle, buf []uint8, stride int) bool {
-	sn := c.sn
-	c.rect, c.w, c.h = tr, tr.Dx(), tr.Dy()
+// background8 is the document background as bytes; a fully transparent
+// background is all zeros.
+func (sn *DocumentSnapshot) background8() [4]uint8 {
 	var bg [4]uint8
 	for i := range bg {
 		v := sn.bg[i]
@@ -145,6 +136,22 @@ func (c *lctx) computeTile8Rows(tr image.Rectangle, buf []uint8, stride int) boo
 	if bg[3] == 0 {
 		bg = [4]uint8{}
 	}
+	return bg
+}
+
+// computeTile8 folds the layers over the background for tile tr into buf
+// (tile-sized, 4 bytes a pixel). It reports false, with buf unusable, when a
+// layer turns out not to be 8-bit RGBA.
+func (c *lctx) computeTile8(tr image.Rectangle, buf []uint8) bool {
+	return c.computeTile8Rows(tr, buf, tr.Dx()*4)
+}
+
+// computeTile8Rows is computeTile8 into rows of stride bytes, so a tile can
+// be drawn straight into the output; buf starts at the tile's first pixel.
+func (c *lctx) computeTile8Rows(tr image.Rectangle, buf []uint8, stride int) bool {
+	sn := c.sn
+	c.rect, c.w, c.h = tr, tr.Dx(), tr.Dy()
+	bg := sn.background8()
 	for y := 0; y < c.h; y++ {
 		row := buf[y*stride : y*stride+c.w*4]
 		if bg == [4]uint8{} {
@@ -182,8 +189,8 @@ func (c *lctx) computeTile8Rows(tr image.Rectangle, buf []uint8, stride int) boo
 		}
 		return true
 	}
-	if ls, qao, ok := c.fusedPlan(tr, bg); ok {
-		c.fusedTile(tr, buf, stride, bg, ls, qao, func(y int) { rows(y, y+1) })
+	if plan, ok := c.fusedPlan(tr, bg); ok {
+		c.fusedTile(tr, buf, stride, bg, &plan, func(y int) { rows(y, y+1) })
 		return true
 	}
 	return rows(0, c.h)

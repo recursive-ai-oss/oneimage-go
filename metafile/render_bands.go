@@ -89,7 +89,11 @@ func bandReach(p Outline, cur Matrix, width, miter float64, cosmetic, miterJoin 
 // reachBox is the box of output pixels a path under cur can touch: its mapped
 // box grown by the pen's reach and a margin (see bandReach).
 func reachBox(p Outline, cur Matrix, width, miter float64, cosmetic, miterJoin bool) Rect {
-	b := p.Transform(cur).Bounds()
+	return reachBoxFrom(p.boundsUnder(cur), cur, width, miter, cosmetic, miterJoin)
+}
+
+// reachBoxFrom is reachBox for a path whose bounds under cur are b.
+func reachBoxFrom(b Rect, cur Matrix, width, miter float64, cosmetic, miterJoin bool) Rect {
 	w := 0.0
 	if width > 0 {
 		sc := math.Hypot(cur[0], cur[1]) + math.Hypot(cur[2], cur[3])

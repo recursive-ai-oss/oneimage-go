@@ -190,6 +190,11 @@ func (sn *DocumentSnapshot) RenderRegionContext(ctx context.Context, r image.Rec
 	}
 	out := oneimage.NewPixmap(image.Rect(0, 0, r.Dx(), r.Dy()), sn.format)
 	d := sn.doc
+	if done, err := sn.renderBands(ctx, r, out); err != nil {
+		return nil, err
+	} else if done {
+		return out, nil
+	}
 	var tiles [][2]int
 	for ty := r.Min.Y / layerTile; ty <= (r.Max.Y-1)/layerTile; ty++ {
 		for tx := r.Min.X / layerTile; tx <= (r.Max.X-1)/layerTile; tx++ {
@@ -347,6 +352,7 @@ type lctx struct {
 	cbuf []float32 // reused by content: valid until the next call
 	l8   l8state
 	buf8 []uint8
+	fst  [3][]uint64
 	sink uint8 // keeps the loads of fusedTouch
 	fast int8  // 0 unknown, 1 byte path, -1 float path
 	err  error

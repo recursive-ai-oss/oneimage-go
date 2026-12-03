@@ -3,6 +3,7 @@ package geom
 import (
 	"errors"
 	"math"
+	"slices"
 )
 
 // Join is the shape of a stroke's corner.
@@ -107,7 +108,12 @@ type polyline struct {
 // contours that, filled non-zero, cover exactly the stroke. There is one
 // contour per open figure or dash and two per closed figure. Width 0 gives an
 // empty path.
-func Stroke(fl *Flat, st Style) (Path, error) {
+func Stroke(fl *Flat, st Style) (Path, error) { return StrokeInto(nil, fl, st) }
+
+// StrokeInto is Stroke building the outline in the storage of *buf (when buf
+// is not nil), which is left holding the result's storage for the next call:
+// the outline is valid until then.
+func StrokeInto(buf *Path, fl *Flat, st Style) (Path, error) {
 	if err := st.Validate(); err != nil {
 		return Path{}, err
 	}
@@ -163,8 +169,11 @@ func Stroke(fl *Flat, st Style) (Path, error) {
 	for _, ln := range lines {
 		n += len(ln.pts)
 	}
-	b.p.Pts = make([]float64, 0, min(8*n+16, 2*MaxOutlineVerbs))
-	b.p.Verbs = make([]Verb, 0, min(4*n+8, MaxOutlineVerbs))
+	if buf != nil {
+		b.p.Pts, b.p.Verbs = buf.Pts[:0], buf.Verbs[:0]
+	}
+	b.p.Pts = slices.Grow(b.p.Pts, min(8*n+16, 2*MaxOutlineVerbs))
+	b.p.Verbs = slices.Grow(b.p.Verbs, min(4*n+8, MaxOutlineVerbs))
 	s := stroker{b: &b, st: st, h: st.Width / 2}
 	for _, ln := range lines {
 		if len(b.p.Verbs) > MaxOutlineVerbs {
@@ -172,7 +181,11 @@ func Stroke(fl *Flat, st Style) (Path, error) {
 		}
 		s.strokeLine(ln)
 	}
-	return b.take()
+	p, err := b.take()
+	if buf != nil {
+		buf.Pts, buf.Verbs = b.p.Pts, b.p.Verbs
+	}
+	return p, err
 }
 
 type stroker struct {

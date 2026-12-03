@@ -1,6 +1,7 @@
 package layers
 
 import (
+	"encoding/binary"
 	"image"
 )
 
@@ -31,17 +32,29 @@ const (
 type fusedLayer struct {
 	pix    []uint8
 	stride int
-	x0     int // byte offset of the tile's first column in a row
-	y0     int // layer row of the tile's first row
-	k      int // weight of the source, in 1<<fusedShift units
+	x0     int    // byte offset of the tile's first column in a row
+	y0     int    // layer row of the tile's first row
+	k      int    // weight of the source, in 1<<fusedShift units
+	w      uint64 // weight in the single weighted sum
+}
+
+// fusedPlanT is what fusedPlan works out for a stack: the layers, the alpha
+// byte of the result and, when the weighted sum below is allowed, the sum's
+// constants.
+type fusedPlanT struct {
+	ls  []fusedLayer
+	qao uint8
+	sum bool      // the single weighted sum applies
+	c0  [3]uint64 // its starting value per colour channel: backdrop term plus rounding
 }
 
 // fusedPlan returns the layers of tile tr when the fused pass applies: at
 // least two layers draw and each covers the whole tile. The result alpha
 // byte is returned with them.
-func (c *lctx) fusedPlan(tr image.Rectangle, bg [4]uint8) ([]fusedLayer, uint8, bool) {
+func (c *lctx) fusedPlan(tr image.Rectangle, bg [4]uint8) (fusedPlanT, bool) {
 	sn := c.sn
 	var ls []fusedLayer
+	var kf []float64
 	da8 := bg[3]
 	for _, n := range sn.nodes {
 		if !n.visible || n.opacity <= 0 || !c.reaches(n) {
@@ -52,11 +65,11 @@ func (c *lctx) fusedPlan(tr image.Rectangle, bg [4]uint8) ([]fusedLayer, uint8, 
 			continue
 		}
 		if tr.Intersect(image.Rect(n.x, n.y, n.x+n.w, n.y+n.h)) != tr {
-			return nil, 0, false
+			return fusedPlanT{}, false
 		}
 		pm := sn.doc.spill.pageIn(n.pix)
 		if pm.Pix8 == nil || pm.Format.Channels() != 4 {
-			return nil, 0, false
+			return fusedPlanT{}, false
 		}
 		// The arithmetic of l8state.row for a source alpha byte of 255.
 		var sa8 uint8 = 255
@@ -66,11 +79,11 @@ func (c *lctx) fusedPlan(tr image.Rectangle, bg [4]uint8) ([]fusedLayer, uint8, 
 		ia := lab * (1 - sa)
 		ao := sa + ia
 		if !(ao > 0) {
-			return nil, 0, false
+			return fusedPlanT{}, false
 		}
 		w := float64(sa) / float64(ao)
 		if w < 1.0/16 {
-			return nil, 0, false
+			return fusedPlanT{}, false
 		}
 		ls = append(ls, fusedLayer{
 			pix:    pm.Pix8,
@@ -79,25 +92,69 @@ func (c *lctx) fusedPlan(tr image.Rectangle, bg [4]uint8) ([]fusedLayer, uint8, 
 			y0:     tr.Min.Y - n.y,
 			k:      int(w*(1<<fusedShift) + 0.5),
 		})
+		kf = append(kf, w)
 		da8 = l8q(ao)
 	}
 	if len(ls) < 2 {
-		return nil, 0, false
+		return fusedPlanT{}, false
 	}
-	return ls, da8, true
+	p := fusedPlanT{ls: ls, qao: da8}
+	p.planSum(kf, bg)
+	return p, true
+}
+
+// planSum decides whether the stack can be drawn as one weighted sum and
+// sets the weights. Without rounding between layers the result is
+// sum(s_i * w_i) + bg * prod(1-k_i), with w_i = k_i * prod(1-k_j), j > i. The
+// float path rounds to a byte after every layer; each of those roundings is
+// at most half a level and reaches the end scaled by the product of the later
+// (1-k_j), so the sum differs from the exact value by at most half of
+// sum_i prod(1-k_j) levels, and the final rounding adds half a level. The sum
+// is used only when that total stays under two levels, so the result is
+// within one level of the layer-by-layer path.
+func (p *fusedPlanT) planSum(kf []float64, bg [4]uint8) {
+	n := len(kf)
+	suf := 1.0
+	bound := 0.0
+	var wi int64
+	ws := make([]uint64, n)
+	for i := n - 1; i >= 0; i-- {
+		bound += 0.5 * suf
+		w := kf[i] * suf
+		ws[i] = uint64(w*(1<<fusedShift) + 0.5)
+		wi += int64(ws[i])
+		suf *= 1 - kf[i]
+	}
+	if bound > 1.4 {
+		return
+	}
+	pr := int64(1<<fusedShift) - wi
+	if pr < 0 {
+		pr = 0
+	}
+	for i := range p.ls {
+		p.ls[i].w = ws[i]
+	}
+	for c := range p.c0 {
+		p.c0[c] = (uint64(pr)*uint64(bg[c]) + fusedHalf) * fusedLanes
+	}
+	p.sum = true
 }
 
 // fusedTile draws the planned layers into buf (the tile's rows, stride bytes apart), which holds
 // the background. A row with a translucent pixel is restored and handed to
 // slow, which folds the layers one by one.
-func (c *lctx) fusedTile(tr image.Rectangle, buf []uint8, stride int, bg [4]uint8, ls []fusedLayer, qao uint8, slow func(y int)) {
+func (c *lctx) fusedTile(tr image.Rectangle, buf []uint8, stride int, bg [4]uint8, plan *fusedPlanT, slow func(y int)) {
+	ls := plan.ls
 	w := tr.Dx()
-	var st [3][layerTile / 2]uint64
+	st := c.fusedState(w/2 + 1)
 	var sink uint8
 	for y := 0; y < tr.Dy(); y++ {
-		sink += fusedTouch(ls, y+fusedAhead, w)
+		if w < fusedLongRow {
+			sink += fusedTouch(ls, y+fusedAhead, w)
+		}
 		dst := buf[y*stride : y*stride+w*4 : y*stride+w*4]
-		if !fusedRow(dst, &st, bg, ls, y, qao) {
+		if !fusedRow(dst, st, bg, plan, y) {
 			for i := 0; i < len(dst); i += 4 {
 				dst[i], dst[i+1], dst[i+2], dst[i+3] = bg[0], bg[1], bg[2], bg[3]
 			}
@@ -106,6 +163,21 @@ func (c *lctx) fusedTile(tr image.Rectangle, buf []uint8, stride int, bg [4]uint
 	}
 	c.sink = sink
 }
+
+// fusedState returns the three colour state rows of a fused pass, each at
+// least n words long, kept between calls.
+func (c *lctx) fusedState(n int) *[3][]uint64 {
+	if len(c.fst[0]) < n {
+		for i := range c.fst {
+			c.fst[i] = make([]uint64, n)
+		}
+	}
+	return &c.fst
+}
+
+// fusedLongRow is the width from which rows are long enough for the
+// hardware to stream them without help.
+const fusedLongRow = 1024
 
 // fusedAhead is how many rows ahead of the row being drawn the sources are
 // read once: the rows of a layer are a whole layer-row apart in memory, so
@@ -134,7 +206,8 @@ func fusedTouch(ls []fusedLayer, y, w int) uint8 {
 // fusedRow draws row y of the tile and reports whether every source pixel
 // was opaque. Two pixels share a 64-bit word, a colour byte in the low
 // byte of each 32-bit half, so each step works on two pixels at once.
-func fusedRow(dst []uint8, st *[3][layerTile / 2]uint64, bg [4]uint8, ls []fusedLayer, y int, qao uint8) bool {
+func fusedRow(dst []uint8, st *[3][]uint64, bg [4]uint8, plan *fusedPlanT, y int) bool {
+	ls, qao := plan.ls, plan.qao
 	w := len(dst) / 4
 	m := w / 2
 	row := func(l *fusedLayer) []uint8 {
@@ -142,6 +215,9 @@ func fusedRow(dst []uint8, st *[3][layerTile / 2]uint64, bg [4]uint8, ls []fused
 		return l.pix[o : o+w*4 : o+w*4]
 	}
 	s0, s1, s2 := st[0][:m], st[1][:m], st[2][:m]
+	if plan.sum {
+		return sumRow(dst, s0, s1, s2, plan, row)
+	}
 	for x := range s0 {
 		s0[x] = uint64(bg[0]) * fusedLanes
 		s1[x] = uint64(bg[1]) * fusedLanes
@@ -314,17 +390,199 @@ func fusedGroup1(dst []uint8, s0, s1, s2 []uint64, a []uint8, ka uint64, qao uin
 	return al
 }
 
-// fusedLoad reads eight bytes at i as a little-endian word. The bounds check
-// comes first, so the loads fold into one.
-func fusedLoad(b []uint8, i int) uint64 {
-	_ = b[i+7]
-	return uint64(b[i]) | uint64(b[i+1])<<8 | uint64(b[i+2])<<16 | uint64(b[i+3])<<24 |
-		uint64(b[i+4])<<32 | uint64(b[i+5])<<40 | uint64(b[i+6])<<48 | uint64(b[i+7])<<56
-}
+// fusedLoad reads eight bytes at i as a little-endian word.
+func fusedLoad(b []uint8, i int) uint64 { return binary.LittleEndian.Uint64(b[i:]) }
 
 // fusedStore writes v at i, little-endian.
-func fusedStore(b []uint8, i int, v uint64) {
-	_ = b[i+7]
-	b[i], b[i+1], b[i+2], b[i+3] = uint8(v), uint8(v>>8), uint8(v>>16), uint8(v>>24)
-	b[i+4], b[i+5], b[i+6], b[i+7] = uint8(v>>32), uint8(v>>40), uint8(v>>48), uint8(v>>56)
+func fusedStore(b []uint8, i int, v uint64) { binary.LittleEndian.PutUint64(b[i:], v) }
+
+// sumRow draws row y as the plan's weighted sum: every colour channel of
+// every pixel is sum(s_i * w_i) + c0, four layers a pass, the partial sums
+// kept in the state words (two pixels each, 32 bits a channel: at most
+// 255 * 2^20 plus the start term, below 2^29). The last pass shifts the sum
+// down and writes the pixels. It reports whether every source pixel was
+// opaque.
+func sumRow(dst []uint8, s0, s1, s2 []uint64, plan *fusedPlanT, row func(*fusedLayer) []uint8) bool {
+	ls, qao := plan.ls, plan.qao
+	w := len(dst) / 4
+	al := ^uint64(0)
+	i := 0
+	n := len(ls)
+	for i < n {
+		first, rest := i == 0, n-i
+		switch {
+		case rest <= 2:
+			a := row(&ls[i])
+			b, wb := a, uint64(0)
+			if rest == 2 {
+				b, wb = row(&ls[i+1]), ls[i+1].w
+			}
+			if first {
+				al &= sum2Only(dst, a, b, ls[i].w, wb, &plan.c0, qao)
+			} else {
+				al &= sum2Last(dst, s0, s1, s2, a, b, ls[i].w, wb, qao)
+			}
+			i = n
+		case rest <= 4:
+			a, b, c := row(&ls[i]), row(&ls[i+1]), row(&ls[i+2])
+			d, wc, wd := a, ls[i+2].w, uint64(0)
+			if rest == 4 {
+				d, wd = row(&ls[i+3]), ls[i+3].w
+			}
+			if first {
+				al &= sum4Only(dst, a, b, c, d, ls[i].w, ls[i+1].w, wc, wd, &plan.c0, qao)
+			} else {
+				al &= sum4Last(dst, s0, s1, s2, a, b, c, d, ls[i].w, ls[i+1].w, wc, wd, qao)
+			}
+			i = n
+		default:
+			a, b, c, d := row(&ls[i]), row(&ls[i+1]), row(&ls[i+2]), row(&ls[i+3])
+			if first {
+				al &= sum4First(s0, s1, s2, a, b, c, d, ls[i].w, ls[i+1].w, ls[i+2].w, ls[i+3].w, &plan.c0)
+			} else {
+				al &= sum4Mid(s0, s1, s2, a, b, c, d, ls[i].w, ls[i+1].w, ls[i+2].w, ls[i+3].w)
+			}
+			i += 4
+		}
+	}
+	ok := al&fusedAlpha == fusedAlpha
+	if w&1 == 1 {
+		x := w - 1
+		d := [3]uint64{plan.c0[0] & 0xffffffff, plan.c0[1] & 0xffffffff, plan.c0[2] & 0xffffffff}
+		for li := range ls {
+			p := row(&ls[li])[4*x : 4*x+4]
+			ok = ok && p[3] == 255
+			for c := range d {
+				d[c] += uint64(p[c]) * ls[li].w
+			}
+		}
+		dst[4*x], dst[4*x+1], dst[4*x+2], dst[4*x+3] = uint8(d[0]>>fusedShift), uint8(d[1]>>fusedShift), uint8(d[2]>>fusedShift), qao
+	}
+	return ok
+}
+
+// The sum group functions below are one per shape (first pass, middle, last,
+// only) so each loop carries just the registers it needs.
+
+func sum4First(s0, s1, s2 []uint64, a, b, c, d []uint8, wa, wb, wc, wd uint64, c0 *[3]uint64) uint64 {
+	m := len(s0)
+	s1, s2 = s1[:m], s2[:m]
+	a, b, c, d = a[:8*m], b[:8*m], c[:8*m], d[:8*m]
+	c00, c01, c02 := c0[0], c0[1], c0[2]
+	al := ^uint64(0)
+	for x := 0; x < m; x++ {
+		pa := fusedLoad(a, 8*x)
+		pb := fusedLoad(b, 8*x)
+		pc := fusedLoad(c, 8*x)
+		pd := fusedLoad(d, 8*x)
+		al &= pa & pb & pc & pd
+		d0, d1, d2 := c00, c01, c02
+		d0 += pa&fusedMask*wa + pb&fusedMask*wb + pc&fusedMask*wc + pd&fusedMask*wd
+		d1 += pa>>8&fusedMask*wa + pb>>8&fusedMask*wb + pc>>8&fusedMask*wc + pd>>8&fusedMask*wd
+		d2 += pa>>16&fusedMask*wa + pb>>16&fusedMask*wb + pc>>16&fusedMask*wc + pd>>16&fusedMask*wd
+		s0[x], s1[x], s2[x] = d0, d1, d2
+	}
+	return al
+}
+
+func sum4Mid(s0, s1, s2 []uint64, a, b, c, d []uint8, wa, wb, wc, wd uint64) uint64 {
+	m := len(s0)
+	s1, s2 = s1[:m], s2[:m]
+	a, b, c, d = a[:8*m], b[:8*m], c[:8*m], d[:8*m]
+	al := ^uint64(0)
+	for x := 0; x < m; x++ {
+		pa := fusedLoad(a, 8*x)
+		pb := fusedLoad(b, 8*x)
+		pc := fusedLoad(c, 8*x)
+		pd := fusedLoad(d, 8*x)
+		al &= pa & pb & pc & pd
+		d0, d1, d2 := s0[x], s1[x], s2[x]
+		d0 += pa&fusedMask*wa + pb&fusedMask*wb + pc&fusedMask*wc + pd&fusedMask*wd
+		d1 += pa>>8&fusedMask*wa + pb>>8&fusedMask*wb + pc>>8&fusedMask*wc + pd>>8&fusedMask*wd
+		d2 += pa>>16&fusedMask*wa + pb>>16&fusedMask*wb + pc>>16&fusedMask*wc + pd>>16&fusedMask*wd
+		s0[x], s1[x], s2[x] = d0, d1, d2
+	}
+	return al
+}
+
+func sum4Last(dst []uint8, s0, s1, s2 []uint64, a, b, c, d []uint8, wa, wb, wc, wd uint64, qao uint8) uint64 {
+	m := len(s0)
+	s1, s2 = s1[:m], s2[:m]
+	a, b, c, d = a[:8*m], b[:8*m], c[:8*m], d[:8*m]
+	q := uint64(qao)<<24 | uint64(qao)<<56
+	al := ^uint64(0)
+	for x := 0; x < m; x++ {
+		pa := fusedLoad(a, 8*x)
+		pb := fusedLoad(b, 8*x)
+		pc := fusedLoad(c, 8*x)
+		pd := fusedLoad(d, 8*x)
+		al &= pa & pb & pc & pd
+		d0, d1, d2 := s0[x], s1[x], s2[x]
+		d0 += pa&fusedMask*wa + pb&fusedMask*wb + pc&fusedMask*wc + pd&fusedMask*wd
+		d1 += pa>>8&fusedMask*wa + pb>>8&fusedMask*wb + pc>>8&fusedMask*wc + pd>>8&fusedMask*wd
+		d2 += pa>>16&fusedMask*wa + pb>>16&fusedMask*wb + pc>>16&fusedMask*wc + pd>>16&fusedMask*wd
+		fusedStore(dst, 8*x, d0>>fusedShift&fusedMask|d1>>fusedShift&fusedMask<<8|d2>>fusedShift&fusedMask<<16|q)
+	}
+	return al
+}
+
+func sum4Only(dst []uint8, a, b, c, d []uint8, wa, wb, wc, wd uint64, c0 *[3]uint64, qao uint8) uint64 {
+	m := len(dst) / 8
+	a, b, c, d = a[:8*m], b[:8*m], c[:8*m], d[:8*m]
+	dst = dst[:8*m]
+	c00, c01, c02 := c0[0], c0[1], c0[2]
+	q := uint64(qao)<<24 | uint64(qao)<<56
+	al := ^uint64(0)
+	for x := 0; x < m; x++ {
+		pa := fusedLoad(a, 8*x)
+		pb := fusedLoad(b, 8*x)
+		pc := fusedLoad(c, 8*x)
+		pd := fusedLoad(d, 8*x)
+		al &= pa & pb & pc & pd
+		d0, d1, d2 := c00, c01, c02
+		d0 += pa&fusedMask*wa + pb&fusedMask*wb + pc&fusedMask*wc + pd&fusedMask*wd
+		d1 += pa>>8&fusedMask*wa + pb>>8&fusedMask*wb + pc>>8&fusedMask*wc + pd>>8&fusedMask*wd
+		d2 += pa>>16&fusedMask*wa + pb>>16&fusedMask*wb + pc>>16&fusedMask*wc + pd>>16&fusedMask*wd
+		fusedStore(dst, 8*x, d0>>fusedShift&fusedMask|d1>>fusedShift&fusedMask<<8|d2>>fusedShift&fusedMask<<16|q)
+	}
+	return al
+}
+
+func sum2Last(dst []uint8, s0, s1, s2 []uint64, a, b []uint8, wa, wb uint64, qao uint8) uint64 {
+	m := len(s0)
+	s1, s2 = s1[:m], s2[:m]
+	a, b = a[:8*m], b[:8*m]
+	q := uint64(qao)<<24 | uint64(qao)<<56
+	al := ^uint64(0)
+	for x := 0; x < m; x++ {
+		pa := fusedLoad(a, 8*x)
+		pb := fusedLoad(b, 8*x)
+		al &= pa & pb
+		d0, d1, d2 := s0[x], s1[x], s2[x]
+		d0 += pa&fusedMask*wa + pb&fusedMask*wb
+		d1 += pa>>8&fusedMask*wa + pb>>8&fusedMask*wb
+		d2 += pa>>16&fusedMask*wa + pb>>16&fusedMask*wb
+		fusedStore(dst, 8*x, d0>>fusedShift&fusedMask|d1>>fusedShift&fusedMask<<8|d2>>fusedShift&fusedMask<<16|q)
+	}
+	return al
+}
+
+func sum2Only(dst []uint8, a, b []uint8, wa, wb uint64, c0 *[3]uint64, qao uint8) uint64 {
+	m := len(dst) / 8
+	a, b = a[:8*m], b[:8*m]
+	dst = dst[:8*m]
+	c00, c01, c02 := c0[0], c0[1], c0[2]
+	q := uint64(qao)<<24 | uint64(qao)<<56
+	al := ^uint64(0)
+	for x := 0; x < m; x++ {
+		pa := fusedLoad(a, 8*x)
+		pb := fusedLoad(b, 8*x)
+		al &= pa & pb
+		d0, d1, d2 := c00, c01, c02
+		d0 += pa&fusedMask*wa + pb&fusedMask*wb
+		d1 += pa>>8&fusedMask*wa + pb>>8&fusedMask*wb
+		d2 += pa>>16&fusedMask*wa + pb>>16&fusedMask*wb
+		fusedStore(dst, 8*x, d0>>fusedShift&fusedMask|d1>>fusedShift&fusedMask<<8|d2>>fusedShift&fusedMask<<16|q)
+	}
+	return al
 }

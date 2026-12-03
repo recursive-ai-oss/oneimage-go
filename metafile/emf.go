@@ -204,15 +204,18 @@ type pathBracket struct {
 }
 
 type emfInterp struct {
-	data  []byte
-	cfg   *readConfig
-	lim   Limits
-	info  Info
-	out   []Command
-	diags []Diagnostic
-	rec   int // index of the record being read
-	rtype int
-	rbuf  []byte // the current record, header included
+	totalKey totalKey // the last arguments of total and its result
+	totalVal Matrix
+	totalOK  bool
+	data     []byte
+	cfg      *readConfig
+	lim      Limits
+	info     Info
+	out      []Command
+	diags    []Diagnostic
+	rec      int // index of the record being read
+	rtype    int
+	rbuf     []byte // the current record, header included
 
 	dc    dcState
 	stack []dcState
@@ -511,7 +514,24 @@ func safeDiv(a, b float64) float64 {
 }
 
 // total is the logical-to-device matrix in force.
-func (e *emfInterp) total() Matrix { return e.dc.world.Mul(e.pageMatrix()) }
+func (e *emfInterp) total() Matrix {
+	d := &e.dc
+	k := totalKey{d.mapMode, d.winOrg, d.winExt, d.vpOrg, d.vpExt, d.world}
+	if e.totalOK && k == e.totalKey {
+		return e.totalVal
+	}
+	m := d.world.Mul(e.pageMatrix())
+	e.totalKey, e.totalVal, e.totalOK = k, m, true
+	return m
+}
+
+// totalKey is what total depends on in the device context (the page size
+// is fixed for the whole file), so a repeated call returns the last result.
+type totalKey struct {
+	mapMode                      int
+	winOrg, winExt, vpOrg, vpExt Point
+	world                        Matrix
+}
 
 // ensureTransform writes a SetTransform when the matrix in force differs from
 // the last one the stream carries.

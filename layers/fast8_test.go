@@ -97,7 +97,7 @@ func TestFusedPassWithinOneLevel(t *testing.T) {
 		sn := d.Snapshot()
 		tr := image.Rect(0, 0, 128, 128)
 		c := &lctx{sn: sn, rect: tr, w: 128, h: 128}
-		if _, _, ok := c.fusedPlan(tr, [4]uint8{}); !ok {
+		if _, ok := c.fusedPlan(tr, [4]uint8{}); !ok {
 			t.Fatal("the fused pass does not apply to a stack of opaque layers")
 		}
 		var got [2]*oneimage.Pixmap
@@ -140,7 +140,85 @@ func TestFusedPlanRefusesFaintLayers(t *testing.T) {
 	d, layers := layerBenchDoc(t, 64, 64, 3)
 	layers[1].SetOpacity(0.02)
 	c := &lctx{sn: d.Snapshot(), rect: image.Rect(0, 0, 64, 64), w: 64, h: 64}
-	if _, _, ok := c.fusedPlan(image.Rect(0, 0, 64, 64), [4]uint8{}); ok {
+	if _, ok := c.fusedPlan(image.Rect(0, 0, 64, 64), [4]uint8{}); ok {
 		t.Fatal("a layer at 2% opacity took the fused pass")
+	}
+}
+
+// A stack whose later layers weigh enough is drawn as one weighted sum, in
+// full-width bands. The sum stays within one level of the layer-by-layer
+// float path, and a band gives the bytes of the tiles it cuts across (a
+// region narrower than two tiles is drawn tile by tile).
+func TestFusedSumAndBands(t *testing.T) {
+	for seed, ops := range [][]float64{
+		{1, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5},
+		{1, 0.7, 0.9, 0.55, 0.65, 0.8, 0.5, 0.6, 0.95, 0.5, 0.5},
+		{0.6, 0.5, 0.75},
+	} {
+		w, h := 301, 70
+		d, layers := layerBenchDoc(t, w, h, len(ops))
+		for i, l := range layers {
+			l.SetOpacity(ops[i])
+			px := l.Pixels().Pix8
+			for j := 3; j < len(px); j += 4 {
+				px[j] = 255
+			}
+		}
+		if seed == 1 {
+			d.SetBackground(color.NRGBA{20, 120, 220, 255})
+		}
+		sn := d.Snapshot()
+		tr := image.Rect(0, 0, w, 4)
+		c := &lctx{sn: sn, rect: tr, w: w, h: 4}
+		plan, ok := c.fusedPlan(tr, sn.background8())
+		if !ok || !plan.sum {
+			t.Fatalf("stack %d: the weighted sum does not apply", seed)
+		}
+		var got [2]*oneimage.Pixmap
+		for k := range got {
+			layersNoFast8 = k == 1
+			d.cache.budget = -1
+			pm, err := d.Snapshot().Render()
+			layersNoFast8 = false
+			if err != nil {
+				t.Fatal(err)
+			}
+			got[k] = pm
+		}
+		for i := range got[0].Pix8 {
+			if dv := int(got[0].Pix8[i]) - int(got[1].Pix8[i]); dv < -1 || dv > 1 {
+				t.Fatalf("stack %d: byte %d differs by %d", seed, i, dv)
+			}
+		}
+		// the same pixels drawn tile by tile
+		d.cache.budget = -1
+		for x := 0; x < w; x += layerTile {
+			r := image.Rect(x, 0, min(x+layerTile, w), h)
+			pm, err := d.Snapshot().RenderRegion(r)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for y := 0; y < h; y++ {
+				a := pm.Pix8[y*pm.Stride : y*pm.Stride+r.Dx()*4]
+				b := got[0].Pix8[y*got[0].Stride+x*4 : y*got[0].Stride+x*4+r.Dx()*4]
+				if !bytes.Equal(a, b) {
+					t.Fatalf("stack %d: tile column %d differs from the band at row %d", seed, x, y)
+				}
+			}
+		}
+	}
+}
+
+// Faint layers keep a stack off the weighted sum: the roundings between
+// layers then matter more than the sum can promise.
+func TestFusedSumRefusesLongFaintStacks(t *testing.T) {
+	d, layers := layerBenchDoc(t, 64, 64, 12)
+	for _, l := range layers {
+		l.SetOpacity(0.1)
+	}
+	sn := d.Snapshot()
+	c := &lctx{sn: sn, rect: image.Rect(0, 0, 64, 64), w: 64, h: 64}
+	if plan, ok := c.fusedPlan(image.Rect(0, 0, 64, 64), sn.background8()); ok && plan.sum {
+		t.Fatal("twelve faint layers were drawn as one weighted sum")
 	}
 }

@@ -287,7 +287,9 @@ func (r *Rasterizer) rowsAA(edges []edge, y0, rows, nw int, out []float32) {
 	aw := nw + 2
 	need := rows * aw
 	if cap(r.acc) < need {
-		r.acc = make([]float64, need)
+		// grow by doubling: shapes of growing width would otherwise
+		// allocate a new buffer for each one
+		r.acc = make([]float64, max(need, 2*cap(r.acc)))
 	}
 	acc := r.acc[:need]
 	nblk := (aw + 1<<BlockShift - 1) >> BlockShift

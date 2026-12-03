@@ -274,6 +274,16 @@ func (b *Builder) Path() (Path, error) {
 	return Path{Verbs: append([]Verb(nil), p.Verbs...), Pts: append([]float64(nil), p.Pts...)}, nil
 }
 
+// Use makes the builder build in the storage of p, emptied: with Storage it
+// lets a caller that builds many paths in turn keep one set of buffers.
+func (b *Builder) Use(p Path) { b.p.Verbs, b.p.Pts = p.Verbs[:0], p.Pts[:0] }
+
+// Storage returns the buffers the builder has grown, for the next Use.
+func (b *Builder) Storage() Path { return b.p }
+
+// Take is Path without the copy, for a builder that is thrown away afterwards.
+func (b *Builder) Take() (Path, error) { return b.take() }
+
 // take is Path for a builder that is thrown away afterwards: the result
 // shares the builder's storage instead of copying it.
 func (b *Builder) take() (Path, error) {

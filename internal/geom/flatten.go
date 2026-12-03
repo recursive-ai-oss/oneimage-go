@@ -36,6 +36,17 @@ func (p Path) Flatten(tol float64, cull *[4]float64) (Flat, error) {
 	// Most points of most paths are the path's own; sizing for them avoids the
 	// copies that growing by appends makes of a path with millions of points.
 	fl.Pts = make([]float64, 0, len(p.Pts))
+	if err := p.FlattenInto(&fl, tol, cull); err != nil {
+		return Flat{}, err
+	}
+	return fl, nil
+}
+
+// FlattenInto is Flatten into fl, whose buffers are emptied and reused: a
+// caller that flattens many paths in turn keeps one Flat and allocates only
+// when a path outgrows it. On an error fl holds nothing useful.
+func (p Path) FlattenInto(fl *Flat, tol float64, cull *[4]float64) error {
+	fl.Pts, fl.Figs = fl.Pts[:0], fl.Figs[:0]
 	if !(tol > 0) {
 		tol = DefaultTolerance
 	}
@@ -76,13 +87,13 @@ func (p Path) Flatten(tol float64, cull *[4]float64) (Flat, error) {
 			start = len(fl.Pts) / 2
 			open = true
 			if !push(cx, cy) {
-				return Flat{}, ErrTooLarge
+				return ErrTooLarge
 			}
 		case LineTo:
 			cx, cy = p.Pts[pi], p.Pts[pi+1]
 			pi += 2
 			if !push(cx, cy) {
-				return Flat{}, ErrTooLarge
+				return ErrTooLarge
 			}
 		case QuadTo:
 			x1, y1, x2, y2 := p.Pts[pi], p.Pts[pi+1], p.Pts[pi+2], p.Pts[pi+3]
@@ -93,7 +104,7 @@ func (p Path) Flatten(tol float64, cull *[4]float64) (Flat, error) {
 				n = segCount(math.Sqrt(d / (4 * tol)))
 			}
 			if len(fl.Pts)/2+n > MaxFlattenedPoints {
-				return Flat{}, ErrTooLarge
+				return ErrTooLarge
 			}
 			for i := 1; i < n; i++ {
 				t := float64(i) / float64(n)
@@ -111,7 +122,7 @@ func (p Path) Flatten(tol float64, cull *[4]float64) (Flat, error) {
 				n = segCount(math.Sqrt(0.75 * m / tol))
 			}
 			if len(fl.Pts)/2+n > MaxFlattenedPoints {
-				return Flat{}, ErrTooLarge
+				return ErrTooLarge
 			}
 			for i := 1; i < n; i++ {
 				t := float64(i) / float64(n)
@@ -129,10 +140,10 @@ func (p Path) Flatten(tol float64, cull *[4]float64) (Flat, error) {
 	endFig(false)
 	for _, v := range fl.Pts {
 		if math.IsNaN(v) || math.IsInf(v, 0) {
-			return Flat{}, ErrNonFinite
+			return ErrNonFinite
 		}
 	}
-	return fl, nil
+	return nil
 }
 
 func segCount(f float64) int {

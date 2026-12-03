@@ -89,6 +89,21 @@ func (p Outline) Bounds() Rect {
 	return r
 }
 
+// boundsUnder is p.Transform(m).Bounds() without building the mapped path.
+func (p Outline) boundsUnder(m Matrix) Rect {
+	if len(p.pts) == 0 {
+		return Rect{}
+	}
+	q := m.Apply(p.pts[0])
+	r := Rect{q.X, q.Y, q.X, q.Y}
+	for _, pt := range p.pts[1:] {
+		q = m.Apply(pt)
+		r.Left, r.Right = math.Min(r.Left, q.X), math.Max(r.Right, q.X)
+		r.Top, r.Bottom = math.Min(r.Top, q.Y), math.Max(r.Bottom, q.Y)
+	}
+	return r
+}
+
 // Transform returns the path with every point mapped through m.
 func (p Outline) Transform(m Matrix) Outline {
 	q := Outline{verbs: p.verbs, pts: make([]Point, len(p.pts))}
@@ -185,7 +200,13 @@ func newOutlineBuilder(max int) *OutlineBuilder {
 	if max < 1 {
 		max = DefaultLimits().MaxPathPoints
 	}
-	return &OutlineBuilder{max: max}
+	b := &OutlineBuilder{max: max}
+	if max <= 64 {
+		// A small bound is the size of the figure it is for (a line, a
+		// rectangle, an ellipse): one allocation each instead of growing.
+		b.verbs, b.pts = make([]Verb, 0, max), make([]Point, 0, max)
+	}
+	return b
 }
 
 // NewOutlineBuilder returns an empty builder. It holds at most
@@ -318,6 +339,15 @@ func (b *OutlineBuilder) AddPath(p Outline) *OutlineBuilder {
 		}
 	}
 	return b
+}
+
+// buildOnce is Build for a builder that is dropped afterwards: the path takes
+// the builder's own slices instead of copies.
+func (b *OutlineBuilder) buildOnce() (Outline, error) {
+	if b.err != nil {
+		return Outline{}, b.err
+	}
+	return Outline{verbs: b.verbs[:len(b.verbs):len(b.verbs)], pts: b.pts[:len(b.pts):len(b.pts)]}, nil
 }
 
 // Reset empties the builder and clears its error.

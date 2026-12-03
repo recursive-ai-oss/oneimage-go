@@ -191,8 +191,12 @@ const maxDeviceReach = 1 << 24
 // farOff reports whether a path, mapped to output pixels, or a pen of the
 // given logical width, reaches beyond [maxDeviceReach].
 func (r *renderer) farOff(p Outline, penWidth float64) bool {
-	b := p.Transform(r.cur).Bounds()
-	scale := math.Hypot(r.cur[0], r.cur[1]) + math.Hypot(r.cur[2], r.cur[3])
+	return farOffBox(p.boundsUnder(r.cur), r.cur, penWidth)
+}
+
+// farOffBox is farOff for a path whose bounds under cur are b.
+func farOffBox(b Rect, cur Matrix, penWidth float64) bool {
+	scale := math.Hypot(cur[0], cur[1]) + math.Hypot(cur[2], cur[3])
 	return !(math.Abs(b.Left) < maxDeviceReach && math.Abs(b.Top) < maxDeviceReach &&
 		math.Abs(b.Right) < maxDeviceReach && math.Abs(b.Bottom) < maxDeviceReach && penWidth*scale < maxDeviceReach)
 }
