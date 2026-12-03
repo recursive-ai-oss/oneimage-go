@@ -38,6 +38,7 @@ func Open(data []byte, opts ...Option) (*Document, error) {
 	if err != nil {
 		return nil, mapErr(err)
 	}
+	doc.SetFontProvider(cfg.fonts)
 	return &Document{doc: doc, cfg: cfg, colours: newColourCache(), pics: newPictureCache(cfg.limits.MaxCachedPixels)}, nil
 }
 

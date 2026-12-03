@@ -12,7 +12,7 @@ if [ -z "${GOWORK:-}" ]; then
   : "${ONEFONT_GO:?set GOWORK, or ONEFONT_GO and ONEPDF_GO}" "${ONEPDF_GO:?set GOWORK, or ONEFONT_GO and ONEPDF_GO}"
   root=$(cd .. && pwd)
   mkdir -p "$root/.cache"
-  printf 'go 1.24\n\nuse (\n\t%s\n\t%s\n\t%s\n\t%s\n)\n' "$root" "$root/bench" "$ONEFONT_GO" "$ONEPDF_GO" > "$root/.cache/go.work"
+  printf 'go 1.24\n\nuse (\n\t%s\n\t%s\n\t%s\n\t%s\n\t%s\n)\n' "$root" "$root/bench" "$ONEFONT_GO" "$ONEPDF_GO" "$ONEPDF_GO/fonts" > "$root/.cache/go.work"
   export GOWORK=$root/.cache/go.work
 fi
 echo "# $(date -u +%FT%TZ) $(go version) cpu: $(grep -m1 'model name' /proc/cpuinfo | cut -d: -f2) cores: $(nproc) load: $(cut -d' ' -f1-3 /proc/loadavg)"
