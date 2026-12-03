@@ -1,6 +1,7 @@
 package oneimage
 
 import (
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"image"
@@ -360,48 +361,68 @@ func (j *drawJob) rowFast(y, x, n int, cov, pt []float32) {
 	}
 	op := float32(j.o.opacity)
 	cs := j.solid
+	// Under a solid colour a fully covered pixel is a function of the pixel
+	// beneath it alone, and flat areas repeat the same pixel, so the result
+	// for the previous one is reused when the pixel is the same again.
+	var memoIn, memoOut uint32
+	memo := false
 	for i := 0; i < n; i++ {
 		c := cov[i]
 		if c <= 0 {
 			continue
 		}
+		d := row[4*i : 4*i+4 : 4*i+4]
+		if j.isSolid && c == 1 {
+			in := binary.LittleEndian.Uint32(d)
+			if memo && in == memoIn {
+				binary.LittleEndian.PutUint32(d, memoOut)
+				continue
+			}
+			drawBlendPixel8(d, &cs, cs[3]*op, c)
+			memoIn, memoOut, memo = in, binary.LittleEndian.Uint32(d), true
+			continue
+		}
 		if !j.isSolid {
 			cs = [4]float32{pt[4*i], pt[4*i+1], pt[4*i+2], pt[4*i+3]}
 		}
-		as := cs[3] * op
-		d := row[4*i : 4*i+4 : 4*i+4]
-		if as >= 1 && c >= 1 {
-			d[0], d[1], d[2], d[3] = q8(cs[0]), q8(cs[1]), q8(cs[2]), 255
-			continue
-		}
-		if d[3] == 0 {
-			// Over a transparent pixel the result is the source colour at
-			// alpha c*as; the general formula below reaches the same bytes
-			// through a multiply and a divide by the same factor.
-			a := c * as
-			if !(a > 0) {
-				continue
-			}
-			d[0], d[1], d[2], d[3] = q8(cs[0]), q8(cs[1]), q8(cs[2]), q8(a)
-			continue
-		}
-		ab := float32(d[3]) * (1.0 / 255)
-		ao := as + ab*(1-as)
-		a := ab + c*(ao-ab)
-		if !(a > 0) {
-			d[0], d[1], d[2], d[3] = 0, 0, 0, 0
-			continue
-		}
-		wb := ab * (1 - as)
-		inv := 1 / a
-		for k := 0; k < 3; k++ {
-			cb := float32(d[k]) * (1.0 / 255)
-			pb := cb * ab
-			co := as*cs[k] + wb*cb
-			d[k] = q8((pb + c*(co-pb)) * inv)
-		}
-		d[3] = q8(a)
+		drawBlendPixel8(d, &cs, cs[3]*op, c)
 	}
+}
+
+// drawBlendPixel8 composites the colour cs (alpha as, already scaled by the
+// opacity) over the NRGBA pixel d with coverage c.
+func drawBlendPixel8(d []uint8, cs *[4]float32, as, c float32) {
+	if as >= 1 && c >= 1 {
+		d[0], d[1], d[2], d[3] = q8(cs[0]), q8(cs[1]), q8(cs[2]), 255
+		return
+	}
+	if d[3] == 0 {
+		// Over a transparent pixel the result is the source colour at
+		// alpha c*as; the general formula below reaches the same bytes
+		// through a multiply and a divide by the same factor.
+		a := c * as
+		if !(a > 0) {
+			return
+		}
+		d[0], d[1], d[2], d[3] = q8(cs[0]), q8(cs[1]), q8(cs[2]), q8(a)
+		return
+	}
+	ab := float32(d[3]) * (1.0 / 255)
+	ao := as + ab*(1-as)
+	a := ab + c*(ao-ab)
+	if !(a > 0) {
+		d[0], d[1], d[2], d[3] = 0, 0, 0, 0
+		return
+	}
+	wb := ab * (1 - as)
+	inv := 1 / a
+	for k := 0; k < 3; k++ {
+		cb := float32(d[k]) * (1.0 / 255)
+		pb := cb * ab
+		co := as*cs[k] + wb*cb
+		d[k] = q8((pb + c*(co-pb)) * inv)
+	}
+	d[3] = q8(a)
 }
 
 func q8(v float32) uint8 {
