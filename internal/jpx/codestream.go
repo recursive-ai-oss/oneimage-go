@@ -1,6 +1,9 @@
 package jpx
 
-import "sync/atomic"
+import (
+	"context"
+	"sync/atomic"
+)
 
 // Codestream syntax (T.800 Annex A): the main header, tile-part headers and
 // the parameters they set.
@@ -101,6 +104,7 @@ type codestream struct {
 	order    []int // tile indexes in order of first appearance
 	ppmParts [][]byte
 	damaged  bool
+	ctx      context.Context // from Options.Context; nil when none
 	lim      Limits
 	inputLen int
 	// workLeft is what the coding passes of all tiles may still spend; see
@@ -549,4 +553,12 @@ func (cs *codestream) parseParam(m int, b []byte, set *codingSet) error {
 		}
 	}
 	return nil
+}
+
+// cancelled returns the context's error once it is done.
+func (cs *codestream) cancelled() error {
+	if cs.ctx == nil {
+		return nil
+	}
+	return cs.ctx.Err()
 }

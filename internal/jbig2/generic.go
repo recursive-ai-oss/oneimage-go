@@ -47,6 +47,11 @@ func (bd *budget) decodeGeneric(mq *mqDecoder, cx []uint8, w, h int, p *genericP
 	zero := make([]byte, w+4)
 	ltp := 0
 	for y := 0; y < h; y++ {
+		if y&15 == 0 {
+			if err := bd.lim.cancelled(); err != nil {
+				return nil, err
+			}
+		}
 		if p.tpgd {
 			sl := [4]int{sltpTemplate0, sltpTemplate1, sltpTemplate2, sltpTemplate3}[p.template]
 			ltp ^= mq.decode(&cx[sl])
@@ -204,6 +209,11 @@ func (bd *budget) decodeRefinement(mq *mqDecoder, cx []uint8, w, h int, ref *bit
 	a1x, a1y := int(p.at[0]), int(p.at[1])
 	a2x, a2y := int(p.at[2]), int(p.at[3])
 	for y := 0; y < h; y++ {
+		if y&15 == 0 {
+			if err := bd.lim.cancelled(); err != nil {
+				return nil, err
+			}
+		}
 		if p.tpgr {
 			sl := 0x0010
 			if p.template == 1 {

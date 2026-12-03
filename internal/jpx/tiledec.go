@@ -268,7 +268,11 @@ func (td *tileDecoder) decode(planes []*plane) error {
 			}
 		}
 	}
-	if !td.runBlocks(jobs) {
+	ok := td.runBlocks(jobs)
+	if err := td.cs.cancelled(); err != nil {
+		return err
+	}
+	if !ok {
 		return limitErr("coding passes ask for too much work")
 	}
 	// Inverse wavelet transform.
@@ -276,6 +280,9 @@ func (td *tileDecoder) decode(planes []*plane) error {
 	for ci, tc := range td.comps {
 		if !active[ci] {
 			continue
+		}
+		if err := td.cs.cancelled(); err != nil {
+			return err
 		}
 		rt := tc.cod.levels - td.reduce
 		var levels []resLevel
@@ -388,7 +395,7 @@ func (td *tileDecoder) runBlocks(jobs []blockJob) bool {
 			defer wg.Done()
 			var t t1
 			for i := w; i < len(jobs); i += workers {
-				if left.Load() < 0 {
+				if left.Load() < 0 || td.cs.cancelled() != nil {
 					return
 				}
 				decodeJob(&t, &jobs[i])

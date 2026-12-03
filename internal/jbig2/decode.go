@@ -128,6 +128,9 @@ func (d *decoder) run(segs []*segment) (*Page, error) {
 		if !d.embed && s.pageAssoc != 0 && s.pageAssoc != d.pageNum {
 			continue
 		}
+		if err := d.bd.lim.cancelled(); err != nil {
+			return nil, err
+		}
 		if err := d.segment(s); err != nil {
 			return nil, err
 		}

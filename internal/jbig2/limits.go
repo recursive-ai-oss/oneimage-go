@@ -1,5 +1,7 @@
 package jbig2
 
+import "context"
+
 // Limits bounds what a stream may ask for. Every field is checked against
 // header values before the allocation or loop it guards. A zero field takes
 // its default.
@@ -34,6 +36,9 @@ type Limits struct {
 	MaxPatterns int
 	// MaxHalftoneCells bounds the cells of a halftone grid (default 1<<24).
 	MaxHalftoneCells int64
+	// Context, when set, stops the decode early with the context's error: it is
+	// checked between segments and every few rows of a region.
+	Context context.Context
 }
 
 // DefaultLimits returns the default limits.
@@ -80,4 +85,12 @@ func (l Limits) withDefaults() Limits {
 		l.MaxHalftoneCells = 1 << 24
 	}
 	return l
+}
+
+// cancelled returns the context's error once it is done.
+func (l *Limits) cancelled() error {
+	if l.Context == nil {
+		return nil
+	}
+	return l.Context.Err()
 }

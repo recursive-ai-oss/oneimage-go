@@ -125,6 +125,9 @@ func (w *jpegRestartWorker) interval(i, n, start, end, mcuW, total int, single b
 	m1 := min(m0+d.restart, total)
 	for mcu := m0; mcu < m1; mcu++ {
 		my, mx := mcu/mcuW, mcu%mcuW
+		if mx == 0 && d.cancelled() != nil {
+			return false // the sequential pass reports the cancellation
+		}
 		if single {
 			if !w.block(&r, 0, sc.comps[0], mx, my) {
 				return false

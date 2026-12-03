@@ -1,6 +1,7 @@
 package pdf
 
 import (
+	"context"
 	"errors"
 	"image"
 
@@ -17,25 +18,44 @@ import (
 // process-wide default set of onepdf).
 func imageDecoders(cfg *config) *onepdf.ImageDecoders {
 	set := onepdf.NewImageDecoders()
-	_ = set.Register("DCTDecode", onepdf.ImageDecoderFunc(decodeDCT))
+	_ = set.Register("DCTDecode", ctxDecoder(decodeDCTContext))
 	if cfg.jpx {
-		_ = set.Register("JPXDecode", onepdf.ImageDecoderFunc(decodeJPX))
+		_ = set.Register("JPXDecode", ctxDecoder(decodeJPXContext))
 	}
 	if cfg.jbig2 {
-		_ = set.Register("JBIG2Decode", onepdf.ImageDecoderFunc(decodeJBIG2))
+		_ = set.Register("JBIG2Decode", ctxDecoder(decodeJBIG2Context))
 	}
 	return set
 }
 
-// decodeDCT decodes a JPEG stream to the components as stored in the file, after
+// ctxDecoder adapts a decode function that takes a context to the reader's
+// decoder interfaces. The reader calls DecodeImageContext with the render's
+// context, so cancelling it stops a long decode; DecodeImage is the same
+// decode without cancellation.
+type ctxDecoder func(ctx context.Context, req *onepdf.ImageRequest) (*onepdf.DecodedImage, error)
+
+func (f ctxDecoder) DecodeImage(req *onepdf.ImageRequest) (*onepdf.DecodedImage, error) {
+	return f(context.Background(), req)
+}
+
+func (f ctxDecoder) DecodeImageContext(ctx context.Context, req *onepdf.ImageRequest) (*onepdf.DecodedImage, error) {
+	return f(ctx, req)
+}
+
+// decodeJPX is decodeJPXContext without cancellation.
+func decodeJPX(req *onepdf.ImageRequest) (*onepdf.DecodedImage, error) {
+	return decodeJPXContext(context.Background(), req)
+}
+
+// decodeDCTContext decodes a JPEG stream to the components as stored in the file, after
 // the YCbCr or YCCK transform the file asks for (T.81, Adobe APP14). The PDF
 // side applies /Decode, so Adobe's inverted CMYK is handed back inverted.
-func decodeDCT(req *onepdf.ImageRequest) (*onepdf.DecodedImage, error) {
+func decodeDCTContext(ctx context.Context, req *onepdf.ImageRequest) (*onepdf.DecodedImage, error) {
 	lim := oneimage.DefaultLimits()
 	if req.MaxPixels > 0 {
 		lim.MaxPixels = req.MaxPixels
 	}
-	img, err := oneimage.DecodeBytes(req.Data, oneimage.WithLimits(lim))
+	img, err := oneimage.DecodeBytesContext(ctx, req.Data, oneimage.WithLimits(lim))
 	if err != nil {
 		return nil, err
 	}
@@ -196,19 +216,28 @@ func dctYCCKToCMYK(p []int32) {
 // both sides), so a page image never costs more than this.
 var jpxMaxPixels int64 = 1 << 26
 
-// decodeJPX decodes a JPEG 2000 stream to its channels: the colour channels
+// decodeJPXContext decodes a JPEG 2000 stream to its channels: the colour channels
 // in the colour space the file states, then the opacity channel if there is
 // one. A profile the file embeds cannot be handed to the reader, so colour
 // described by one is converted to sRGB (RGB and CMYK) or gray here. An image
 // of more than 2^26 pixels is decoded at a reduced resolution. Every channel
 // is scaled to the full range of 8 or 16 bits.
-func decodeJPX(req *onepdf.ImageRequest) (*onepdf.DecodedImage, error) {
+func decodeJPXContext(ctx context.Context, req *onepdf.ImageRequest) (*onepdf.DecodedImage, error) {
 	lim := jpx.DefaultLimits()
 	if req.MaxPixels > 0 {
 		lim.MaxPixels = req.MaxPixels
 	}
-	opts := &jpx.Options{Limits: &lim}
+	opts := &jpx.Options{Limits: &lim, Context: ctx}
 	if info, err := jpx.Identify(req.Data, &lim); err == nil {
+		// A target size lets the wavelet levels beyond it go undecoded; the
+		// image stays at least as large as the target on every side given.
+		if req.TargetWidth > 0 || req.TargetHeight > 0 {
+			for opts.Reduce < info.MaxReduce &&
+				jpxCeilShift(info.Width, opts.Reduce+1) >= req.TargetWidth &&
+				jpxCeilShift(info.Height, opts.Reduce+1) >= req.TargetHeight {
+				opts.Reduce++
+			}
+		}
 		for int64(jpxCeilShift(info.Width, opts.Reduce))*int64(jpxCeilShift(info.Height, opts.Reduce)) > jpxMaxPixels && opts.Reduce < info.MaxReduce {
 			opts.Reduce++
 		}
@@ -240,7 +269,10 @@ func decodeJPX(req *onepdf.ImageRequest) (*onepdf.DecodedImage, error) {
 	if alpha != nil && alpha.Depth > 8 {
 		deep = true
 	}
-	if img.ColorSpace == jpx.ColorICC {
+	space := jpxSpace(img, len(colour))
+	if space == nil && img.ColorSpace == jpx.ColorICC {
+		// The reader cannot use the profile (unreadable, or not matching the
+		// channels), so the colour is converted here as far as it can be.
 		if conv := jpxConvertICC(img, colour); conv != nil {
 			colour = conv
 		}
@@ -251,7 +283,7 @@ func decodeJPX(req *onepdf.ImageRequest) (*onepdf.DecodedImage, error) {
 	}
 	n := img.Width * img.Height
 	nc := len(chans)
-	out := &onepdf.DecodedImage{Width: img.Width, Height: img.Height, Components: len(colour), HasAlpha: alpha != nil}
+	out := &onepdf.DecodedImage{Width: img.Width, Height: img.Height, Components: len(colour), HasAlpha: alpha != nil, Space: space}
 	if deep {
 		out.BitsPerComponent = 16
 		out.Samples = make([]byte, 2*n*nc)
@@ -273,6 +305,31 @@ func decodeJPX(req *onepdf.ImageRequest) (*onepdf.DecodedImage, error) {
 		}
 	}
 	return out, nil
+}
+
+// jpxSpace is the colour space the codestream's colour specification box
+// states (T.800 I.5.3.3), for the reader to use when the image dictionary has
+// no /ColorSpace (ISO 32000-2 8.9.5.3): an enumerated sRGB, greyscale or CMYK
+// space, or the embedded ICC profile as an ICCBased space. sYCC arrives here
+// already converted to RGB by the decoder and counts as sRGB. Nil when the file
+// states none, or one the reader cannot take for these channels.
+func jpxSpace(img *jpx.Image, colour int) *onepdf.ImageSpace {
+	var sp onepdf.ImageSpace
+	var ok bool
+	switch img.ColorSpace {
+	case jpx.ColorSRGB:
+		sp, ok = onepdf.JPXImageSpace(1, 16, nil, colour)
+	case jpx.ColorGray:
+		sp, ok = onepdf.JPXImageSpace(1, 17, nil, colour)
+	case jpx.ColorCMYK:
+		sp, ok = onepdf.JPXImageSpace(1, 12, nil, colour)
+	case jpx.ColorICC:
+		sp, ok = onepdf.JPXImageSpace(2, 0, img.ICC, colour)
+	}
+	if !ok {
+		return nil
+	}
+	return &sp
 }
 
 // jpxConvertICC converts the colour channels from the colour space of the
@@ -333,13 +390,13 @@ func jpxConvertICC(img *jpx.Image, colour []jpx.Channel) []jpx.Channel {
 // jpxCeilShift is v halved r times, rounding up as the wavelet grid does.
 func jpxCeilShift(v, r int) int { return (v + 1<<uint(r) - 1) >> uint(r) }
 
-// decodeJBIG2 decodes an embedded JBIG2 stream (with the /JBIG2Globals stream
+// decodeJBIG2Context decodes an embedded JBIG2 stream (with the /JBIG2Globals stream
 // if any) to one bit a pixel with 1 for black, as JBIG2 itself has it; the PDF
 // side inverts it and applies /Decode and /ImageMask.
-func decodeJBIG2(req *onepdf.ImageRequest) (*onepdf.DecodedImage, error) {
-	var lim *jbig2.Limits
+func decodeJBIG2Context(ctx context.Context, req *onepdf.ImageRequest) (*onepdf.DecodedImage, error) {
+	lim := &jbig2.Limits{Context: ctx}
 	if req.MaxPixels > 0 {
-		lim = &jbig2.Limits{MaxPagePixels: req.MaxPixels}
+		lim.MaxPagePixels = req.MaxPixels
 	}
 	pg, err := jbig2.Decode(req.Data, req.Globals, lim)
 	if err != nil {
