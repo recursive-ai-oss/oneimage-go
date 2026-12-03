@@ -244,8 +244,15 @@ func (s *stroker) loop(pts []v2) {
 	// start where the offset of the last segment ends, at the first vertex
 	dl := pts[0].sub(pts[n-1]).norm()
 	first := pts[0].add(normal(dl).mul(s.h))
-	s.b.MoveTo(first.x, first.y)
-	for i := 0; i < n; i++ {
+	from := 0
+	if m, ok := s.innerMeet(pts[n-1], pts[0], pts[1%n]); ok {
+		// The first join is a single point: the contour starts there.
+		s.b.MoveTo(m.x, m.y)
+		from = 1
+	} else {
+		s.b.MoveTo(first.x, first.y)
+	}
+	for i := from; i < n; i++ {
 		prev := pts[(i+n-1)%n]
 		next := pts[(i+1)%n]
 		s.joinAt(prev, pts[i], next)
@@ -265,6 +272,27 @@ func (s *stroker) side(pts []v2, _ bool) {
 	s.b.LineTo(e.x, e.y)
 }
 
+// innerMeet returns the point where the left offsets of the segments prev-p
+// and p-next meet when the left side is the inside of the turn at p, and the
+// offsets meet within half of each segment. There the two offsets simply end
+// at that point, which leaves the outline free of the loop that the detour
+// through the vertex makes (and so lets the caller skip merging overlaps); the
+// halves keep neighbouring joins from reaching each other.
+func (s *stroker) innerMeet(prev, p, next v2) (v2, bool) {
+	d0 := p.sub(prev).norm()
+	d1 := next.sub(p).norm()
+	cr, dt := d0.cross(d1), d0.dot(d1)
+	if !(cr > 0) || dt <= -0.999 {
+		return v2{}, false
+	}
+	h := s.h
+	reach := h * cr / (1 + dt)
+	if reach > 0.5*math.Min(math.Hypot(p.x-prev.x, p.y-prev.y), math.Hypot(next.x-p.x, next.y-p.y)) {
+		return v2{}, false
+	}
+	return p.add(normal(d0).add(normal(d1)).mul(h / (1 + dt))), true
+}
+
 // joinAt emits the left offset around vertex p between the segments prev-p
 // and p-next, arriving from the end offset of the first and leaving at the
 // start offset of the second.
@@ -282,6 +310,10 @@ func (s *stroker) joinAt(prev, p, next v2) {
 		return
 	}
 	if cr > 0 {
+		if m, ok := s.innerMeet(prev, p, next); ok {
+			s.b.LineTo(m.x, m.y)
+			return
+		}
 		// the left side is the inside of the turn: pass through the vertex so
 		// no gap opens however wide the pen is
 		s.b.LineTo(a.x, a.y)

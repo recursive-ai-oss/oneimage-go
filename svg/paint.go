@@ -127,6 +127,9 @@ func (r *renderer) strokePathWith(c *rctx, path geom.Path, bb rect) error {
 	if st.stroke.kind == paintNone {
 		return nil
 	}
+	if (st.stroke.kind == paintColor || st.stroke.kind == paintCurrent) && r.strokeOutsideLayer(c, bb) {
+		return nil
+	}
 	ofl, ok := r.strokeOutline(c, path)
 	if !ok {
 		return nil
@@ -136,6 +139,42 @@ func (r *renderer) strokePathWith(c *rctx, path geom.Path, bb rect) error {
 		return err
 	}
 	return r.fillFlat(c.dst, ofl, raster.NonZero, !st.crisp, p)
+}
+
+// strokeOutsideLayer reports whether the stroke of a shape with the user-space
+// box bb cannot reach the layer being drawn: the box mapped to device space
+// and grown by the farthest a join or cap can stick out (a miter by the miter
+// limit, a square cap by its corner) misses the layer. Drawing such a stroke
+// would change nothing, and a render in bands relies on not paying for the
+// strokes of the other bands.
+func (r *renderer) strokeOutsideLayer(c *rctx, bb rect) bool {
+	st := c.st
+	w := lengthPx(st.strokeWidth, 'd', c.vp)
+	if !(w > 0) || st.miter < 1 || math.IsNaN(bb.x0+bb.y0+bb.x1+bb.y1) || math.IsInf(bb.x0+bb.y0+bb.x1+bb.y1, 0) {
+		return false
+	}
+	m := geom.Matrix(c.ctm)
+	scale := m.MaxScale()
+	if st.nonScaling {
+		scale = 1
+	}
+	if !(scale > 0) || math.IsInf(scale, 0) {
+		return false
+	}
+	reach := 0.5*w*math.Max(st.miter, 1.5)*scale + 2
+	x0, y0, x1, y1 := math.Inf(1), math.Inf(1), math.Inf(-1), math.Inf(-1)
+	for _, p := range [4][2]float64{{bb.x0, bb.y0}, {bb.x1, bb.y0}, {bb.x1, bb.y1}, {bb.x0, bb.y1}} {
+		x, y := c.ctm.apply(p[0], p[1])
+		x0, x1 = math.Min(x0, x), math.Max(x1, x)
+		y0, y1 = math.Min(y0, y), math.Max(y1, y)
+	}
+	if st.nonScaling {
+		// The outline is made in device space around the same shape.
+		reach = 0.5*w*math.Max(st.miter, 1.5) + 2
+	}
+	d := c.dst.r
+	return x1+reach < float64(d.Min.X) || x0-reach > float64(d.Max.X) ||
+		y1+reach < float64(d.Min.Y) || y0-reach > float64(d.Max.Y)
 }
 
 // strokeResolveMaxPoints is the largest stroke outline whose overlaps are resolved.
@@ -202,7 +241,7 @@ func (r *renderer) strokeOutline(c *rctx, path geom.Path) (*geom.Flat, bool) {
 		if st.cap != geom.CapButt && len(gs.Dash) == 0 {
 			outline = r.addZeroLengthCaps(outline, path, gs)
 		}
-		outline = outline.Transform(m)
+		outline.TransformInPlace(m) // a stroke's outline is its own
 	}
 	ofl, err := outline.Flatten(flatTol, cull)
 	if err != nil {
@@ -212,7 +251,9 @@ func (r *renderer) strokeOutline(c *rctx, path geom.Path) (*geom.Flat, bool) {
 	// coverage. It needs memory in proportion to the outline, so the outline
 	// of a path with millions of segments is rasterised as it is.
 	if len(ofl.Pts) <= 2*strokeResolveMaxPoints {
-		if res, err := boolean.Resolve(&ofl, boolean.NonZero); err == nil {
+		if res, ok := boolean.ResolveQuick(&ofl); ok {
+			ofl = res
+		} else if res, err := boolean.Resolve(&ofl, boolean.NonZero); err == nil {
 			ofl = res
 		}
 	}

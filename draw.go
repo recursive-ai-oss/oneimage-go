@@ -1,19 +1,17 @@
 package oneimage
 
 import (
-	"encoding/binary"
 	"errors"
 	"fmt"
 	"image"
 	"image/color"
 	"math"
-	"sort"
 	"sync"
 
-	"recursiveai.org/go/oneimage/internal/boolean"
 	"recursiveai.org/go/oneimage/internal/geom"
 	"recursiveai.org/go/oneimage/internal/par"
 	"recursiveai.org/go/oneimage/internal/raster"
+	"recursiveai.org/go/oneimage/internal/shape"
 )
 
 // DrawOption adjusts a drawing call.
@@ -230,22 +228,32 @@ func (j *drawJob) run(r, clip *raster.Rasterizer) {
 			sc := drawScratchPool.Get().(*drawScratch)
 			defer drawScratchPool.Put(sc)
 			jc.pt, jc.bd = sc.pt, sc.bd
-			rc.SetScratch(sc.acc)
+			rc.SetScratch(sc.rz)
 			if cap(sc.cov) < bh*nw {
 				sc.cov = make([]float32, bh*nw)
 			}
 			cov := sc.cov[:bh*nw]
-			defer func() { sc.pt, sc.bd, sc.acc = jc.pt, jc.bd, rc.Scratch() }()
+			defer func() { sc.pt, sc.bd, sc.rz = jc.pt, jc.bd, rc.Scratch() }()
 			for b := first + lo; b < first+hi; b++ {
 				y0, y1 := rc.Rows(b, cov)
 				for y := y0; y < y1; y++ {
-					jc.row(y, rc.X0, cov[(y-y0)*nw:(y-y0+1)*nw])
+					jc.row(y, rc.X0, cov[(y-y0)*nw:(y-y0+1)*nw], rc.Live(y-y0))
 				}
 			}
 		})
 		return
 	}
-	cov := make([]float32, bh*nw)
+	sc := drawScratchPool.Get().(*drawScratch)
+	r.SetScratch(sc.rz)
+	defer func() {
+		sc.rz = r.Scratch()
+		r.ResetScratch()
+		drawScratchPool.Put(sc)
+	}()
+	if cap(sc.cov) < bh*nw {
+		sc.cov = make([]float32, bh*nw)
+	}
+	cov := sc.cov[:bh*nw]
 	var ccov []float32
 	var cfirst, cend, cnw int
 	if clip != nil {
@@ -277,22 +285,44 @@ func (j *drawJob) run(r, clip *raster.Rasterizer) {
 				}
 			}
 		}
+		var live func(int) []uint64
+		if clip == nil {
+			live = r.Live
+		}
 		for y := y0; y < y1; y++ {
-			j.row(y, r.X0, cov[(y-y0)*nw:(y-y0+1)*nw])
+			var lv []uint64
+			if live != nil {
+				lv = live(y - y0)
+			}
+			j.row(y, r.X0, cov[(y-y0)*nw:(y-y0+1)*nw], lv)
 		}
 	}
+}
+
+// rowLive paints a row of a solid fast job through its live blocks, joining
+// neighbouring blocks into one run.
+func (j *drawJob) rowLive(y, x0 int, cov []float32, live []uint64) {
+	p := j.dp.p
+	row := p.Pix8[y*p.Stride+x0*4 : y*p.Stride+(x0+len(cov))*4]
+	shape.SolidLive(row, cov, live, nil, &j.solid, j.solid[3]*float32(j.o.opacity))
 }
 
 // drawScratch holds the buffers one band worker reuses between fills.
 type drawScratch struct {
 	cov, pt, bd []float32
-	acc         []float64
+	rz          raster.Scratch
 }
 
 var drawScratchPool = sync.Pool{New: func() any { return new(drawScratch) }}
 
-// row paints one row: cov[i] is the coverage of column x0+i.
-func (j *drawJob) row(y, x0 int, cov []float32) {
+// row paints one row: cov[i] is the coverage of column x0+i. live, when not
+// nil, has the bits of [raster.Rasterizer.Live]: columns outside the set
+// blocks have no coverage and are not looked at.
+func (j *drawJob) row(y, x0 int, cov []float32, live []uint64) {
+	if live != nil && j.fast && j.isSolid {
+		j.rowLive(y, x0, cov, live)
+		return
+	}
 	i0, i1 := 0, len(cov)
 	for i0 < i1 && cov[i0] <= 0 {
 		i0++
@@ -356,83 +386,21 @@ func (j *drawJob) row(y, x0 int, cov []float32) {
 func (j *drawJob) rowFast(y, x, n int, cov, pt []float32) {
 	p := j.dp.p
 	row := p.Pix8[y*p.Stride+x*4 : y*p.Stride+(x+n)*4]
-	if !j.isSolid {
-		j.painter.paintRow(x, y, nil, pt, false)
-	}
 	op := float32(j.o.opacity)
-	cs := j.solid
-	// Under a solid colour a fully covered pixel is a function of the pixel
-	// beneath it alone, and flat areas repeat the same pixel, so the result
-	// for the previous one is reused when the pixel is the same again.
-	var memoIn, memoOut uint32
-	memo := false
+	if j.isSolid {
+		shape.SolidRow(row, cov[:n], &j.solid, j.solid[3]*op)
+		return
+	}
+	j.painter.paintRow(x, y, nil, pt, false)
 	for i := 0; i < n; i++ {
 		c := cov[i]
 		if c <= 0 {
 			continue
 		}
 		d := row[4*i : 4*i+4 : 4*i+4]
-		if j.isSolid && c == 1 {
-			in := binary.LittleEndian.Uint32(d)
-			if memo && in == memoIn {
-				binary.LittleEndian.PutUint32(d, memoOut)
-				continue
-			}
-			drawBlendPixel8(d, &cs, cs[3]*op, c)
-			memoIn, memoOut, memo = in, binary.LittleEndian.Uint32(d), true
-			continue
-		}
-		if !j.isSolid {
-			cs = [4]float32{pt[4*i], pt[4*i+1], pt[4*i+2], pt[4*i+3]}
-		}
-		drawBlendPixel8(d, &cs, cs[3]*op, c)
+		cs := [4]float32{pt[4*i], pt[4*i+1], pt[4*i+2], pt[4*i+3]}
+		shape.BlendPixel8(d, &cs, cs[3]*op, c)
 	}
-}
-
-// drawBlendPixel8 composites the colour cs (alpha as, already scaled by the
-// opacity) over the NRGBA pixel d with coverage c.
-func drawBlendPixel8(d []uint8, cs *[4]float32, as, c float32) {
-	if as >= 1 && c >= 1 {
-		d[0], d[1], d[2], d[3] = q8(cs[0]), q8(cs[1]), q8(cs[2]), 255
-		return
-	}
-	if d[3] == 0 {
-		// Over a transparent pixel the result is the source colour at
-		// alpha c*as; the general formula below reaches the same bytes
-		// through a multiply and a divide by the same factor.
-		a := c * as
-		if !(a > 0) {
-			return
-		}
-		d[0], d[1], d[2], d[3] = q8(cs[0]), q8(cs[1]), q8(cs[2]), q8(a)
-		return
-	}
-	ab := float32(d[3]) * (1.0 / 255)
-	ao := as + ab*(1-as)
-	a := ab + c*(ao-ab)
-	if !(a > 0) {
-		d[0], d[1], d[2], d[3] = 0, 0, 0, 0
-		return
-	}
-	wb := ab * (1 - as)
-	inv := 1 / a
-	for k := 0; k < 3; k++ {
-		cb := float32(d[k]) * (1.0 / 255)
-		pb := cb * ab
-		co := as*cs[k] + wb*cb
-		d[k] = q8((pb + c*(co-pb)) * inv)
-	}
-	d[3] = q8(a)
-}
-
-func q8(v float32) uint8 {
-	if !(v > 0) {
-		return 0
-	}
-	if v >= 1 {
-		return 255
-	}
-	return uint8(v*255 + 0.5)
 }
 
 func drawClamp01(v float32) float32 {
@@ -482,11 +450,7 @@ func (p *Pixmap) fillPath(brush Brush, g geom.Path, o *drawOpts, rule raster.Rul
 	if w == 0 || h == 0 {
 		return nil
 	}
-	if !o.identity() {
-		g = g.Transform(geom.Matrix(o.m))
-	}
-	cull := [4]float64{-1, -1, float64(w) + 1, float64(h) + 1}
-	fl, err := g.Flatten(o.tol, &cull)
+	fl, err := shape.FillFlat(g, geom.Matrix(o.m), o.tol, w, h)
 	if err != nil {
 		return mapGeomErr(err)
 	}
@@ -561,32 +525,9 @@ func (p *Pixmap) StrokePath(pen Pen, path Path, opts ...DrawOption) error {
 		}
 		return nil // everything collapses to a point
 	}
-	fl, err := path.g.Flatten(o.tol/scale, nil)
+	ofl, err := shape.StrokeFlat(path.g, st, m, o.tol, w, h, workersFor(0))
 	if err != nil {
 		return mapGeomErr(err)
-	}
-	// Dashes that stay away from the pixmap are not worth generating.
-	st.Cull = m.PreimageBox([4]float64{-1, -1, float64(w) + 1, float64(h) + 1})
-	outline, err := geom.Stroke(&fl, st)
-	if err != nil {
-		return mapGeomErr(err)
-	}
-	if !o.identity() {
-		outline = outline.Transform(m)
-	}
-	cull := [4]float64{-1, -1, float64(w) + 1, float64(h) + 1}
-	ofl, err := outline.Flatten(o.tol, &cull)
-	if err != nil {
-		return mapGeomErr(err)
-	}
-	// The outline's contours overlap at joins, caps and dashes. Summed signed
-	// areas would count an overlap twice inside an edge pixel, so merge the
-	// contours into their union first; a shape too big for the merge is
-	// painted as it is. Contours that reach beyond the pixmap are cut to it
-	// first, so the merge never works on edges far outside the picture.
-	ofl = ofl.ClipTo(cull[0], cull[1], cull[2], cull[3])
-	if res, err := drawResolve(&ofl); err == nil {
-		ofl = res
 	}
 	return p.paintFlat(j, &ofl, raster.NonZero)
 }
@@ -613,7 +554,7 @@ func (p *Pixmap) FillColor(c color.NRGBA, opts ...DrawOption) error {
 		ones[i] = 1
 	}
 	for y := 0; y < h; y++ {
-		j.row(y, 0, ones)
+		j.row(y, 0, ones, nil)
 	}
 	return nil
 }
@@ -775,101 +716,4 @@ func (p *Pixmap) CopyFromImage(src image.Image, x, y int) error {
 		}
 	}
 	return nil
-}
-
-// drawResolve is boolean.Resolve under the non-zero rule, done separately for
-// each group of contours whose bounding boxes touch: contours of different
-// groups cannot meet, so the union of the whole is the union of the groups,
-// and the groups are independent work (every dash of a dashed line is
-// usually a group of its own).
-func drawResolve(fl *geom.Flat) (geom.Flat, error) {
-	n := len(fl.Figs)
-	if n < 8 {
-		return boolean.Resolve(fl, boolean.NonZero)
-	}
-	type box struct{ x0, y0, x1, y1 float64 }
-	boxes := make([]box, n)
-	for i, f := range fl.Figs {
-		b := box{math.Inf(1), math.Inf(1), math.Inf(-1), math.Inf(-1)}
-		p := fl.Points(f)
-		for k := 0; k+1 < len(p); k += 2 {
-			b.x0, b.x1 = math.Min(b.x0, p[k]), math.Max(b.x1, p[k])
-			b.y0, b.y1 = math.Min(b.y0, p[k+1]), math.Max(b.y1, p[k+1])
-		}
-		boxes[i] = b
-	}
-	order := make([]int, n)
-	for i := range order {
-		order[i] = i
-	}
-	sort.SliceStable(order, func(a, b int) bool { return boxes[order[a]].x0 < boxes[order[b]].x0 })
-	parent := make([]int, n)
-	for i := range parent {
-		parent[i] = i
-	}
-	find := func(i int) int {
-		for parent[i] != i {
-			parent[i] = parent[parent[i]]
-			i = parent[i]
-		}
-		return i
-	}
-	var active []int
-	for _, i := range order {
-		bi := boxes[i]
-		keep := active[:0]
-		for _, a := range active {
-			ba := boxes[a]
-			if ba.x1 < bi.x0 {
-				continue
-			}
-			keep = append(keep, a)
-			if ba.y1 >= bi.y0 && ba.y0 <= bi.y1 {
-				parent[find(a)] = find(i)
-			}
-		}
-		active = append(keep, i)
-	}
-	// Groups in order of their first contour.
-	groupOf := map[int]int{}
-	var groups [][]int
-	for i := 0; i < n; i++ {
-		r := find(i)
-		g, ok := groupOf[r]
-		if !ok {
-			g = len(groups)
-			groupOf[r] = g
-			groups = append(groups, nil)
-		}
-		groups[g] = append(groups[g], i)
-	}
-	if len(groups) == 1 {
-		return boolean.Resolve(fl, boolean.NonZero)
-	}
-	results := make([]geom.Flat, len(groups))
-	errs := make([]error, len(groups))
-	par.Rows(workersFor(0), len(groups), int64(len(fl.Pts))*64, func(lo, hi int) {
-		for g := lo; g < hi; g++ {
-			var sub geom.Flat
-			for _, i := range groups[g] {
-				f := fl.Figs[i]
-				start := len(sub.Pts) / 2
-				sub.Pts = append(sub.Pts, fl.Points(f)...)
-				sub.Figs = append(sub.Figs, geom.Fig{Start: start, End: len(sub.Pts) / 2, Closed: f.Closed})
-			}
-			results[g], errs[g] = boolean.Resolve(&sub, boolean.NonZero)
-		}
-	})
-	var out geom.Flat
-	for g := range results {
-		if errs[g] != nil {
-			return geom.Flat{}, errs[g]
-		}
-		off := len(out.Pts) / 2
-		out.Pts = append(out.Pts, results[g].Pts...)
-		for _, f := range results[g].Figs {
-			out.Figs = append(out.Figs, geom.Fig{Start: f.Start + off, End: f.End + off, Closed: f.Closed})
-		}
-	}
-	return out, nil
 }

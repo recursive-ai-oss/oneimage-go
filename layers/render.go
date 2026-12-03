@@ -347,7 +347,8 @@ type lctx struct {
 	cbuf []float32 // reused by content: valid until the next call
 	l8   l8state
 	buf8 []uint8
-	fast int8 // 0 unknown, 1 byte path, -1 float path
+	sink uint8 // keeps the loads of fusedTouch
+	fast int8  // 0 unknown, 1 byte path, -1 float path
 	err  error
 }
 
@@ -401,20 +402,30 @@ func (c *lctx) tile(tx, ty int, r image.Rectangle, out *oneimage.Pixmap) error {
 		}
 	}
 	if e == nil && d.cache.budget < 0 && c.fast > 0 {
-		if n := tr.Dx() * tr.Dy() * 4; cap(c.buf8) < n {
-			c.buf8 = make([]uint8, n)
-		}
-		if c.computeTile8(tr, c.buf8) {
-			atomic.AddInt64(&d.stats.TilesComputed, 1)
-			ov := tr.Intersect(r)
-			for y := ov.Min.Y; y < ov.Max.Y; y++ {
-				so := ((y-tr.Min.Y)*tr.Dx() + (ov.Min.X - tr.Min.X)) * 4
-				do := (y-r.Min.Y)*out.Stride + (ov.Min.X-r.Min.X)*4
-				copy(out.Pix8[do:do+ov.Dx()*4], c.buf8[so:so+ov.Dx()*4])
+		if tr.In(r) && out.Pix8 != nil {
+			// A tile inside the region is drawn straight into the output.
+			o := (tr.Min.Y-r.Min.Y)*out.Stride + (tr.Min.X-r.Min.X)*4
+			if c.computeTile8Rows(tr, out.Pix8[o:], out.Stride) {
+				atomic.AddInt64(&d.stats.TilesComputed, 1)
+				return nil
 			}
-			return nil
+			c.fast = -1
+		} else {
+			if n := tr.Dx() * tr.Dy() * 4; cap(c.buf8) < n {
+				c.buf8 = make([]uint8, n)
+			}
+			if c.computeTile8(tr, c.buf8) {
+				atomic.AddInt64(&d.stats.TilesComputed, 1)
+				ov := tr.Intersect(r)
+				for y := ov.Min.Y; y < ov.Max.Y; y++ {
+					so := ((y-tr.Min.Y)*tr.Dx() + (ov.Min.X - tr.Min.X)) * 4
+					do := (y-r.Min.Y)*out.Stride + (ov.Min.X-r.Min.X)*4
+					copy(out.Pix8[do:do+ov.Dx()*4], c.buf8[so:so+ov.Dx()*4])
+				}
+				return nil
+			}
+			c.fast = -1
 		}
-		c.fast = -1
 	}
 	if e == nil && d.cache.budget < 0 {
 		// Nothing is kept, so the tile goes straight to the output.

@@ -85,8 +85,19 @@ func (b *box) add(x, y float64) {
 		b.x0, b.y0, b.x1, b.y1, b.ok = x, y, x, y, true
 		return
 	}
-	b.x0, b.y0 = math.Min(b.x0, x), math.Min(b.y0, y)
-	b.x1, b.y1 = math.Max(b.x1, x), math.Max(b.y1, y)
+	// Plain comparisons: coordinates here are finite, and a NaN never widens.
+	if x < b.x0 {
+		b.x0 = x
+	}
+	if y < b.y0 {
+		b.y0 = y
+	}
+	if x > b.x1 {
+		b.x1 = x
+	}
+	if y > b.y1 {
+		b.y1 = y
+	}
 }
 
 func (b *box) union(o box) {

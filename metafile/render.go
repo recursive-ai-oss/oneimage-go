@@ -127,6 +127,12 @@ func (d *Document) RenderContext(ctx context.Context, opts ...Option) (*oneimage
 	r.base = Matrix{sx, 0, 0, sy, -pr.Left * sx, -pr.Top * sy}
 	r.cur = r.base
 	if len(d.cmds) >= renderBandMinCmds && c.w*c.h >= 1<<14 {
+		if done, err := r.renderPrepared(ctx, d.cmds); done {
+			if err != nil {
+				return nil, err
+			}
+			return r.pm, nil
+		}
 		if boxes, ok := bandPlan(d.cmds, r.base); ok {
 			if err := r.renderBands(ctx, d.cmds, boxes); err != nil {
 				return nil, err

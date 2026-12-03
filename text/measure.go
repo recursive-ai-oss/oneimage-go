@@ -2,6 +2,7 @@ package text
 
 import (
 	"sort"
+	"sync/atomic"
 
 	"recursiveai.org/go/onefont"
 	"recursiveai.org/go/oneimage"
@@ -16,39 +17,46 @@ type glyphBox struct {
 }
 
 // glyphBounds returns the tight ink box of a glyph in font units, cached per
-// face: laying text out asks for it once per glyph of every line.
+// face: laying text out asks for it once per glyph of every line. The cache is
+// a table indexed by glyph id of atomic pointers, so a hit takes no lock.
 func (fc *face) glyphBounds(g onefont.GlyphID) (onefont.Rect, error) {
-	fc.mu.Lock()
-	defer fc.mu.Unlock()
-	if b, ok := fc.boxes[g]; ok {
-		return b.tight, b.err
+	fc.tabOnce.Do(fc.initTables)
+	if int(g) < len(fc.boxTab) {
+		if b := fc.boxTab[g].Load(); b != nil {
+			return b.tight, b.err
+		}
 	}
 	tight, _, err := fc.font().GlyphBounds(g)
-	if fc.boxes == nil {
-		fc.boxes = map[onefont.GlyphID]glyphBox{}
-	}
-	if len(fc.boxes) < 1<<16 {
-		fc.boxes[g] = glyphBox{tight, err}
+	if int(g) < len(fc.boxTab) {
+		fc.boxTab[g].Store(&glyphBox{tight, err})
 	}
 	return tight, err
+}
+
+// initTables sizes the per-glyph caches to the face (at most 1<<16 glyphs).
+func (fc *face) initTables() {
+	n := min(fc.f.NumGlyphs(), 1<<16)
+	fc.boxTab = make([]atomic.Pointer[glyphBox], n)
+	fc.outTab = make([]atomic.Pointer[outline], n)
 }
 
 // glyphOutline returns the cached outline of a glyph; a glyph whose data is
 // damaged has none.
 func (fc *face) glyphOutline(g onefont.GlyphID) *outline {
-	fc.mu.Lock()
-	defer fc.mu.Unlock()
-	if o, ok := fc.outlines[g]; ok {
-		return o
+	fc.tabOnce.Do(fc.initTables)
+	if int(g) < len(fc.outTab) {
+		if o := fc.outTab[g].Load(); o != nil {
+			return o
+		}
 	}
-	var o outline
+	o := &outline{}
 	if p, err := fc.font().GlyphPath(g); err == nil {
 		o.segs = p.Segments
 	}
-	if len(fc.outlines) < 1<<16 {
-		fc.outlines[g] = &o
+	if int(g) < len(fc.outTab) {
+		fc.outTab[g].Store(o)
 	}
-	return &o
+	return o
 }
 
 // Measure lays out text and reports its size, ink bounds and lines. Text is
@@ -56,11 +64,13 @@ func (fc *face) glyphOutline(g onefont.GlyphID) *outline {
 // on Options.Hinting, ColorFonts or Path. o is read during the call and not
 // kept; a nil o or one without a Font is an error wrapping [oneimage.ErrOperation].
 func Measure(text string, o *Options) (Metrics, error) {
-	l, err := newLayout(text, o)
+	l, err := newLayoutScratch(text, o, true)
 	if err != nil {
 		return Metrics{}, err
 	}
-	return l.metrics(), nil
+	m := l.metrics()
+	l.release()
+	return m, nil
 }
 
 // MeasureAdvance is Measure(...).Advance.
@@ -85,25 +95,41 @@ func CountLines(text string, o *Options) (int, error) {
 // order: one per grapheme cluster, or per ligature. Line break characters and
 // the zero-width format characters have none.
 func CharacterBounds(text string, o *Options) ([]CharacterBox, error) {
-	l, err := newLayout(text, o)
+	l, err := newLayoutScratch(text, o, true)
 	if err != nil {
 		return nil, err
 	}
-	return l.characterBounds(), nil
+	out := l.characterBounds()
+	l.release()
+	return out, nil
 }
 
 // cellInk returns the ink box of a cell in pixels.
 func (l *layout) cellInk(c *cell) box {
 	var b box
+	l.cellInkInto(c, &b)
+	return b
+}
+
+// cellInkInto widens b by the ink box of a cell.
+func (l *layout) cellInkInto(c *cell, b *box) {
 	pen := 0.0
 	for gi := range c.glyphs {
 		g := &c.glyphs[gi]
 		tight, err := g.face.glyphBounds(g.gid)
 		if err == nil && !tight.Empty() {
 			m := l.glyphMatrix(c, g, pen)
-			for _, p := range [4][2]float32{{tight.MinX, tight.MinY}, {tight.MaxX, tight.MinY}, {tight.MaxX, tight.MaxY}, {tight.MinX, tight.MaxY}} {
-				q := m.apply(float64(p[0]), float64(p[1]))
-				b.add(q.x, q.y)
+			if m.b == 0 && m.c == 0 {
+				// Axis-aligned: two opposite corners give the same box.
+				x0, x1 := m.a*float64(tight.MinX)+m.e, m.a*float64(tight.MaxX)+m.e
+				y0, y1 := m.d*float64(tight.MinY)+m.f, m.d*float64(tight.MaxY)+m.f
+				b.add(min(x0, x1), min(y0, y1))
+				b.add(max(x0, x1), max(y0, y1))
+			} else {
+				for _, p := range [4][2]float32{{tight.MinX, tight.MinY}, {tight.MaxX, tight.MinY}, {tight.MaxX, tight.MaxY}, {tight.MinX, tight.MaxY}} {
+					q := m.apply(float64(p[0]), float64(p[1]))
+					b.add(q.x, q.y)
+				}
 			}
 		}
 		if l.vertical {
@@ -112,7 +138,6 @@ func (l *layout) cellInk(c *cell) box {
 			pen += g.adv
 		}
 	}
-	return b
 }
 
 func (l *layout) baselineOf(c *cell) float64 {
@@ -140,7 +165,7 @@ func (l *layout) metrics() Metrics {
 		for _, ci := range ln.cells {
 			c := &l.cells[ci]
 			if c.kind != cellDropped {
-				ink.union(l.cellInk(c))
+				l.cellInkInto(c, &ink)
 			}
 		}
 	}

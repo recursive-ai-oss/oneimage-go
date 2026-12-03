@@ -44,6 +44,10 @@ type Rasterizer struct {
 	firstBand      int
 	acc            []float64
 	xs             []xing
+	live           []uint64
+	nbw            int
+	nlive          int // words of liveness bits; the full-block bits follow them
+	liveOK         bool
 }
 
 type xing struct {
@@ -255,7 +259,11 @@ func (r *Rasterizer) Rows(b int, dst []float32) (y0, y1 int) {
 	out := dst[:rows*nw]
 	clear(out)
 	edges := r.bands[b-r.firstBand]
+	r.liveOK = false
 	if len(edges) == 0 {
+		if r.aa {
+			r.ensureLive(rows, (((nw+2)+1<<BlockShift-1)>>BlockShift+63)>>6)
+		}
 		return
 	}
 	if r.aa {
@@ -266,6 +274,15 @@ func (r *Rasterizer) Rows(b int, dst []float32) (y0, y1 int) {
 	return
 }
 
+// BlockShift is the log2 of the number of columns one liveness bit covers.
+const BlockShift = 5
+
+// rowsAA accumulates signed areas into a difference array per row and sums
+// them into coverage. The array stays all zero between calls: only the blocks
+// of columns an edge touched are summed cell by cell and cleared again, and
+// the stretches between them are constant (zero, or the coverage the last
+// edge left behind), so a sparse shape costs what it touches, not the width of
+// its box. The blocks that can hold coverage are recorded for [Rasterizer.Live].
 func (r *Rasterizer) rowsAA(edges []edge, y0, rows, nw int, out []float32) {
 	aw := nw + 2
 	need := rows * aw
@@ -273,7 +290,9 @@ func (r *Rasterizer) rowsAA(edges []edge, y0, rows, nw int, out []float32) {
 		r.acc = make([]float64, need)
 	}
 	acc := r.acc[:need]
-	clear(acc)
+	nblk := (aw + 1<<BlockShift - 1) >> BlockShift
+	nbw := (nblk + 63) >> 6
+	dirty := r.ensureLive(rows, nbw)
 	ox := float64(r.X0)
 	for _, e := range edges {
 		dir := 1.0
@@ -292,50 +311,139 @@ func (r *Rasterizer) rowsAA(edges []edge, y0, rows, nw int, out []float32) {
 			rLast = y0 + rows - 1
 		}
 		for row := rFirst; row <= rLast; row++ {
-			sy := math.Max(ya, float64(row))
-			ey := math.Min(yb, float64(row+1))
+			sy, ey := float64(row), float64(row+1)
+			if ya > sy {
+				sy = ya
+			}
+			if yb < ey {
+				ey = yb
+			}
 			dy := ey - sy
 			if dy <= 0 {
 				continue
 			}
 			sx := xa + (sy-ya)*slope - ox
 			ex := xa + (ey-ya)*slope - ox
-			accumulate(acc[(row-y0)*aw:(row-y0+1)*aw], sx, ex, dy*dir)
+			k := row - y0
+			lo, hi := accumulate(acc[k*aw:(k+1)*aw], sx, ex, dy*dir)
+			if hi >= lo {
+				dw := dirty[k*nbw : (k+1)*nbw]
+				for b := lo >> BlockShift; b <= hi>>BlockShift; b++ {
+					dw[b>>6] |= 1 << (b & 63)
+				}
+			}
 		}
 	}
 	for k := 0; k < rows; k++ {
-		a := acc[k*aw : k*aw+nw]
+		a := acc[k*aw : (k+1)*aw]
 		o := out[k*nw : (k+1)*nw]
+		dw := dirty[k*nbw : (k+1)*nbw]
+		fw := r.live[r.nlive+k*nbw : r.nlive+(k+1)*nbw]
 		s := 0.0
-		if r.rule == NonZero {
-			for i, v := range a {
-				s += v
-				c := math.Abs(s)
-				if c > 1 {
-					c = 1
-				} else if c < 1e-6 {
-					c = 0
-				} else if c > 1-1e-6 {
-					c = 1
+		for b := 0; b < nblk; b++ {
+			lo := b << BlockShift
+			hi := min(lo+1<<BlockShift, aw)
+			end := min(hi, nw)
+			if dw[b>>6]>>(b&63)&1 == 0 {
+				// Nothing was added here: the sum, and so the coverage, is constant.
+				if c := r.coverOf(s); c != 0 && lo < end {
+					for i := lo; i < end; i++ {
+						o[i] = c
+					}
+					dw[b>>6] |= 1 << (b & 63)
+					if c == 1 {
+						fw[b>>6] |= 1 << (b & 63)
+					}
 				}
-				o[i] = float32(c)
+				continue
 			}
-		} else {
-			for i, v := range a {
-				s += v
-				t := math.Mod(math.Abs(s), 2)
-				if t > 1 {
-					t = 2 - t
+			if r.rule == NonZero {
+				for i := lo; i < end; i++ {
+					s += a[i]
+					// Plain compares, no else: the compiler turns these into
+					// conditional moves, which an edge pixel's coverage of any
+					// size would otherwise mispredict.
+					c := math.Abs(s)
+					if c > 1 {
+						c = 1
+					}
+					if c < 1e-6 {
+						c = 0
+					}
+					if c > 1-1e-6 {
+						c = 1
+					}
+					o[i] = float32(c)
 				}
-				if t < 1e-6 {
-					t = 0
-				} else if t > 1-1e-6 {
-					t = 1
+			} else {
+				for i := lo; i < end; i++ {
+					s += a[i]
+					o[i] = r.coverOf(s)
 				}
-				o[i] = float32(t)
 			}
+			clear(a[lo:hi])
 		}
 	}
+}
+
+// coverOf is the coverage of a running sum under the fill rule.
+func (r *Rasterizer) coverOf(s float64) float32 {
+	if r.rule == NonZero {
+		c := math.Abs(s)
+		if c > 1 {
+			c = 1
+		} else if c < 1e-6 {
+			c = 0
+		} else if c > 1-1e-6 {
+			c = 1
+		}
+		return float32(c)
+	}
+	t := math.Mod(math.Abs(s), 2)
+	if t > 1 {
+		t = 2 - t
+	}
+	if t < 1e-6 {
+		t = 0
+	} else if t > 1-1e-6 {
+		t = 1
+	}
+	return float32(t)
+}
+
+// ensureLive sizes and clears the liveness bits of a band of rows.
+func (r *Rasterizer) ensureLive(rows, nbw int) []uint64 {
+	need := rows * nbw
+	if cap(r.live) < 2*need {
+		r.live = make([]uint64, 2*need)
+	}
+	r.live = r.live[:2*need]
+	clear(r.live)
+	r.nbw = nbw
+	r.nlive = need
+	r.liveOK = true
+	return r.live[:need]
+}
+
+// Live returns the liveness bits of row k of the band Rows last computed: bit b
+// is set when the columns [b<<BlockShift, (b+1)<<BlockShift) may hold
+// coverage; the other columns of the row are zero. It returns nil when the
+// band was not computed with coverage areas (then every column may be set).
+func (r *Rasterizer) Live(k int) []uint64 {
+	if !r.liveOK || (k+1)*r.nbw > r.nlive {
+		return nil
+	}
+	return r.live[k*r.nbw : (k+1)*r.nbw]
+}
+
+// Full returns, for row k of the band Rows last computed, the bits of the
+// blocks whose columns all have coverage exactly 1 (a subset of the blocks
+// [Rasterizer.Live] has set), or nil when Live would.
+func (r *Rasterizer) Full(k int) []uint64 {
+	if !r.liveOK || (k+1)*r.nbw > r.nlive {
+		return nil
+	}
+	return r.live[r.nlive+k*r.nbw : r.nlive+(k+1)*r.nbw]
 }
 
 // accumulate adds one edge piece inside a pixel row, running from x sx at the
@@ -343,7 +451,7 @@ func (r *Rasterizer) rowsAA(edges []edge, y0, rows, nw int, out []float32) {
 // array. The coverage of pixel j is d times the area of the pixel to the
 // right of the edge: with G the integral of the edge's cumulative position
 // distribution, c(j) = d*(G(j+1)-G(j)) and the stored value is c(j)-c(j-1).
-func accumulate(row []float64, sx, ex, d float64) {
+func accumulate(row []float64, sx, ex, d float64) (lo, hi int) {
 	xl, xr := sx, ex
 	if xl > xr {
 		xl, xr = xr, xl
@@ -359,7 +467,7 @@ func accumulate(row []float64, sx, ex, d float64) {
 	if i >= n-1 {
 		i = n - 2
 		if i < 0 {
-			return
+			return 0, -1
 		}
 	}
 	w := xr - xl
@@ -367,7 +475,7 @@ func accumulate(row []float64, sx, ex, d float64) {
 		f := xl - float64(i)
 		row[i] += d * (1 - f)
 		row[i+1] += d * f
-		return
+		return i, i + 1
 	}
 	gOf := func(x float64) float64 {
 		switch {
@@ -388,6 +496,7 @@ func accumulate(row []float64, sx, ex, d float64) {
 		row[j] += d * (gNext - 2*gCur + gPrev)
 		gPrev, gCur = gCur, gNext
 	}
+	return i, last
 }
 
 func (r *Rasterizer) rowsCentre(edges []edge, y0, rows, nw int, out []float32) {
@@ -443,11 +552,19 @@ func (r *Rasterizer) rowsCentre(edges []edge, y0, rows, nw int, out []float32) {
 
 // ResetScratch drops the buffers Rows reuses, so a shallow copy of r can run
 // Rows on another goroutine while sharing the (read-only) edge lists.
-func (r *Rasterizer) ResetScratch() { r.acc, r.xs = nil, nil }
+func (r *Rasterizer) ResetScratch() { r.acc, r.xs, r.live, r.liveOK = nil, nil, nil, false }
 
-// SetScratch hands Rows a buffer to reuse for its accumulation rows, and
-// Scratch returns the (possibly regrown) buffer afterwards.
-func (r *Rasterizer) SetScratch(acc []float64) { r.acc = acc }
+// Scratch is the buffers Rows reuses between shapes. The accumulation buffer
+// must be all zero whenever it is handed over, which Rows guarantees for the
+// one it returns.
+type Scratch struct {
+	Acc  []float64
+	Live []uint64
+}
 
-// Scratch returns the accumulation buffer for reuse.
-func (r *Rasterizer) Scratch() []float64 { return r.acc }
+// SetScratch hands Rows buffers to reuse, and Scratch returns the (possibly
+// regrown) buffers afterwards.
+func (r *Rasterizer) SetScratch(s Scratch) { r.acc, r.live = s.Acc, s.Live }
+
+// Scratch returns the buffers for reuse.
+func (r *Rasterizer) Scratch() Scratch { return Scratch{r.acc, r.live} }

@@ -41,16 +41,29 @@ type l8state struct {
 	tab  l8tab
 	full [24]l8full
 	next int
+	last int // index of the entry that matched last
+	// The table of the last run, for the next row of the same layer.
+	mTbl       *[65536]uint8
+	mSa8, mDa8 uint8
+	mOp        float32
+	mQao       uint8
 }
 
 // fullFor returns the result table for the pair, once it is worth building,
 // else nil. cnt pixels are about to be drawn with it.
 func (s *l8state) fullFor(sa, ia, k float32, ao float32, cnt int) *[65536]uint8 {
-	for i := range s.full {
+	// Rows of a layer come one after another with the same pair: the entry
+	// that matched last is tried first.
+	for n := 0; n <= len(s.full); n++ {
+		i := s.last
+		if n > 0 {
+			i = n - 1
+		}
 		e := &s.full[i]
 		if e.sa != sa || e.ia != ia || e.seen == 0 {
 			continue
 		}
+		s.last = i
 		e.seen += cnt
 		if e.tbl == nil && e.seen >= 1<<16 {
 			e.tbl = new([65536]uint8)
@@ -110,9 +123,14 @@ func (c *lctx) fast8Eligible() bool {
 // (tile-sized, 4 bytes a pixel). It reports false, with buf unusable, when a
 // layer turns out not to be 8-bit RGBA.
 func (c *lctx) computeTile8(tr image.Rectangle, buf []uint8) bool {
+	return c.computeTile8Rows(tr, buf, tr.Dx()*4)
+}
+
+// computeTile8Rows is computeTile8 into rows of stride bytes, so a tile can
+// be drawn straight into the output; buf starts at the tile's first pixel.
+func (c *lctx) computeTile8Rows(tr image.Rectangle, buf []uint8, stride int) bool {
 	sn := c.sn
 	c.rect, c.w, c.h = tr, tr.Dx(), tr.Dy()
-	buf = buf[:c.w*c.h*4]
 	var bg [4]uint8
 	for i := range bg {
 		v := sn.bg[i]
@@ -127,37 +145,48 @@ func (c *lctx) computeTile8(tr image.Rectangle, buf []uint8) bool {
 	if bg[3] == 0 {
 		bg = [4]uint8{}
 	}
-	if bg == [4]uint8{} {
-		clear(buf)
-	} else {
-		for i := 0; i < len(buf); i += 4 {
-			buf[i], buf[i+1], buf[i+2], buf[i+3] = bg[0], bg[1], bg[2], bg[3]
+	for y := 0; y < c.h; y++ {
+		row := buf[y*stride : y*stride+c.w*4]
+		if bg == [4]uint8{} {
+			clear(row)
+		} else {
+			for i := 0; i < len(row); i += 4 {
+				row[i], row[i+1], row[i+2], row[i+3] = bg[0], bg[1], bg[2], bg[3]
+			}
 		}
 	}
-	for _, n := range sn.nodes {
-		if !n.visible || n.opacity <= 0 || !c.reaches(n) {
-			continue
+	// rows draws the layers one at a time over rows y0 to y1 of the tile.
+	rows := func(y0, y1 int) bool {
+		for _, n := range sn.nodes {
+			if !n.visible || n.opacity <= 0 || !c.reaches(n) {
+				continue
+			}
+			op := n.eff()
+			if op <= 0 {
+				continue
+			}
+			pm := sn.doc.spill.pageIn(n.pix)
+			if pm.Pix8 == nil || pm.Format.Channels() != 4 {
+				return false
+			}
+			ov := tr.Intersect(image.Rect(n.x, n.y, n.x+n.w, n.y+n.h))
+			if ov.Empty() {
+				continue
+			}
+			cnt := ov.Dx()
+			for y := max(ov.Min.Y, tr.Min.Y+y0); y < min(ov.Max.Y, tr.Min.Y+y1); y++ {
+				src := pm.Pix8[(y-n.y)*pm.Stride+(ov.Min.X-n.x)*4:]
+				dst := buf[(y-tr.Min.Y)*stride+(ov.Min.X-tr.Min.X)*4:]
+				c.l8.row(dst[:cnt*4:cnt*4], src[:cnt*4:cnt*4], op)
+			}
 		}
-		op := n.eff()
-		if op <= 0 {
-			continue
-		}
-		pm := sn.doc.spill.pageIn(n.pix)
-		if pm.Pix8 == nil || pm.Format.Channels() != 4 {
-			return false
-		}
-		ov := tr.Intersect(image.Rect(n.x, n.y, n.x+n.w, n.y+n.h))
-		if ov.Empty() {
-			continue
-		}
-		cnt := ov.Dx()
-		for y := ov.Min.Y; y < ov.Max.Y; y++ {
-			src := pm.Pix8[(y-n.y)*pm.Stride+(ov.Min.X-n.x)*4:]
-			dst := buf[((y-tr.Min.Y)*c.w+(ov.Min.X-tr.Min.X))*4:]
-			c.l8.row(dst[:cnt*4:cnt*4], src[:cnt*4:cnt*4], op)
-		}
+		return true
 	}
-	return true
+	if ls, qao, ok := c.fusedPlan(tr, bg); ok {
+		c.fusedTile(tr, buf, stride, bg, ls, qao, func(y int) { rows(y, y+1) })
+		return true
+	}
+	return rows(0, c.h)
 }
 
 // row draws one row of source pixels over dst with normal source-over.
@@ -169,6 +198,12 @@ func (s *l8state) row(dst, src []uint8, op float32) {
 	sp, dp := src[:n], dst[:n]
 	for len(sp) >= 4 && len(dp) >= 4 {
 		sa8, da8 := sp[3], dp[3]
+		if s.mTbl != nil && sa8 == s.mSa8 && da8 == s.mDa8 && op == s.mOp && len(sp) >= 4*64 {
+			if i := lutRun(dp, sp, s.mTbl, sa8, da8, s.mQao); i > 0 {
+				sp, dp = sp[i:], dp[i:]
+				continue
+			}
+		}
 		sa := float32(sa8) * (1.0 / 255)
 		if sa > 0 {
 			sa *= op
@@ -194,21 +229,8 @@ func (s *l8state) row(dst, src []uint8, op float32) {
 		qao := l8q(ao)
 		if len(sp) >= 4*64 {
 			if f := s.fullFor(sa, ia, k, ao, len(sp)/4); f != nil {
-				// one word load per pixel on each side, one word store
-				n4 := min(len(sp), len(dp)) &^ 3
-				i := 0
-				for ; i < n4; i += 4 {
-					sw := binary.LittleEndian.Uint32(sp[i : i+4])
-					dw := binary.LittleEndian.Uint32(dp[i : i+4])
-					if uint8(sw>>24) != sa8 || uint8(dw>>24) != da8 {
-						break
-					}
-					r := uint32(f[uint16(sw&0xff)<<8|uint16(dw&0xff)]) |
-						uint32(f[uint16(sw>>8&0xff)<<8|uint16(dw>>8&0xff)])<<8 |
-						uint32(f[uint16(sw>>16&0xff)<<8|uint16(dw>>16&0xff)])<<16 |
-						uint32(qao)<<24
-					binary.LittleEndian.PutUint32(dp[i:i+4], r)
-				}
+				i := lutRun(dp, sp, f, sa8, da8, qao)
+				s.mTbl, s.mSa8, s.mDa8, s.mOp, s.mQao = f, sa8, da8, op, qao
 				sp, dp = sp[i:], dp[i:]
 				continue
 			}
@@ -245,4 +267,44 @@ func (s *l8state) row(dst, src []uint8, op float32) {
 			sp, dp = sp[4:], dp[4:]
 		}
 	}
+}
+
+// lutRun draws pixels with the result table f while both sides keep the run's
+// alphas (sa8 and da8, which the first pixel has), and returns how many bytes
+// it drew.
+func lutRun(dp, sp []uint8, f *[65536]uint8, sa8, da8, qao uint8) int {
+	n4 := min(len(sp), len(dp)) &^ 3
+	i := 0
+	// Two pixels a step while both have the run's alphas: one
+	// 64-bit load on each side checks them together.
+	sm := uint64(sa8)<<24 | uint64(sa8)<<56
+	dm := uint64(da8)<<24 | uint64(da8)<<56
+	q := uint64(qao)<<24 | uint64(qao)<<56
+	for ; i+8 <= n4; i += 8 {
+		sw := binary.LittleEndian.Uint64(sp[i : i+8])
+		dw := binary.LittleEndian.Uint64(dp[i : i+8])
+		if sw&0xff000000ff000000 != sm || dw&0xff000000ff000000 != dm {
+			break
+		}
+		r := uint64(f[uint16(sw&0xff)<<8|uint16(dw&0xff)]) |
+			uint64(f[uint16(sw>>8&0xff)<<8|uint16(dw>>8&0xff)])<<8 |
+			uint64(f[uint16(sw>>16&0xff)<<8|uint16(dw>>16&0xff)])<<16 |
+			uint64(f[uint16(sw>>32&0xff)<<8|uint16(dw>>32&0xff)])<<32 |
+			uint64(f[uint16(sw>>40&0xff)<<8|uint16(dw>>40&0xff)])<<40 |
+			uint64(f[uint16(sw>>48&0xff)<<8|uint16(dw>>48&0xff)])<<48 | q
+		binary.LittleEndian.PutUint64(dp[i:i+8], r)
+	}
+	for ; i < n4; i += 4 {
+		sw := binary.LittleEndian.Uint32(sp[i : i+4])
+		dw := binary.LittleEndian.Uint32(dp[i : i+4])
+		if uint8(sw>>24) != sa8 || uint8(dw>>24) != da8 {
+			break
+		}
+		r := uint32(f[uint16(sw&0xff)<<8|uint16(dw&0xff)]) |
+			uint32(f[uint16(sw>>8&0xff)<<8|uint16(dw>>8&0xff)])<<8 |
+			uint32(f[uint16(sw>>16&0xff)<<8|uint16(dw>>16&0xff)])<<16 |
+			uint32(qao)<<24
+		binary.LittleEndian.PutUint32(dp[i:i+4], r)
+	}
+	return i
 }

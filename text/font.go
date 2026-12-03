@@ -6,6 +6,7 @@ import (
 	"io"
 	"math"
 	"sync"
+	"sync/atomic"
 
 	"recursiveai.org/go/onefont"
 	"recursiveai.org/go/oneimage"
@@ -134,9 +135,10 @@ type face struct {
 	supX, supY, supOff int
 	subX, subY, subOff int
 
+	tabOnce  sync.Once
+	outTab   []atomic.Pointer[outline]
+	boxTab   []atomic.Pointer[glyphBox]
 	mu       sync.Mutex
-	outlines map[onefont.GlyphID]*outline
-	boxes    map[onefont.GlyphID]glyphBox
 	colrOnce sync.Once
 	colr     *colrTable
 	graphs   map[onefont.GlyphID]*colrGraph
@@ -178,7 +180,6 @@ func newFace(f *onefont.Face) *face {
 		fc.subX, fc.subY = s16(10), s16(12)
 		fc.supX, fc.supY = s16(18), s16(20)
 	}
-	fc.outlines = map[onefont.GlyphID]*outline{}
 	return fc
 }
 
@@ -611,7 +612,6 @@ func (f *Font) WithVariations(vars ...Variation) (*Font, error) {
 		weight: f.face.weight, italic: f.face.italic,
 		supX: f.face.supX, supY: f.face.supY, supOff: f.face.supOff,
 		subX: f.face.subX, subY: f.face.subY, subOff: f.face.subOff,
-		outlines: map[onefont.GlyphID]*outline{},
 	}
 	nf.metrics = faceMetrics(inst.Metrics())
 	return &Font{family: f.family, face: nf, size: f.size}, nil

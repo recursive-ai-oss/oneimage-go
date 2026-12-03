@@ -9,6 +9,7 @@ import (
 	"recursiveai.org/go/oneimage"
 	"recursiveai.org/go/oneimage/internal/blend"
 	"recursiveai.org/go/oneimage/internal/geom"
+	"recursiveai.org/go/oneimage/internal/par"
 	"recursiveai.org/go/oneimage/internal/raster"
 )
 
@@ -183,23 +184,46 @@ func (d *Document) renderRegion(ctx context.Context, width, height int, region i
 	// size splits into. Each later band is still held to the limits alone.
 	rb := newBudget(d.cfg.budget.segments.Load())
 	// Offscreen work goes band by band so memory follows the region's width.
+	// A large region is cut into at most svgBands bands whatever the machine,
+	// and the bands are drawn side by side: a band draws only what reaches its
+	// rows, and a region renders to the same pixels as the whole.
 	bandRows := max(1, min(region.Dy(), (4<<20)/region.Dx()))
-	for y := region.Min.Y; y < region.Max.Y; y += bandRows {
+	if region.Dx()*region.Dy() >= svgBandMinPixels {
+		bandRows = min(bandRows, max(svgBandMinRows, (region.Dy()+svgBands-1)/svgBands))
+	}
+	nb := (region.Dy() + bandRows - 1) / bandRows
+	budgets := make([]*sharedBudget, nb)
+	budgets[0] = rb
+	for i := 1; i < nb; i++ {
+		budgets[i] = newBudget(d.cfg.budget.segments.Load())
+	}
+	errs := make([]error, nb)
+	one := func(i int) {
 		if err := ctxErr(ctx); err != nil {
-			return nil, nil, err
+			errs[i] = err
+			return
 		}
+		y := region.Min.Y + i*bandRows
 		band := image.Rect(region.Min.X, y, region.Max.X, min(y+bandRows, region.Max.Y))
-		b := rb
-		if y > region.Min.Y {
-			b = newBudget(d.cfg.budget.segments.Load())
-		}
-		l, err := d.renderBand(ctx, width, height, band, b)
+		l, err := d.renderBand(ctx, width, height, band, budgets[i])
 		if err != nil {
-			return nil, nil, err
+			errs[i] = err
+			return
 		}
 		l.underlay(rc.bg)
 		off := (band.Min.Y - region.Min.Y) * out.Stride
 		l.toStraight8(out.Pix8[off:], out.Stride, band)
+		putBandLayer(l)
+	}
+	par.Rows(oneimage.Parallelism(), nb, int64(region.Dx())*int64(region.Dy())*16, func(lo, hi int) {
+		for i := lo; i < hi; i++ {
+			one(i)
+		}
+	})
+	for _, err := range errs {
+		if err != nil {
+			return nil, nil, err
+		}
 	}
 	return out, rb, nil
 }
@@ -208,8 +232,9 @@ func (d *Document) renderBand(ctx context.Context, width, height int, band image
 	r := newRenderer(d, b)
 	r.ctx = ctx
 	r.canvas = image.Rect(0, 0, width, height)
-	l := newLayer(band)
+	l := newBandLayer(band)
 	if err := d.drawOnto(r, l, scaleM(float64(width)/d.w, float64(height)/d.h)); err != nil {
+		putBandLayer(l)
 		return nil, err
 	}
 	return l, nil
@@ -841,3 +866,12 @@ func (r *renderer) drawUse(n *node, c *rctx) error {
 }
 
 var _ = oneimage.ErrFormat
+
+// A region of at least svgBandMinPixels pixels is drawn in at most svgBands
+// bands of at least svgBandMinRows rows. The split depends on the size alone,
+// so the budgets and the pixels do not depend on how many bands run at once.
+const (
+	svgBandMinPixels = 1 << 17
+	svgBands         = 8
+	svgBandMinRows   = 16
+)

@@ -2,6 +2,7 @@ package text
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"unicode/utf8"
 
@@ -77,15 +78,14 @@ func (l *layout) shapeSegment(sh *onefont.Shaper, run *onefont.Run, script *stri
 		l.cells = append(l.cells, cell{start: sa, end: sb, r: runes[a], st: st, kind: cellDropped, level: uint8(level)})
 		return nil
 	}
-	type group struct{ g0, g1, cluster int }
-	groups := make([]group, 0, n)
+	groups := l.sc.groups[:0]
 	for i := 0; i < n; i++ {
 		c := run.Clusters[i]
 		if len(groups) > 0 && groups[len(groups)-1].cluster == c {
 			groups[len(groups)-1].g1 = i + 1
 			continue
 		}
-		groups = append(groups, group{i, i + 1, c})
+		groups = append(groups, shapeGroup{i, i + 1, c})
 	}
 	if rtl {
 		for i, j := 0, len(groups)-1; i < j; i, j = i+1, j-1 {
@@ -95,9 +95,11 @@ func (l *layout) shapeSegment(sh *onefont.Shaper, run *onefont.Run, script *stri
 	// A cluster is never smaller than a grapheme cluster (UAX #29): a shaper
 	// that clusters an Indic conjunct per consonant and virama leaves the
 	// syllable in pieces, which GB9c joins.
-	if len(groups) > 1 {
-		var sg onefont.Segmenter
-		gb := sg.AppendGraphemeBreaks(nil, seg)
+	// Text below U+0300 has no combining marks, so every rune is a cluster of
+	// its own (line breaks never reach a segment) and there is nothing to join.
+	if len(groups) > 1 && slices.ContainsFunc(runes[a:b], func(r rune) bool { return r >= 0x300 }) {
+		gb := l.sc.seg.AppendGraphemeBreaks(l.sc.gb[:0], seg)
+		l.sc.gb = gb
 		merged := groups[:1]
 		for _, g := range groups[1:] {
 			i := sort.SearchInts(gb, g.cluster)
@@ -112,7 +114,20 @@ func (l *layout) shapeSegment(sh *onefont.Shaper, run *onefont.Run, script *stri
 	}
 	ng := st.face.f.NumGlyphs()
 	// One backing array holds the glyphs of every cell of the segment.
-	slab := make([]placedGlyph, n)
+	var slab []placedGlyph
+	if l.reuse {
+		// The layout is dropped after measuring, so its glyph arrays can be
+		// carved from one pooled arena (a full arena is replaced, not grown:
+		// cells already point into the old one).
+		if cap(l.sc.slab)-len(l.sc.slab) < n {
+			l.sc.slab = make([]placedGlyph, 0, max(n, 2*cap(l.sc.slab)))
+		}
+		m := len(l.sc.slab)
+		l.sc.slab = l.sc.slab[:m+n]
+		slab = l.sc.slab[m : m+n : m+n]
+	} else {
+		slab = make([]placedGlyph, n)
+	}
 	used := 0
 	for gi, g := range groups {
 		start := sa + g.cluster
@@ -155,8 +170,7 @@ func (l *layout) shapeSegment(sh *onefont.Shaper, run *onefont.Run, script *stri
 // each is wrapped greedily at the break opportunities.
 func (l *layout) wrap() {
 	o := l.o
-	var seg onefont.Segmenter
-	var lbs []onefont.LineBreak
+	seg, lbs := &l.sc.seg, &l.sc.lbs
 	wl := o.WrappingLength
 	i := 0
 	n := len(l.cells)
@@ -167,7 +181,7 @@ func (l *layout) wrap() {
 		}
 		// Paragraph is cells[i:j]; cells[j] (if any) is its line break.
 		if j > i {
-			l.wrapParagraph(&seg, &lbs, i, j, wl)
+			l.wrapParagraph(seg, lbs, i, j, wl)
 		} else {
 			c := &l.cells[j]
 			l.lines = append(l.lines, lineInfo{emptyAt: c.start, emptySt: c.st, rtl: l.paraRTL(c.start)})
@@ -204,7 +218,9 @@ func (l *layout) wrapParagraph(seg *onefont.Segmenter, lbs *[]onefont.LineBreak,
 	}
 	mode := l.o.WordBreaking
 	ps, pe := cells[0].start, cells[n-1].end
-	opp := make([]bool, n+1)
+	opp := slices.Grow(l.sc.opp[:0], n+1)[:n+1]
+	clear(opp)
+	l.sc.opp = opp
 	if mode != BreakAll {
 		*lbs = seg.AppendLineBreaks((*lbs)[:0], l.text[ps:pe])
 		for _, b := range *lbs {
@@ -275,9 +291,21 @@ func (l *layout) wrapParagraph(seg *onefont.Segmenter, lbs *[]onefont.LineBreak,
 }
 
 func (l *layout) addLine(a, b int, rtl bool) {
-	li := lineInfo{rtl: rtl}
+	if len(l.ident) < len(l.cells) {
+		if cap(l.sc.ident) >= len(l.cells) && l.reuse {
+			l.ident = l.sc.ident[:len(l.cells)]
+		} else {
+			l.ident = make([]int, len(l.cells))
+		}
+		for k := range l.ident {
+			l.ident[k] = k
+		}
+	}
+	if len(l.visAll) < len(l.cells) {
+		l.visAll = make([]int, len(l.cells))
+	}
+	li := lineInfo{rtl: rtl, cells: l.ident[a:b:b], visual: l.visAll[a:a:b]}
 	for k := a; k < b; k++ {
-		li.cells = append(li.cells, k)
 		l.cells[k].line = len(l.lines)
 	}
 	l.lines = append(l.lines, li)
@@ -418,7 +446,8 @@ func (l *layout) blockGeometry() {
 // bidirectional algorithm (rules L1 and L2) displays them.
 func (l *layout) positionLine(ln *lineInfo) {
 	nv := ln.nVisible
-	vis := append([]int(nil), ln.cells[:nv]...)
+	vis := append(l.sc.vis[:0], ln.cells[:nv]...)
+	l.sc.vis = vis
 	hasOdd := ln.rtl
 	for _, ci := range vis {
 		if l.cells[ci].level&1 == 1 {
