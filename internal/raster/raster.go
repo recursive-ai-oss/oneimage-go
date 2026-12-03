@@ -528,9 +528,17 @@ func (r *Rasterizer) rowsCentre(edges []edge, y0, rows, nw int, out []float32) {
 // Rows on another goroutine while sharing the (read-only) edge lists.
 func (r *Rasterizer) ResetScratch() { r.acc, r.xs, r.live, r.liveOK = nil, nil, nil, false }
 
-// SetScratch hands Rows a buffer to reuse for its accumulation rows, and
-// Scratch returns the (possibly regrown) buffer afterwards.
-func (r *Rasterizer) SetScratch(acc []float64) { r.acc = acc }
+// Scratch is the buffers Rows reuses between shapes. The accumulation buffer
+// must be all zero whenever it is handed over, which Rows guarantees for the
+// one it returns.
+type Scratch struct {
+	Acc  []float64
+	Live []uint64
+}
 
-// Scratch returns the accumulation buffer for reuse.
-func (r *Rasterizer) Scratch() []float64 { return r.acc }
+// SetScratch hands Rows buffers to reuse, and Scratch returns the (possibly
+// regrown) buffers afterwards.
+func (r *Rasterizer) SetScratch(s Scratch) { r.acc, r.live = s.Acc, s.Live }
+
+// Scratch returns the buffers for reuse.
+func (r *Rasterizer) Scratch() Scratch { return Scratch{r.acc, r.live} }

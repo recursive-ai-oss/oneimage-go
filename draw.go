@@ -230,12 +230,12 @@ func (j *drawJob) run(r, clip *raster.Rasterizer) {
 			sc := drawScratchPool.Get().(*drawScratch)
 			defer drawScratchPool.Put(sc)
 			jc.pt, jc.bd = sc.pt, sc.bd
-			rc.SetScratch(sc.acc)
+			rc.SetScratch(sc.rz)
 			if cap(sc.cov) < bh*nw {
 				sc.cov = make([]float32, bh*nw)
 			}
 			cov := sc.cov[:bh*nw]
-			defer func() { sc.pt, sc.bd, sc.acc = jc.pt, jc.bd, rc.Scratch() }()
+			defer func() { sc.pt, sc.bd, sc.rz = jc.pt, jc.bd, rc.Scratch() }()
 			for b := first + lo; b < first+hi; b++ {
 				y0, y1 := rc.Rows(b, cov)
 				for y := y0; y < y1; y++ {
@@ -245,7 +245,17 @@ func (j *drawJob) run(r, clip *raster.Rasterizer) {
 		})
 		return
 	}
-	cov := make([]float32, bh*nw)
+	sc := drawScratchPool.Get().(*drawScratch)
+	r.SetScratch(sc.rz)
+	defer func() {
+		sc.rz = r.Scratch()
+		r.ResetScratch()
+		drawScratchPool.Put(sc)
+	}()
+	if cap(sc.cov) < bh*nw {
+		sc.cov = make([]float32, bh*nw)
+	}
+	cov := sc.cov[:bh*nw]
 	var ccov []float32
 	var cfirst, cend, cnw int
 	if clip != nil {
@@ -316,7 +326,7 @@ func (j *drawJob) rowLive(y, x0 int, cov []float32, live []uint64) {
 // drawScratch holds the buffers one band worker reuses between fills.
 type drawScratch struct {
 	cov, pt, bd []float32
-	acc         []float64
+	rz          raster.Scratch
 }
 
 var drawScratchPool = sync.Pool{New: func() any { return new(drawScratch) }}
@@ -821,7 +831,7 @@ func (p *Pixmap) CopyFromImage(src image.Image, x, y int) error {
 func drawResolve(fl *geom.Flat) (geom.Flat, error) {
 	n := len(fl.Figs)
 	if n < 8 {
-		return boolean.Resolve(fl, boolean.NonZero)
+		return drawResolveOne(fl)
 	}
 	type box struct{ x0, y0, x1, y1 float64 }
 	boxes := make([]box, n)
@@ -880,7 +890,7 @@ func drawResolve(fl *geom.Flat) (geom.Flat, error) {
 		groups[g] = append(groups[g], i)
 	}
 	if len(groups) == 1 {
-		return boolean.Resolve(fl, boolean.NonZero)
+		return drawResolveOne(fl)
 	}
 	results := make([]geom.Flat, len(groups))
 	errs := make([]error, len(groups))
@@ -893,7 +903,7 @@ func drawResolve(fl *geom.Flat) (geom.Flat, error) {
 				sub.Pts = append(sub.Pts, fl.Points(f)...)
 				sub.Figs = append(sub.Figs, geom.Fig{Start: start, End: len(sub.Pts) / 2, Closed: f.Closed})
 			}
-			results[g], errs[g] = boolean.Resolve(&sub, boolean.NonZero)
+			results[g], errs[g] = drawResolveOne(&sub)
 		}
 	})
 	var out geom.Flat
@@ -908,4 +918,13 @@ func drawResolve(fl *geom.Flat) (geom.Flat, error) {
 		}
 	}
 	return out, nil
+}
+
+// drawResolveOne merges the contours of one group: untouching simple contours
+// need no sweep.
+func drawResolveOne(fl *geom.Flat) (geom.Flat, error) {
+	if res, ok := boolean.ResolveQuick(fl); ok {
+		return res, nil
+	}
+	return boolean.Resolve(fl, boolean.NonZero)
 }

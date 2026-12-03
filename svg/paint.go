@@ -251,7 +251,9 @@ func (r *renderer) strokeOutline(c *rctx, path geom.Path) (*geom.Flat, bool) {
 	// coverage. It needs memory in proportion to the outline, so the outline
 	// of a path with millions of segments is rasterised as it is.
 	if len(ofl.Pts) <= 2*strokeResolveMaxPoints {
-		if res, err := boolean.Resolve(&ofl, boolean.NonZero); err == nil {
+		if res, ok := boolean.ResolveQuick(&ofl); ok {
+			ofl = res
+		} else if res, err := boolean.Resolve(&ofl, boolean.NonZero); err == nil {
 			ofl = res
 		}
 	}

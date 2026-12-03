@@ -87,7 +87,7 @@ func premulColor(c color, opacity float64) [4]float32 {
 
 // svgRasterScratch holds the buffers a fill reuses.
 type svgRasterScratch struct {
-	acc []float64
+	rz  raster.Scratch
 	cov []float32
 }
 
@@ -121,10 +121,10 @@ func (r *renderer) fillFlat(dst *layer, fl *geom.Flat, rule raster.Rule, aa bool
 	// The coverage and accumulation buffers are reused between shapes.
 	sc := svgRasterPool.Get().(*svgRasterScratch)
 	defer func() {
-		sc.acc = rz.Scratch()
+		sc.rz = rz.Scratch()
 		svgRasterPool.Put(sc)
 	}()
-	rz.SetScratch(sc.acc)
+	rz.SetScratch(sc.rz)
 	if cap(sc.cov) < bh*nw {
 		sc.cov = make([]float32, bh*nw)
 	}

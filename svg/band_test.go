@@ -53,7 +53,7 @@ func TestBandedRenderEqualsStrips(t *testing.T) {
 			}
 			for row := 0; row < r.Dy(); row++ {
 				a := part.Pix8[row*part.Stride : row*part.Stride+4*w]
-				o := (y+row)*whole.Stride
+				o := (y + row) * whole.Stride
 				if !bytes.Equal(a, whole.Pix8[o:o+4*w]) {
 					t.Fatalf("%dx%d: strip at %d differs from the banded render in row %d", w, h, y, row)
 				}

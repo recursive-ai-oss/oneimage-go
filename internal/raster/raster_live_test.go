@@ -11,7 +11,7 @@ func TestLiveBlocksAndScratchReuse(t *testing.T) {
 		return float64(seed>>33) / float64(1<<31)
 	}
 	const w, h, bh = 300, 120, 16
-	var shared []float64
+	var shared Scratch
 	for n := 0; n < 40; n++ {
 		var pts []float64
 		for i := 0; i < 3+n%6; i++ {
