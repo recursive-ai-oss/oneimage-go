@@ -156,13 +156,15 @@ func recon4(pred []byte, po, ps int, deq *[16]int16, end int, out *[16]byte) {
 }
 
 // refineDC tries the DC level one step either side of the quantized one and
-// keeps the cheapest by distortion plus rate. It returns the new end.
-func refineDC(lv, deq *[16]int16, end int, dcq int32, lambda float32, pred []byte, po, ps int, src []byte, ss int) int {
+// keeps the cheapest by distortion plus rate. It returns the new end and
+// leaves the reconstruction of the kept levels in best, with its squared error.
+func refineDC(lv, deq *[16]int16, end int, dcq int32, lambda float32, pred []byte, po, ps int, src []byte, ss int, best *[16]byte) (int, int) {
 	var rec [16]byte
 	bestLv := lv[0]
 	bestEnd := end
-	recon4(pred, po, ps, deq, end, &rec)
-	bestJ := float32(ssd4(src, ss, rec[:], 4)) + lambda*blockBits(lv, 0, end)
+	recon4(pred, po, ps, deq, end, best)
+	bestSSD := ssd4(src, ss, best[:], 4)
+	bestJ := float32(bestSSD) + lambda*blockBits(lv, 0, end)
 	orig := lv[0]
 	for _, d := range [2]int16{-1, 1} {
 		l := orig + d
@@ -179,14 +181,15 @@ func refineDC(lv, deq *[16]int16, end int, dcq int32, lambda float32, pred []byt
 			}
 		}
 		recon4(pred, po, ps, deq, e, &rec)
-		j := float32(ssd4(src, ss, rec[:], 4)) + lambda*blockBits(lv, 0, e)
+		sd := ssd4(src, ss, rec[:], 4)
+		j := float32(sd) + lambda*blockBits(lv, 0, e)
 		if j < bestJ {
-			bestJ, bestLv, bestEnd = j, l, e
+			bestJ, bestLv, bestEnd, bestSSD, *best = j, l, e, sd, rec
 		}
 	}
 	lv[0] = bestLv
 	deq[0] = int16(int32(bestLv) * dcq)
-	return bestEnd
+	return bestEnd, bestSSD
 }
 
 // residual4 computes src-pred of a 4x4 block.
@@ -461,13 +464,15 @@ func (e *encoder) tryI4(mx, my int, mb *encMB) candidate {
 			fdct(&res, &co)
 			var lv, deq [16]int16
 			end, bits := quantize(&co, 0, q.y1, &lv, &deq)
-			if e.opt.Effort >= 4 {
-				end = refineDC(&lv, &deq, end, q.y1[0], q.lambda, yw, o, ybps, sp, ss)
-				bits = blockBits(&lv, 0, end)
-			}
 			var rec [16]byte
-			recon4(yw, o, ybps, &deq, end, &rec)
-			ssd := ssd4(sp, ss, rec[:], 4)
+			var ssd int
+			if e.opt.Effort >= 4 {
+				end, ssd = refineDC(&lv, &deq, end, q.y1[0], q.lambda, yw, o, ybps, sp, ss, &rec)
+				bits = blockBits(&lv, 0, end)
+			} else {
+				recon4(yw, o, ybps, &deq, end, &rec)
+				ssd = ssd4(sp, ss, rec[:], 4)
+			}
 			score := float32(ssd) + q.lambda*(bits+bModeCost(probs, int(m)))
 			if score < bestScore {
 				bestScore, bestRec, bestLv, bestEnd, bestMode = score, rec, lv, end, m
@@ -521,15 +526,18 @@ func (e *encoder) tryUV(mx, my int, mb *encMB) candidate {
 				var deq [16]int16
 				k := 16 + pl*4 + j
 				end, b := quantize(&co, 0, q.uv, &c.lv[k], &deq)
+				var rec [16]byte
 				if e.opt.Effort >= 3 {
-					end = refineDC(&c.lv[k], &deq, end, q.uv[0], q.lambda, tmp[:], t, 8, sp, ss)
+					var sd int
+					end, sd = refineDC(&c.lv[k], &deq, end, q.uv[0], q.lambda, tmp[:], t, 8, sp, ss, &rec)
 					b = blockBits(&c.lv[k], 0, end)
+					ssd += sd
+				} else {
+					recon4(tmp[:], t, 8, &deq, end, &rec)
+					ssd += ssd4(sp, ss, rec[:], 4)
 				}
 				c.ends[k] = uint8(end)
 				bits += b
-				var rec [16]byte
-				recon4(tmp[:], t, 8, &deq, end, &rec)
-				ssd += ssd4(sp, ss, rec[:], 4)
 			}
 		}
 		c.score = float32(ssd) + q.lambda*(bits+treeCost(uvModeTree[:], kfUVProbs[:], m))
