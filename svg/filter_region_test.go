@@ -3,6 +3,7 @@ package svg
 import (
 	"bytes"
 	"runtime"
+	"strings"
 	"testing"
 )
 
@@ -38,5 +39,28 @@ func TestFilterRegionCutKeepsPixels(t *testing.T) {
 	}
 	if !bytes.Equal(big.Pix8, small.Pix8) {
 		t.Fatal("pixels differ")
+	}
+}
+
+// Rendering again gives the same answer: the budgets of text characters and
+// image bytes belong to one render, not to the document.
+func TestRenderTwiceCountsBudgetsAfresh(t *testing.T) {
+	body := strings.Repeat("6", 1500)
+	doc := `<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" font-size="10"><text x="5" y="30">` + body + `</text></svg>`
+	d, err := Parse([]byte(doc), WithLimits(Limits{MaxTextCharacters: 2000}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 3; i++ {
+		if _, err := d.Render(64, 64); err != nil {
+			t.Fatalf("render %d: %v", i, err)
+		}
+	}
+	// The same document with more characters than the limit still fails, every time.
+	d, _ = Parse([]byte(strings.Replace(doc, body, body+body, 1)), WithLimits(Limits{MaxTextCharacters: 2000}))
+	for i := 0; i < 2; i++ {
+		if _, err := d.Render(64, 64); err == nil {
+			t.Fatalf("render %d: no limit error", i)
+		}
 	}
 }

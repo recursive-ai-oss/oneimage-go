@@ -518,9 +518,9 @@ func (tc *textCollector) addText(s string, st *style, el *node, path *node) {
 			// collapsing of the default-space text that follows.
 			tc.lastSp = ch == ' '
 		}
-		tc.r.cfg.budget.textChars++
-		if tc.r.cfg.budget.textChars > int64(tc.r.lim.MaxTextCharacters) {
-			tc.err = errLimit("text characters", tc.r.cfg.budget.textChars, int64(tc.r.lim.MaxTextCharacters))
+		tc.r.budget.textChars++
+		if tc.r.budget.textChars > int64(tc.r.lim.MaxTextCharacters) {
+			tc.err = errLimit("text characters", tc.r.budget.textChars, int64(tc.r.lim.MaxTextCharacters))
 			return
 		}
 		tc.chars = append(tc.chars, tchar{r: ch, st: st, el: el, x: math.NaN(), y: math.NaN(), rot: math.NaN(), path: path, hidden: st.hidden})

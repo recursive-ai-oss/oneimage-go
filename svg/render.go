@@ -39,6 +39,12 @@ type renderer struct {
 	layerDepth  int
 	filtDepth   int
 	inst        int64
+	// budget counts what a render and the image documents it draws share:
+	// image bytes, text characters, and the path segments of nested documents
+	// parsed while drawing. It starts from the document's own parse totals and
+	// belongs to this render alone, so rendering twice, or at the same time,
+	// gives the same result.
+	budget      *sharedBudget
 	inUse       int
 	cycCache    map[*node]bool
 	patDepth    int
@@ -56,7 +62,7 @@ func (r *renderer) cancelled() error {
 }
 
 func newRenderer(d *Document, _ any) *renderer {
-	return &renderer{doc: d, cfg: d.cfg, lim: &d.cfg.limits}
+	return &renderer{doc: d, cfg: d.cfg, lim: &d.cfg.limits, budget: &sharedBudget{segments: d.cfg.budget.segments}}
 }
 
 // rctx is the drawing context passed down the tree.

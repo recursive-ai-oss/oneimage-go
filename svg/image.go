@@ -190,9 +190,9 @@ func (r *renderer) drawImage(n *node, c *rctx) error {
 	if len(payload) > r.lim.MaxImageBytes {
 		return errLimit("image bytes", int64(len(payload)), int64(r.lim.MaxImageBytes))
 	}
-	r.cfg.budget.imageBytes += int64(len(payload))
-	if r.cfg.budget.imageBytes > int64(r.lim.MaxTotalImageBytes) {
-		return errLimit("total image bytes", r.cfg.budget.imageBytes, int64(r.lim.MaxTotalImageBytes))
+	r.budget.imageBytes += int64(len(payload))
+	if r.budget.imageBytes > int64(r.lim.MaxTotalImageBytes) {
+		return errLimit("total image bytes", r.budget.imageBytes, int64(r.lim.MaxTotalImageBytes))
 	}
 	x := r.attrLen(n, "x", 'x', c.st, c.vp, 0)
 	y := r.attrLen(n, "y", 'y', c.st, c.vp, 0)
@@ -217,6 +217,7 @@ func (r *renderer) drawImage(n *node, c *rctx) error {
 			return errLimit("image depth", int64(r.cfg.imageDepth+1), int64(r.lim.MaxImageDepth))
 		}
 		sub := *r.cfg
+		sub.budget = r.budget
 		sub.imageDepth++
 		var err error
 		nested, err = parseWith(payload, &sub)
@@ -272,6 +273,7 @@ func (r *renderer) drawImage(n *node, c *rctx) error {
 		// its own size, so it is not resampled.
 		draw := func(lc *rctx) error {
 			sub := newRenderer(nested, nil)
+			sub.budget = r.budget
 			sub.canvas = r.canvas
 			sub.ctx = r.ctx
 			return nested.drawOnto(sub, lc.dst, lc.ctm.mul(place))

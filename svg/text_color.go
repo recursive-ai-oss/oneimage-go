@@ -467,9 +467,9 @@ func (r *renderer) drawBitmapGlyph(c *rctx, g *colourGlyph) error {
 	if len(bg.png) > r.lim.MaxImageBytes {
 		return errLimit("image bytes", int64(len(bg.png)), int64(r.lim.MaxImageBytes))
 	}
-	r.cfg.budget.imageBytes += int64(len(bg.png))
-	if r.cfg.budget.imageBytes > int64(r.lim.MaxTotalImageBytes) {
-		return errLimit("total image bytes", r.cfg.budget.imageBytes, int64(r.lim.MaxTotalImageBytes))
+	r.budget.imageBytes += int64(len(bg.png))
+	if r.budget.imageBytes > int64(r.lim.MaxTotalImageBytes) {
+		return errLimit("total image bytes", r.budget.imageBytes, int64(r.lim.MaxTotalImageBytes))
 	}
 	img, err := oneimage.DecodeBytes(bg.png, oneimage.WithLimits(r.cfg.imgLimits))
 	if err != nil {
@@ -533,11 +533,12 @@ func (r *renderer) drawSVGGlyph(c *rctx, g *colourGlyph) error {
 	if r.cfg.imageDepth+1 > r.lim.MaxImageDepth {
 		return errLimit("image depth", int64(r.cfg.imageDepth+1), int64(r.lim.MaxImageDepth))
 	}
-	r.cfg.budget.imageBytes += int64(len(doc))
-	if r.cfg.budget.imageBytes > int64(r.lim.MaxTotalImageBytes) {
-		return errLimit("total image bytes", r.cfg.budget.imageBytes, int64(r.lim.MaxTotalImageBytes))
+	r.budget.imageBytes += int64(len(doc))
+	if r.budget.imageBytes > int64(r.lim.MaxTotalImageBytes) {
+		return errLimit("total image bytes", r.budget.imageBytes, int64(r.lim.MaxTotalImageBytes))
 	}
 	sub := *r.cfg
+	sub.budget = r.budget
 	sub.imageDepth++
 	nested, err := parseWith(doc, &sub)
 	if err != nil {
@@ -553,6 +554,7 @@ func (r *renderer) drawSVGGlyph(c *rctx, g *colourGlyph) error {
 	s := g.font.Size() / t.upem
 	m := c.ctm.mul(g.frame).mul(scaleM(s, s))
 	rr := newRenderer(nested, nil)
+	rr.budget = r.budget
 	rr.canvas = r.canvas
 	rr.ctx = r.ctx
 	return nested.drawOnto(rr, c.dst, m)
