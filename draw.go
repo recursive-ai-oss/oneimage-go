@@ -403,7 +403,7 @@ func (j *drawJob) rowFast(y, x, n int, cov, pt []float32) {
 	}
 }
 
-func q8(v float32) uint8 { return shape.Q8(v) }
+func q8(v float32) uint8 { return shape.Byte8(v) }
 
 func drawClamp01(v float32) float32 {
 	if !(v > 0) {

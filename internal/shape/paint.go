@@ -10,7 +10,7 @@ import (
 // opacity) over the NRGBA pixel d with coverage c.
 func BlendPixel8(d []uint8, cs *[4]float32, as, c float32) {
 	if as >= 1 && c >= 1 {
-		d[0], d[1], d[2], d[3] = Q8(cs[0]), Q8(cs[1]), Q8(cs[2]), 255
+		d[0], d[1], d[2], d[3] = Byte8(cs[0]), Byte8(cs[1]), Byte8(cs[2]), 255
 		return
 	}
 	if d[3] == 0 {
@@ -21,7 +21,7 @@ func BlendPixel8(d []uint8, cs *[4]float32, as, c float32) {
 		if !(a > 0) {
 			return
 		}
-		d[0], d[1], d[2], d[3] = Q8(cs[0]), Q8(cs[1]), Q8(cs[2]), Q8(a)
+		d[0], d[1], d[2], d[3] = Byte8(cs[0]), Byte8(cs[1]), Byte8(cs[2]), Byte8(a)
 		return
 	}
 	ab := float32(d[3]) * (1.0 / 255)
@@ -37,13 +37,13 @@ func BlendPixel8(d []uint8, cs *[4]float32, as, c float32) {
 		cb := float32(d[k]) * (1.0 / 255)
 		pb := cb * ab
 		co := as*cs[k] + wb*cb
-		d[k] = Q8((pb + c*(co-pb)) * inv)
+		d[k] = Byte8((pb + c*(co-pb)) * inv)
 	}
-	d[3] = Q8(a)
+	d[3] = Byte8(a)
 }
 
-// Q8 rounds a 0..1 value to a byte, half up, clamping.
-func Q8(v float32) uint8 {
+// Byte8 rounds a 0..1 value to a byte, half up, clamping.
+func Byte8(v float32) uint8 {
 	if !(v > 0) {
 		return 0
 	}
@@ -66,7 +66,7 @@ func SolidRow(row []uint8, cov []float32, cs *[4]float32, as float32) {
 	opaque := as >= 1
 	var solid uint32
 	if opaque {
-		solid = uint32(Q8(cs[0])) | uint32(Q8(cs[1]))<<8 | uint32(Q8(cs[2]))<<16 | 255<<24
+		solid = uint32(Byte8(cs[0])) | uint32(Byte8(cs[1]))<<8 | uint32(Byte8(cs[2]))<<16 | 255<<24
 	}
 	for i := 0; i < n; i++ {
 		c := cov[i]
