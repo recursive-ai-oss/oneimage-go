@@ -78,6 +78,9 @@ type pageDevice struct {
 	decoded       map[*device.Image]struct{}
 
 	g groupState
+
+	// textPaths caches glyph outlines converted to engine paths (device_text.go).
+	textPaths map[*device.Path]geom.Path
 }
 
 func newPageDevice(cfg *config, colours *colourCache, pics *pictureCache) *pageDevice {
