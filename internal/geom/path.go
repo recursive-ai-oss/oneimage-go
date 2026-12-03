@@ -6,6 +6,7 @@ package geom
 import (
 	"errors"
 	"math"
+	"slices"
 )
 
 // Verb is one path command.
@@ -85,6 +86,13 @@ type Builder struct {
 	sx, sy float64
 	open   bool // a figure is open (a MoveTo has been issued and not closed)
 	err    error
+}
+
+// Grow makes room for verbs more commands and pts more coordinates, so a
+// path of known size is built without the copies appending makes.
+func (b *Builder) Grow(verbs, pts int) {
+	b.p.Verbs = slices.Grow(b.p.Verbs, verbs)
+	b.p.Pts = slices.Grow(b.p.Pts, pts)
 }
 
 // Err returns the first error (a non-finite coordinate, or a size bound).

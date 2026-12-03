@@ -99,3 +99,49 @@ func TestBandedRenderIsIndependentOfParallelism(t *testing.T) {
 		t.Fatalf("%d samples differ, by up to %d", diff, maxd)
 	}
 }
+
+// The prepared path takes the same picture and gives the pixels of the banded
+// replay to within one level (the banded replay shifts coordinates by its
+// first row, the prepared path does not), whatever the number of goroutines.
+func TestPreparedRenderMatchesBandedReplay(t *testing.T) {
+	doc, err := Parse(bandEMF(400))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := &renderer{base: Matrix{1, 0, 0, 1, 0, 0}, cfg: &renderConfig{}}
+	if _, ok := r.planPrepared(doc.cmds); !ok {
+		t.Fatal("the test picture should be drawn by the prepared path")
+	}
+	oldPar := oneimage.Parallelism()
+	defer oneimage.SetParallelism(oldPar)
+	var got [3]*oneimage.Pixmap
+	for i, mode := range []struct {
+		par      int
+		prepared bool
+	}{{1, true}, {8, true}, {4, false}} {
+		oneimage.SetParallelism(mode.par)
+		renderNoPrepared = !mode.prepared
+		pm, err := doc.Render(WithRenderSize(500, 380))
+		renderNoPrepared = false
+		if err != nil {
+			t.Fatal(err)
+		}
+		got[i] = pm
+	}
+	if !bytes.Equal(got[0].Pix8, got[1].Pix8) {
+		t.Fatal("the prepared render depends on the number of goroutines")
+	}
+	diff := 0
+	for i := range got[0].Pix8 {
+		d := int(got[0].Pix8[i]) - int(got[2].Pix8[i])
+		if d < -1 || d > 1 {
+			t.Fatalf("sample %d differs from the banded replay by %d", i, d)
+		}
+		if d != 0 {
+			diff++
+		}
+	}
+	if diff*200 > len(got[0].Pix8) {
+		t.Fatalf("%d of %d samples differ from the banded replay", diff, len(got[0].Pix8))
+	}
+}

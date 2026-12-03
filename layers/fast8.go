@@ -123,9 +123,14 @@ func (c *lctx) fast8Eligible() bool {
 // (tile-sized, 4 bytes a pixel). It reports false, with buf unusable, when a
 // layer turns out not to be 8-bit RGBA.
 func (c *lctx) computeTile8(tr image.Rectangle, buf []uint8) bool {
+	return c.computeTile8Rows(tr, buf, tr.Dx()*4)
+}
+
+// computeTile8Rows is computeTile8 into rows of stride bytes, so a tile can
+// be drawn straight into the output; buf starts at the tile's first pixel.
+func (c *lctx) computeTile8Rows(tr image.Rectangle, buf []uint8, stride int) bool {
 	sn := c.sn
 	c.rect, c.w, c.h = tr, tr.Dx(), tr.Dy()
-	buf = buf[:c.w*c.h*4]
 	var bg [4]uint8
 	for i := range bg {
 		v := sn.bg[i]
@@ -140,37 +145,48 @@ func (c *lctx) computeTile8(tr image.Rectangle, buf []uint8) bool {
 	if bg[3] == 0 {
 		bg = [4]uint8{}
 	}
-	if bg == [4]uint8{} {
-		clear(buf)
-	} else {
-		for i := 0; i < len(buf); i += 4 {
-			buf[i], buf[i+1], buf[i+2], buf[i+3] = bg[0], bg[1], bg[2], bg[3]
+	for y := 0; y < c.h; y++ {
+		row := buf[y*stride : y*stride+c.w*4]
+		if bg == [4]uint8{} {
+			clear(row)
+		} else {
+			for i := 0; i < len(row); i += 4 {
+				row[i], row[i+1], row[i+2], row[i+3] = bg[0], bg[1], bg[2], bg[3]
+			}
 		}
 	}
-	for _, n := range sn.nodes {
-		if !n.visible || n.opacity <= 0 || !c.reaches(n) {
-			continue
+	// rows draws the layers one at a time over rows y0 to y1 of the tile.
+	rows := func(y0, y1 int) bool {
+		for _, n := range sn.nodes {
+			if !n.visible || n.opacity <= 0 || !c.reaches(n) {
+				continue
+			}
+			op := n.eff()
+			if op <= 0 {
+				continue
+			}
+			pm := sn.doc.spill.pageIn(n.pix)
+			if pm.Pix8 == nil || pm.Format.Channels() != 4 {
+				return false
+			}
+			ov := tr.Intersect(image.Rect(n.x, n.y, n.x+n.w, n.y+n.h))
+			if ov.Empty() {
+				continue
+			}
+			cnt := ov.Dx()
+			for y := max(ov.Min.Y, tr.Min.Y+y0); y < min(ov.Max.Y, tr.Min.Y+y1); y++ {
+				src := pm.Pix8[(y-n.y)*pm.Stride+(ov.Min.X-n.x)*4:]
+				dst := buf[(y-tr.Min.Y)*stride+(ov.Min.X-tr.Min.X)*4:]
+				c.l8.row(dst[:cnt*4:cnt*4], src[:cnt*4:cnt*4], op)
+			}
 		}
-		op := n.eff()
-		if op <= 0 {
-			continue
-		}
-		pm := sn.doc.spill.pageIn(n.pix)
-		if pm.Pix8 == nil || pm.Format.Channels() != 4 {
-			return false
-		}
-		ov := tr.Intersect(image.Rect(n.x, n.y, n.x+n.w, n.y+n.h))
-		if ov.Empty() {
-			continue
-		}
-		cnt := ov.Dx()
-		for y := ov.Min.Y; y < ov.Max.Y; y++ {
-			src := pm.Pix8[(y-n.y)*pm.Stride+(ov.Min.X-n.x)*4:]
-			dst := buf[((y-tr.Min.Y)*c.w+(ov.Min.X-tr.Min.X))*4:]
-			c.l8.row(dst[:cnt*4:cnt*4], src[:cnt*4:cnt*4], op)
-		}
+		return true
 	}
-	return true
+	if ls, qao, ok := c.fusedPlan(tr, bg); ok {
+		c.fusedTile(tr, buf, stride, bg, ls, qao, func(y int) { rows(y, y+1) })
+		return true
+	}
+	return rows(0, c.h)
 }
 
 // row draws one row of source pixels over dst with normal source-over.
