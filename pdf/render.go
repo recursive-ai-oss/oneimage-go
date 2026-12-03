@@ -207,6 +207,7 @@ func (a Annotations) pdf() onepdf.AnnotationMode {
 
 // pixmap wraps the page's surface; the surface is not used again.
 func (d *pageDevice) pixmap() *oneimage.Pixmap {
+	d.flushShapes()
 	s := d.base
 	return &oneimage.Pixmap{Rect: image.Rect(0, 0, s.w, s.h), Format: oneimage.NRGBA8, Stride: 4 * s.w, Pix8: s.pix}
 }

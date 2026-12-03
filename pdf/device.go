@@ -106,6 +106,12 @@ type pageDevice struct {
 
 	g groupState
 
+	// jobs are the fills and strokes waiting to be painted (device_batch.go).
+	jobs      []shapeJob
+	jobPoints int
+	flushing  bool
+	workers   []*batchWorker
+
 	// textPaths caches glyph outlines converted to engine paths (device_text.go).
 	textPaths map[*device.Path]geom.Path
 }
@@ -257,6 +263,7 @@ func (d *pageDevice) forCoverage(fl *geom.Flat, rule raster.Rule, useClip bool, 
 	if d.err != nil || len(fl.Figs) == 0 {
 		return
 	}
+	d.flushShapes()
 	var c *clipMask
 	if useClip {
 		c = d.topClip()
@@ -304,35 +311,50 @@ func (d *pageDevice) forCoverageIn(fl *geom.Flat, rule raster.Rule, c *clipMask,
 		d.cov = make([]float32, need)
 	}
 	buf := d.cov[:need]
-	bw := box.Dx()
 	first, end := r.Bands()
 	for b := first; b < end; b++ {
-		y0, y1 := r.Rows(b, buf)
-		lo, hi := max(r.X0, box.Min.X), min(r.X1, box.Max.X)
-		if lo >= hi {
-			continue
-		}
-		for y := max(y0, box.Min.Y); y < min(y1, box.Max.Y); y++ {
-			row := buf[(y-y0)*nw+(lo-r.X0) : (y-y0)*nw+(hi-r.X0)]
-			if mask != nil {
-				m := mask[(y-box.Min.Y)*bw+(lo-box.Min.X):]
-				m = m[:len(row)]
-				for i, v := range m {
-					row[i] *= float32(v) * (1.0 / 255)
-				}
-			}
-			// The liveness bits are counted from the shape's own left edge, so
-			// they describe the row only when it starts there. A clip mask
-			// changes the coverage, so blocks of coverage 1 are no longer known.
-			if lo == r.X0 {
-				d.live = r.Live(y - y0)
-				if mask == nil {
-					d.full = r.Full(y - y0)
-				}
-			}
-			fn(y, lo, row)
+		coverageBand(r, b, box, mask, buf, func(y, x0 int, row []float32, live, full []uint64) {
+			d.live, d.full = live, full
+			fn(y, x0, row)
 			d.live, d.full = nil, nil
+		})
+	}
+}
+
+// coverageBand computes band b of r and hands fn every row of it inside box,
+// with the coverage multiplied by the clip mask (nil when the clip is a box).
+// buf holds r.BH rows of the shape's width. live and full are the liveness
+// bits of the row (see raster.Rasterizer.Live and Full), or nil when the row
+// does not start at the shape's left edge, where they would not line up, or,
+// for full, when a mask changed the coverage.
+func coverageBand(r *raster.Rasterizer, b int, box image.Rectangle, mask []uint8, buf []float32, fn func(y, x0 int, row []float32, live, full []uint64)) {
+	nw := r.X1 - r.X0
+	bw := box.Dx()
+	y0, y1 := r.Rows(b, buf)
+	lo, hi := max(r.X0, box.Min.X), min(r.X1, box.Max.X)
+	if lo >= hi {
+		return
+	}
+	for y := max(y0, box.Min.Y); y < min(y1, box.Max.Y); y++ {
+		row := buf[(y-y0)*nw+(lo-r.X0) : (y-y0)*nw+(hi-r.X0)]
+		if mask != nil {
+			m := mask[(y-box.Min.Y)*bw+(lo-box.Min.X):]
+			m = m[:len(row)]
+			for i, v := range m {
+				row[i] *= float32(v) * (1.0 / 255)
+			}
 		}
+		// The liveness bits are counted from the shape's own left edge, so
+		// they describe the row only when it starts there. A clip mask
+		// changes the coverage, so blocks of coverage 1 are no longer known.
+		var live, full []uint64
+		if lo == r.X0 {
+			live = r.Live(y - y0)
+			if mask == nil {
+				full = r.Full(y - y0)
+			}
+		}
+		fn(y, lo, row, live, full)
 	}
 }
 
@@ -376,14 +398,19 @@ func (d *pageDevice) compositeSimple(s *surface, y, x0 int, cov []float32, p *pa
 	o := ((y-s.oy)*s.w + x0 - s.ox) * 4
 	row := s.pix[o : o+n*4]
 	if p.src == nil {
-		if d.live != nil && s == d.surf {
-			shape.SolidLive(row, cov, d.live, d.full, &p.cs, p.alpha)
+		if s != d.surf {
+			shape.SolidRow(row, cov, &p.cs, p.alpha)
 			return
 		}
-		shape.SolidRow(row, cov, &p.cs, p.alpha)
+		compositeSolid(row, cov, p, d.live, d.full)
 		return
 	}
-	buf := d.rowBuf(4 * n)
+	compositeSource(row, cov, d.rowBuf(4*n), y, x0, p)
+}
+
+// compositeSource lays the colours p.src gives over row, with the coverage
+// cov; buf holds four floats a pixel.
+func compositeSource(row []uint8, cov, buf []float32, y, x0 int, p *paint) {
 	p.src.fillRow(y, x0, buf)
 	for i, c := range cov {
 		if c <= 0 {
@@ -392,6 +419,17 @@ func (d *pageDevice) compositeSimple(s *surface, y, x0 int, cov []float32, p *pa
 		cs := [4]float32{buf[4*i], buf[4*i+1], buf[4*i+2], 0}
 		shape.BlendPixel8(row[4*i:4*i+4:4*i+4], &cs, buf[4*i+3]*p.alpha, c)
 	}
+}
+
+// compositeSolid lays the solid colour of p over row, whose coverage is cov;
+// live and full, when set, are the liveness bits of the row (see
+// raster.Rasterizer.Live and Full).
+func compositeSolid(row []uint8, cov []float32, p *paint, live, full []uint64) {
+	if live != nil {
+		shape.SolidLive(row, cov, live, full, &p.cs, p.alpha)
+		return
+	}
+	shape.SolidRow(row, cov, &p.cs, p.alpha)
 }
 
 func (d *pageDevice) rowBuf(n int) []float32 {
@@ -419,6 +457,10 @@ func (d *pageDevice) FillPath(path *device.Path, rule device.FillRule, st *devic
 	if !ok {
 		return
 	}
+	if d.batchable(p) {
+		d.queueShape(shapeJob{g: g, m: d.matrix(st.CTM), rule: rasterRule(rule)}, p)
+		return
+	}
 	fl, err := shape.FillFlat(g, d.matrix(st.CTM), flatTolerance, d.w, d.h, &d.sc)
 	if err != nil {
 		return
@@ -443,6 +485,10 @@ func (d *pageDevice) StrokePath(path *device.Path, st *device.State) {
 	scale := m.MaxScale()
 	if !(scale > 0) || math.IsInf(scale, 0) {
 		return // the whole path collapses to a point
+	}
+	if d.batchable(p) {
+		d.queueShape(shapeJob{g: g, m: m, rule: raster.NonZero, stroke: true, style: strokeStyle(st, scale)}, p)
+		return
 	}
 	fl, err := shape.StrokeFlat(g, strokeStyle(st, scale), m, flatTolerance, d.w, d.h, 1, &d.sc)
 	if err != nil {

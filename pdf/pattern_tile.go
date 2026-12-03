@@ -147,6 +147,7 @@ func (d *pageDevice) renderTile(pat *device.Pattern, tw, th int, tint [3]float32
 			return nil
 		}
 	}
+	t.flushShapes()
 	pix := t.base.pix
 	if pat.PaintType == 2 {
 		r, g, b := colourByte(float64(tint[0])), colourByte(float64(tint[1])), colourByte(float64(tint[2]))

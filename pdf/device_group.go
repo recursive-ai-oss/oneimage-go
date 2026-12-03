@@ -166,6 +166,7 @@ func (d *pageDevice) cropClip(c clipMask, r image.Rectangle) clipMask {
 // BeginGroup opens a transparency group. st.FillAlpha, st.Blend and
 // st.SoftMask apply to the group when EndGroup composites it.
 func (d *pageDevice) BeginGroup(g *device.Group, st *device.State) {
+	d.flushShapes()
 	f := &groupFrame{counted: d.enter()}
 	if !f.counted || d.err != nil {
 		f.pass = true
@@ -223,6 +224,7 @@ func (d *pageDevice) beginGroup(f *groupFrame, rect image.Rectangle, isolated, k
 // EndGroup closes the group opened by the matching BeginGroup and composites
 // it onto what it was painted over.
 func (d *pageDevice) EndGroup() {
+	d.flushShapes()
 	n := len(d.g.frames)
 	if n == 0 {
 		return
@@ -449,6 +451,7 @@ func (d *pageDevice) maskPlane(sm *device.SoftMask) []uint8 {
 		}
 	}
 	plane := make([]uint8, size)
+	m.flushShapes()
 	pix := m.base.pix
 	for i := range plane {
 		q := pix[4*i : 4*i+4 : 4*i+4]

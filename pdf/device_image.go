@@ -8,6 +8,7 @@ import (
 	"recursiveai.org/go/onepdf/device"
 
 	"recursiveai.org/go/oneimage/internal/geom"
+	"recursiveai.org/go/oneimage/internal/par"
 	"recursiveai.org/go/oneimage/internal/raster"
 	"recursiveai.org/go/oneimage/internal/shape"
 )
@@ -17,6 +18,8 @@ import (
 type picture struct {
 	w, h int
 	pix  []uint8
+	// opaque is set when every sample is known to have alpha 255.
+	opaque bool
 }
 
 // pictureCache keeps finished pictures of one document while its pages are
@@ -179,11 +182,15 @@ func (d *pageDevice) DrawImage(img *device.Image, st *device.State) {
 		x, y := m.Apply(c[0], c[1])
 		quad.Pts = append(quad.Pts, x, y)
 	}
+	p := &paint{alpha: alpha, src: src, blend: st.Blend, mask: st.SoftMask}
+	if d.batchable(p) {
+		d.queueShape(shapeJob{g: quad, m: geom.Identity, rule: raster.NonZero}, p)
+		return
+	}
 	fl, err := shape.FillFlat(quad, geom.Identity, flatTolerance, d.w, d.h, &d.sc)
 	if err != nil {
 		return
 	}
-	p := &paint{alpha: alpha, src: src, blend: st.Blend, mask: st.SoftMask}
 	d.fillFlat(&fl, raster.NonZero, p)
 }
 
@@ -231,10 +238,13 @@ func (d *pageDevice) buildPicture(img *device.Image) *picture {
 func (d *pageDevice) pictureRows(img *device.Image, al *device.Plane, pw, ph, y0, y1 int) *picture {
 	w, h := img.Width, img.Height
 	nc := img.Space.NumComps()
+	if img.Space.Kind == device.RGB && pw == w && ph == h && (al == nil || (al.Width == w && al.Height == h)) {
+		return pictureFromRGB(img.Samples, al, w, y0, y1)
+	}
 	// The rows of the image these rows read.
 	sy0, sy1 := y0*h/ph, (y1-1)*h/ph
 	rgb := d.colours.samplesToRGB(img.Space, img.Samples[sy0*w*nc:(sy1+1)*w*nc], w, sy1-sy0+1)
-	pic := &picture{w: pw, h: y1 - y0, pix: make([]uint8, 4*pw*(y1-y0))}
+	pic := &picture{w: pw, h: y1 - y0, pix: make([]uint8, 4*pw*(y1-y0)), opaque: al == nil}
 	for y := y0; y < y1; y++ {
 		sy := y*h/ph - sy0
 		ay := 0
@@ -255,36 +265,81 @@ func (d *pageDevice) pictureRows(img *device.Image, al *device.Plane, pw, ph, y0
 	return pic
 }
 
+// pictureFromRGB makes rows y0 to y1 of the picture of RGB samples (and an
+// alpha plane of the same size, or none) of width w. The rows are independent,
+// so they are spread over goroutines.
+func pictureFromRGB(samples []byte, al *device.Plane, w, y0, y1 int) *picture {
+	rows := y1 - y0
+	pic := &picture{w: w, h: rows, pix: make([]uint8, 4*w*rows), opaque: al == nil}
+	par.Rows(0, rows, int64(rows)*int64(w)*4, func(lo, hi int) {
+		for y := lo; y < hi; y++ {
+			src := samples[3*w*(y0+y):][:3*w]
+			dst := pic.pix[4*w*y:][:4*w]
+			if al == nil {
+				for x := 0; x < w; x++ {
+					s, o := src[3*x:3*x+3:3*x+3], dst[4*x:4*x+4:4*x+4]
+					o[0], o[1], o[2], o[3] = s[0], s[1], s[2], 255
+				}
+				continue
+			}
+			a := al.Pix[(y0+y)*al.Width:][:w]
+			for x := 0; x < w; x++ {
+				s, o := src[3*x:3*x+3:3*x+3], dst[4*x:4*x+4:4*x+4]
+				o[0], o[1], o[2], o[3] = s[0], s[1], s[2], a[x]
+			}
+		}
+	})
+	return pic
+}
+
 // reducePicture averages blocks of kx by ky samples, weighting colours by
-// alpha so a transparent sample adds no colour.
+// alpha so a transparent sample adds no colour. Output rows are independent
+// and are spread over goroutines.
 func reducePicture(p *picture, kx, ky int) *picture {
 	ow, oh := (p.w+kx-1)/kx, (p.h+ky-1)/ky
-	out := &picture{w: ow, h: oh, pix: make([]uint8, 4*ow*oh)}
-	for oy := 0; oy < oh; oy++ {
-		y0, y1 := oy*ky, min((oy+1)*ky, p.h)
-		for ox := 0; ox < ow; ox++ {
-			x0, x1 := ox*kx, min((ox+1)*kx, p.w)
-			var sr, sg, sb, sa uint64
-			for y := y0; y < y1; y++ {
-				row := p.pix[4*(y*p.w+x0) : 4*(y*p.w+x1)]
-				for i := 0; i < len(row); i += 4 {
-					a := uint64(row[i+3])
-					sr += uint64(row[i]) * a
-					sg += uint64(row[i+1]) * a
-					sb += uint64(row[i+2]) * a
-					sa += a
+	out := &picture{w: ow, h: oh, pix: make([]uint8, 4*ow*oh), opaque: p.opaque}
+	par.Rows(0, oh, int64(p.w)*int64(p.h), func(lo, hi int) {
+		for oy := lo; oy < hi; oy++ {
+			y0, y1 := oy*ky, min((oy+1)*ky, p.h)
+			for ox := 0; ox < ow; ox++ {
+				x0, x1 := ox*kx, min((ox+1)*kx, p.w)
+				var sr, sg, sb, sa uint64
+				count := uint64((y1 - y0) * (x1 - x0))
+				o := 4 * (oy*ow + ox)
+				if p.opaque {
+					// Alpha is 255 everywhere: the same sums without the
+					// multiplications by it.
+					for y := y0; y < y1; y++ {
+						row := p.pix[4*(y*p.w+x0) : 4*(y*p.w+x1)]
+						for i := 0; i < len(row); i += 4 {
+							sr += uint64(row[i])
+							sg += uint64(row[i+1])
+							sb += uint64(row[i+2])
+						}
+					}
+					sa = 255 * count
+					sr, sg, sb = sr*255, sg*255, sb*255
+				} else {
+					for y := y0; y < y1; y++ {
+						row := p.pix[4*(y*p.w+x0) : 4*(y*p.w+x1)]
+						for i := 0; i < len(row); i += 4 {
+							a := uint64(row[i+3])
+							sr += uint64(row[i]) * a
+							sg += uint64(row[i+1]) * a
+							sb += uint64(row[i+2]) * a
+							sa += a
+						}
+					}
 				}
+				if sa > 0 {
+					out.pix[o] = uint8((sr + sa/2) / sa)
+					out.pix[o+1] = uint8((sg + sa/2) / sa)
+					out.pix[o+2] = uint8((sb + sa/2) / sa)
+				}
+				out.pix[o+3] = uint8((sa + count/2) / count)
 			}
-			count := uint64((y1 - y0) * (x1 - x0))
-			o := 4 * (oy*ow + ox)
-			if sa > 0 {
-				out.pix[o] = uint8((sr + sa/2) / sa)
-				out.pix[o+1] = uint8((sg + sa/2) / sa)
-				out.pix[o+2] = uint8((sb + sa/2) / sa)
-			}
-			out.pix[o+3] = uint8((sa + count/2) / count)
 		}
-	}
+	})
 	return out
 }
 

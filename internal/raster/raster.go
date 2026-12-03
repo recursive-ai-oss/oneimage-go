@@ -275,6 +275,10 @@ func (r *Rasterizer) Release() {
 	r.backing, r.bands = nil, nil
 }
 
+// Edges is the number of edges the rasteriser holds after clipping and band
+// splitting: a measure of the memory it keeps.
+func (r *Rasterizer) Edges() int { return len(r.backing) }
+
 // Empty reports whether the shape covers no pixel of the canvas.
 func (r *Rasterizer) Empty() bool { return r.X1 <= r.X0 || r.Y1 <= r.Y0 }
 

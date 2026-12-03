@@ -46,6 +46,7 @@ func squareRun(mode device.RenderMode) *device.GlyphRun {
 }
 
 func textPx(d *pageDevice, x, y int) [4]uint8 {
+	d.flushShapes()
 	o := (y*d.base.w + x) * 4
 	return [4]uint8{d.base.pix[o], d.base.pix[o+1], d.base.pix[o+2], d.base.pix[o+3]}
 }
