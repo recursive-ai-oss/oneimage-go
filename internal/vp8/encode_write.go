@@ -225,7 +225,16 @@ func (e *encoder) chooseFilter() (int, bool) {
 		wg.Wait()
 		return out
 	}
-	levels := []int{0, 6, 12, 18, 24, 32, 42, 52}
+	// The best level tracks the quantizer (about two fifths of its index on
+	// photographs), so the first round looks around that guess, with level 0
+	// as the safe answer for content the filter only hurts.
+	guess := e.q0 * 2 / 5
+	levels := []int{0}
+	for _, l := range []int{guess - 5, guess, guess + 5, guess + 12} {
+		if l = min(max(l, 1), 63); l > levels[len(levels)-1] {
+			levels = append(levels, l)
+		}
+	}
 	errs := round(levels)
 	best, bestErr := 0, errs[0]
 	for i := 1; i < len(levels); i++ {
