@@ -1,6 +1,7 @@
 package oneimage
 
 import (
+	"context"
 	"image"
 	"math"
 )
@@ -10,7 +11,8 @@ type filterOp struct {
 	name   string
 	params []Param
 	err    error
-	run    func(p *Pixmap) (*Pixmap, error)
+	run    func(ctx context.Context, p *Pixmap) (*Pixmap, error)
+	cfg    *opConfig // the options the op was built with, for Describe
 }
 
 func (o *filterOp) Name() string    { return o.name }
@@ -19,7 +21,7 @@ func (o *filterOp) Apply(img *Image) (*Image, error) {
 	if o.err != nil {
 		return nil, o.err
 	}
-	return opMapFrames(img, o.run)
+	return opMapFrames(img, func(p *Pixmap) (*Pixmap, error) { return o.run(imgCtx(img), p) })
 }
 
 func filterFail(name string, params []Param, err error) *filterOp {
@@ -54,7 +56,7 @@ func GaussianBlur(sigma float64, opts ...OpOption) Op {
 	if eerr != nil {
 		return filterFail("gaussian_blur", params, eerr)
 	}
-	return &filterOp{name: "gaussian_blur", params: params, run: func(p *Pixmap) (*Pixmap, error) {
+	return &filterOp{name: "gaussian_blur", params: params, cfg: c, run: func(ctx context.Context, p *Pixmap) (*Pixmap, error) {
 		if sigma == 0 && sy == 0 {
 			return p, nil
 		}
@@ -65,12 +67,12 @@ func GaussianBlur(sigma float64, opts ...OpOption) Op {
 		if sy > 0 {
 			ky = filtGaussKernel(sy)
 		}
-		return filterRun(par, p, lin, func(pl *filtPlane) (*filtPlane, error) { return filtSeparable(par, pl, kx, ky, e) })
+		return filterRun(ctx, par, p, lin, func(pl *filtPlane) (*filtPlane, error) { return filtSeparable(ctx, par, pl, kx, ky, e) })
 	}}
 }
 
-func filterRun(par int, p *Pixmap, lin bool, fn func(*filtPlane) (*filtPlane, error)) (*Pixmap, error) {
-	pl, back, err := filtLoad(par, p, lin)
+func filterRun(ctx context.Context, par int, p *Pixmap, lin bool, fn func(*filtPlane) (*filtPlane, error)) (*Pixmap, error) {
+	pl, back, err := filtLoad(ctx, par, p, lin)
 	if err != nil {
 		return nil, err
 	}
@@ -99,8 +101,8 @@ func BoxBlur(radius int, opts ...OpOption) Op {
 	for i := range k {
 		k[i] = 1 / float64(len(k))
 	}
-	return &filterOp{name: "box_blur", params: params, run: func(p *Pixmap) (*Pixmap, error) {
-		return filterRun(par, p, lin, func(pl *filtPlane) (*filtPlane, error) { return filtSeparable(par, pl, k, k, e) })
+	return &filterOp{name: "box_blur", params: params, cfg: c, run: func(ctx context.Context, p *Pixmap) (*Pixmap, error) {
+		return filterRun(ctx, par, p, lin, func(pl *filtPlane) (*filtPlane, error) { return filtSeparable(ctx, par, pl, k, k, e) })
 	}}
 }
 
@@ -121,20 +123,20 @@ func Sharpen(amount, radius, threshold float64, opts ...OpOption) Op {
 	if eerr != nil {
 		return filterFail("sharpen", params, eerr)
 	}
-	return &filterOp{name: "sharpen", params: params, run: func(p *Pixmap) (*Pixmap, error) {
-		return filterRun(par, p, lin, func(pl *filtPlane) (*filtPlane, error) {
+	return &filterOp{name: "sharpen", params: params, cfg: c, run: func(ctx context.Context, p *Pixmap) (*Pixmap, error) {
+		return filterRun(ctx, par, p, lin, func(pl *filtPlane) (*filtPlane, error) {
 			var k []float64
 			if radius > 0 {
 				k = filtGaussKernel(radius)
 			}
-			bl, err := filtSeparable(par, pl, k, k, e)
+			bl, err := filtSeparable(ctx, par, pl, k, k, e)
 			if err != nil {
 				return nil, err
 			}
 			nc, cc := pl.spec.nc, pl.spec.cc
 			out := newFiltPlane(pl.w, pl.h, pl.spec)
 			amt, thr := float32(amount), float32(threshold)
-			resizeParallel(pl.h, resizeWorkers(par, pl.h, int64(pl.w)*int64(pl.h)), func(lo, hi int) {
+			opRows(ctx, pl.h, resizeWorkers(par, pl.h, int64(pl.w)*int64(pl.h)), func(lo, hi int) {
 				for y := lo; y < hi; y++ {
 					s, b, d := pl.row(y), bl.row(y), out.row(y)
 					for i := 0; i < pl.w; i++ {
@@ -184,7 +186,7 @@ func GaussianSharpen(sigma float64, opts ...OpOption) Op {
 	if eerr != nil {
 		return filterFail("gaussian_sharpen", params, eerr)
 	}
-	return &filterOp{name: "gaussian_sharpen", params: params, run: func(p *Pixmap) (*Pixmap, error) {
+	return &filterOp{name: "gaussian_sharpen", params: params, cfg: c, run: func(ctx context.Context, p *Pixmap) (*Pixmap, error) {
 		if sigma == 0 {
 			return p, nil
 		}
@@ -193,15 +195,15 @@ func GaussianSharpen(sigma float64, opts ...OpOption) Op {
 			k[i] = -k[i]
 		}
 		k[len(k)/2] += 2
-		return filterRun(par, p, lin, func(pl *filtPlane) (*filtPlane, error) {
-			a, err := filtSeparable(par, pl, k, nil, e)
+		return filterRun(ctx, par, p, lin, func(pl *filtPlane) (*filtPlane, error) {
+			a, err := filtSeparable(ctx, par, pl, k, nil, e)
 			if err != nil {
 				return nil, err
 			}
 			for i, v := range a.pix {
 				a.pix[i] = resizeClamp01(v)
 			}
-			return filtSeparable(par, a, nil, k, e)
+			return filtSeparable(ctx, par, a, nil, k, e)
 		})
 	}}
 }
@@ -254,9 +256,9 @@ func Convolve(kernel [][]float64, divisor, offset float64, opts ...OpOption) Op 
 			kern[i][j] = v / div
 		}
 	}
-	return &filterOp{name: "convolve", params: params, run: func(p *Pixmap) (*Pixmap, error) {
-		return filterRun(par, p, lin, func(pl *filtPlane) (*filtPlane, error) {
-			out := filtCorrelate(par, pl, kern, e)
+	return &filterOp{name: "convolve", params: params, cfg: c, run: func(ctx context.Context, p *Pixmap) (*Pixmap, error) {
+		return filterRun(ctx, par, p, lin, func(pl *filtPlane) (*filtPlane, error) {
+			out := filtCorrelate(ctx, par, pl, kern, e)
 			if offset != 0 {
 				nc, cc := pl.spec.nc, pl.spec.cc
 				for i := 0; i < len(out.pix); i += nc {
@@ -288,14 +290,14 @@ func BokehBlur(radius, components int, gamma float64, opts ...OpOption) Op {
 	if eerr != nil {
 		return filterFail("bokeh_blur", params, eerr)
 	}
-	return &filterOp{name: "bokeh_blur", params: params, run: func(p *Pixmap) (*Pixmap, error) {
-		return filterRun(par, p, false, func(pl *filtPlane) (*filtPlane, error) { return filtBokeh(par, pl, radius, gamma, e), nil })
+	return &filterOp{name: "bokeh_blur", params: params, cfg: c, run: func(ctx context.Context, p *Pixmap) (*Pixmap, error) {
+		return filterRun(ctx, par, p, false, func(pl *filtPlane) (*filtPlane, error) { return filtBokeh(ctx, par, pl, radius, gamma, e), nil })
 	}}
 }
 
 // filtBokeh averages a disc with horizontal prefix sums: every row of the disc
 // is one chord.
-func filtBokeh(par int, pl *filtPlane, r int, gamma float64, e Edge) *filtPlane {
+func filtBokeh(ctx context.Context, par int, pl *filtPlane, r int, gamma float64, e Edge) *filtPlane {
 	nc := pl.spec.nc
 	w, h := pl.w, pl.h
 	cc := pl.spec.cc
@@ -310,7 +312,7 @@ func filtBokeh(par int, pl *filtPlane, r int, gamma float64, e Edge) *filtPlane 
 	// gamma-raised premultiplied values.
 	pw := w + 2*r
 	pre := make([][]float64, h)
-	resizeParallel(h, resizeWorkers(par, h, int64(w)*int64(h)*2), func(lo, hi int) {
+	opRows(ctx, h, resizeWorkers(par, h, int64(w)*int64(h)*2), func(lo, hi int) {
 		for y := lo; y < hi; y++ {
 			s := pl.row(y)
 			p := make([]float64, (pw+1)*nc)
@@ -332,7 +334,7 @@ func filtBokeh(par int, pl *filtPlane, r int, gamma float64, e Edge) *filtPlane 
 	})
 	dst := newFiltPlane(w, h, pl.spec)
 	inv := 1 / total
-	resizeParallel(h, resizeWorkers(par, h, int64(w)*int64(h)*int64(2*r+1)), func(lo, hi int) {
+	opRows(ctx, h, resizeWorkers(par, h, int64(w)*int64(h)*int64(2*r+1)), func(lo, hi int) {
 		acc := make([]float64, nc)
 		for y := lo; y < hi; y++ {
 			d := dst.row(y)
@@ -393,6 +395,7 @@ const (
 var edgeDetectorNames = []string{"sobel", "prewitt", "scharr", "roberts-cross", "kayyali", "laplacian3x3", "laplacian5x5",
 	"laplacian-of-gaussian", "kirsch", "robinson"}
 
+// String returns the name of the EdgeDetector, spelled as its text form and Parse function read it.
 func (d EdgeDetector) String() string { return opEnumName(edgeDetectorNames, int(d), "EdgeDetector") }
 
 // ParseEdgeDetector reads a detector name as String writes it.
@@ -465,11 +468,11 @@ func filterEdgeKernels(d EdgeDetector) (string, [][][]float64) {
 }
 
 // filterCorrelate1 correlates a single float64 plane with a kernel.
-func filterCorrelate1(par int, a []float64, w, h int, k [][]float64, e Edge) []float64 {
+func filterCorrelate1(ctx context.Context, par int, a []float64, w, h int, k [][]float64, e Edge) []float64 {
 	kh, kw := len(k), len(k[0])
 	cy, cx := kh/2, kw/2
 	out := make([]float64, w*h)
-	resizeParallel(h, resizeWorkers(par, h, int64(w)*int64(h)*int64(kh*kw)), func(lo, hi int) {
+	opRows(ctx, h, resizeWorkers(par, h, int64(w)*int64(h)*int64(kh*kw)), func(lo, hi int) {
 		for y := lo; y < hi; y++ {
 			for x := 0; x < w; x++ {
 				var s float64
@@ -494,11 +497,11 @@ func filterCorrelate1(par int, a []float64, w, h int, k [][]float64, e Edge) []f
 	return out
 }
 
-func filterEdgePlane(par int, a []float64, w, h int, d EdgeDetector, e Edge) []float64 {
+func filterEdgePlane(ctx context.Context, par int, a []float64, w, h int, d EdgeDetector, e Edge) []float64 {
 	kind, ks := filterEdgeKernels(d)
 	rs := make([][]float64, len(ks))
 	for i, k := range ks {
-		rs[i] = filterCorrelate1(par, a, w, h, k, e)
+		rs[i] = filterCorrelate1(ctx, par, a, w, h, k, e)
 	}
 	out := make([]float64, w*h)
 	for i := range out {
@@ -567,7 +570,7 @@ func DetectEdges(detector EdgeDetector, grayscale bool, opts ...OpOption) Op {
 	if eerr != nil {
 		return filterFail("detect_edges", params, eerr)
 	}
-	return &filterOp{name: "detect_edges", params: params, run: func(p *Pixmap) (*Pixmap, error) {
+	return &filterOp{name: "detect_edges", params: params, cfg: c, run: func(ctx context.Context, p *Pixmap) (*Pixmap, error) {
 		wk, restore, err := toneWorking(p)
 		if err != nil {
 			return nil, err
@@ -582,12 +585,12 @@ func DetectEdges(detector EdgeDetector, grayscale bool, opts ...OpOption) Op {
 				}
 				y[i] = v
 			}
-			r := filterEdgePlane(par, y, w, h, detector, e)
+			r := filterEdgePlane(ctx, par, y, w, h, detector, e)
 			out := filterFromPlanes(PixelFormat{Gray, wk.Format.Sample, AlphaNone}, w, h, [4][]float64{r, r, r, nil})
 			return out, nil
 		}
 		for ch := 0; ch < 3; ch++ {
-			planes[ch] = filterEdgePlane(par, planes[ch], w, h, detector, e)
+			planes[ch] = filterEdgePlane(ctx, par, planes[ch], w, h, detector, e)
 		}
 		return restore(filterFromPlanes(wk.Format, w, h, planes))
 	}}
@@ -609,7 +612,7 @@ func Sobel(scale float64, opts ...OpOption) Op {
 	}
 	gx := [][]float64{{-1, 0, 1}, {-2, 0, 2}, {-1, 0, 1}}
 	gy := filterTranspose(gx)
-	return &filterOp{name: "sobel", params: params, run: func(p *Pixmap) (*Pixmap, error) {
+	return &filterOp{name: "sobel", params: params, cfg: c, run: func(ctx context.Context, p *Pixmap) (*Pixmap, error) {
 		wk, _, err := toneWorking(p)
 		if err != nil {
 			return nil, err
@@ -619,10 +622,12 @@ func Sobel(scale float64, opts ...OpOption) Op {
 		for i := range y {
 			y[i] = toneLuma709(planes[0][i], planes[1][i], planes[2][i])
 		}
-		a, b := filterCorrelate1(par, y, w, h, gx, e), filterCorrelate1(par, y, w, h, gy, e)
+		a, b := filterCorrelate1(ctx, par, y, w, h, gx, e), filterCorrelate1(ctx, par, y, w, h, gy, e)
 		for i := range y {
 			y[i] = math.Min(1, scale*math.Sqrt(a[i]*a[i]+b[i]*b[i])/4)
 		}
 		return filterFromPlanes(PixelFormat{Gray, wk.Format.Sample, AlphaNone}, w, h, [4][]float64{y, y, y, nil}), nil
 	}}
 }
+
+func (o *filterOp) options() *opConfig { return o.cfg }

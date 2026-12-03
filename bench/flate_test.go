@@ -66,7 +66,7 @@ func benchDeflate(b *testing.B, data []byte) {
 		// large data: deterministic output, spread over GOMAXPROCS.
 		b.Run(fmt.Sprintf("level=%d/impl=oneimage-parallel", lvl), func(b *testing.B) {
 			var chk bytes.Buffer
-			pw := oflate.NewParallel(&chk, lvl, false)
+			pw := oflate.NewParallel(&chk, lvl, false, 0)
 			pw.Write(data)
 			pw.Close()
 			if back, err := io.ReadAll(flate.NewReader(&chk)); err != nil || !bytes.Equal(back, data) {
@@ -77,7 +77,7 @@ func benchDeflate(b *testing.B, data []byte) {
 			var buf bytes.Buffer
 			for b.Loop() {
 				buf.Reset()
-				pw := oflate.NewParallel(&buf, lvl, false)
+				pw := oflate.NewParallel(&buf, lvl, false, 0)
 				pw.Write(data)
 				pw.Close()
 			}

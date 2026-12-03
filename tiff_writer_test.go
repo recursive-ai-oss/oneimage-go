@@ -96,7 +96,7 @@ func TestTIFFWriterEqualsEncoder(t *testing.T) {
 				writeTIFFInBands(t, ms, pages, o, meta, band)
 				img := &Image{Frames: []Frame{{Image: pages[0]}, {Image: pages[1]}}, Metadata: meta}
 				var want bytes.Buffer
-				if err := (tiffEncoder{}).Encode(&want, img, o); err != nil {
+				if err := (tiffEncoder{}).Encode(&want, img, o, nil); err != nil {
 					t.Fatalf("%s: %v", name, err)
 				}
 				if !bytes.Equal(ms.b, want.Bytes()) {

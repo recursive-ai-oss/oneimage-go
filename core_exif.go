@@ -12,7 +12,8 @@ type GPS struct {
 	Latitude, Longitude float64
 	// Altitude is in metres above sea level, negative below; it is meaningful
 	// only when HasAltitude is set.
-	Altitude    float64
+	Altitude float64
+	// HasAltitude says Altitude is present in the Exif block.
 	HasAltitude bool
 }
 

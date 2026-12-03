@@ -124,7 +124,7 @@ func tiffFormatFields(o *tiffOut, f PixelFormat) {
 	}
 }
 
-func (tiffEncoder) Encode(w io.Writer, img *Image, opts any) error {
+func (tiffEncoder) Encode(w io.Writer, img *Image, opts any, _ *EncodeRequest) error {
 	var o TIFFOptions
 	switch v := opts.(type) {
 	case nil:

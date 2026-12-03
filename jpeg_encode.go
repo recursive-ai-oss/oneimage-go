@@ -159,7 +159,7 @@ type jpegEnc struct {
 	cur     *jpegEncComp
 }
 
-func (jpegEncoder) Encode(w io.Writer, img *Image, opts any) error {
+func (jpegEncoder) Encode(w io.Writer, img *Image, opts any, _ *EncodeRequest) error {
 	var o JPEGOptions
 	switch v := opts.(type) {
 	case nil:

@@ -55,14 +55,6 @@ func (p *Pixmap) CopyRegion(dst []byte, stride int, r image.Rectangle) error {
 	return nil
 }
 
-// SingleFrameEncoder is implemented by encoders that write one picture. For
-// them [Encode] passes only the first frame, with a loop count of zero.
-type SingleFrameEncoder interface {
-	Encoder
-	// SingleFrame reports whether the encoder takes only one frame.
-	SingleFrame() bool
-}
-
 // NewPixmapFromBytes builds a pixmap of the given size and format from packed
 // samples, the inverse of [Pixmap.CopyRegion]: rows start stride bytes apart
 // (stride 0 means tightly packed), samples are interleaved, 16-bit and float

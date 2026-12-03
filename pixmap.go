@@ -13,21 +13,38 @@ import (
 //
 // Exactly one of Pix8, Pix16 and PixF is non-nil, chosen by Format.Sample:
 // Pix8 for Uint8, Pix16 for Uint16 and Float16 (half-precision bits), PixF for
-// Float32. Stride is in samples, not bytes, and a row y starts at
+// Float32. Stride is in samples, not bytes (image.RGBA.Stride is in bytes;
+// [Pixmap.StrideBytes] gives the byte figure), and a row y starts at
 // (y-Rect.Min.Y)*Stride.
+//
+// The zero Pixmap is an empty image: reading it is safe and gives nothing.
 //
 // Reading a pixel through At returns a standard colour value: straight-alpha
 // formats give color.NRGBA/NRGBA64 (gray without alpha gives color.Gray and
 // Gray16), premultiplied ones give color.RGBA/RGBA64, 8-bit CMYK gives
 // color.CMYK. Float32 pixels are clamped to 16 bits.
 type Pixmap struct {
-	Rect   image.Rectangle
+	// Rect is the pixmap's bounds in pixels; Min need not be (0, 0).
+	Rect image.Rectangle
+	// Format is the sample type, colour model and alpha mode of the pixels.
 	Format PixelFormat
+	// Stride is the distance between vertically adjacent pixels in samples of
+	// the pixel slice in use, not in bytes: a row has Format.Channels() times
+	// Rect.Dx() samples, so Stride is at least that. See [Pixmap.StrideBytes].
 	Stride int
-	Pix8   []uint8
-	Pix16  []uint16
-	PixF   []float32
+	// Pix8 holds 8-bit samples (Format.Sample is Uint8); otherwise nil.
+	Pix8 []uint8
+	// Pix16 holds 16-bit samples, or half-float bits (Format.Sample is Uint16
+	// or Float16); otherwise nil.
+	Pix16 []uint16
+	// PixF holds float32 samples (Format.Sample is Float32); otherwise nil.
+	PixF []float32
 }
+
+// StrideBytes is the distance between vertically adjacent pixels in bytes,
+// the figure image.RGBA.Stride and the other standard types call Stride: the
+// sample stride times the size of one sample (1, 2 or 4 bytes).
+func (p *Pixmap) StrideBytes() int { return p.Stride * (p.Format.Sample.Bits() / 8) }
 
 // NewPixmap allocates a zeroed Pixmap. It panics when the format is invalid or
 // the rectangle is so large its size overflows int; decoders check the sizes

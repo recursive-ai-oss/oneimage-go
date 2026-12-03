@@ -20,9 +20,14 @@ type Histogram struct {
 // ChannelStats summarises one channel, in sample units (0..255 at 8 bits,
 // 0..65535 at 16).
 type ChannelStats struct {
-	Count        int
-	Min, Max     float64
-	Mean, StdDev float64 // StdDev is the population standard deviation
+	// Count is the number of samples counted.
+	Count int
+	// Min is the smallest sample.
+	Min float64
+	// Max is the largest sample.
+	Max float64
+	// Mean and StdDev are the average and the population standard deviation.
+	Mean, StdDev float64
 }
 
 // Statistics is the per-channel summary of an image.

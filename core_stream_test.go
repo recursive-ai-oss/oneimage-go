@@ -619,7 +619,7 @@ func TestJPEGWriterMatchesRestartEncode(t *testing.T) {
 		}
 		o := &JPEGOptions{Quality: 80, Subsampling: c.sub}
 		var buf bytes.Buffer
-		w, err := NewJPEGWriter(&buf, c.w, c.h, c.model, o, Metadata{})
+		w, err := NewJPEGWriter(&buf, c.w, c.h, c.f, o, Metadata{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -659,10 +659,10 @@ func TestJPEGWriterMatchesRestartEncode(t *testing.T) {
 		pixmapsEqual(t, FromImage(got), FromImage(want))
 	}
 	var buf bytes.Buffer
-	if _, err := NewJPEGWriter(&buf, 8, 8, RGB, &JPEGOptions{Progressive: true}, Metadata{}); err == nil {
+	if _, err := NewJPEGWriter(&buf, 8, 8, RGB8, &JPEGOptions{Progressive: true}, Metadata{}); err == nil {
 		t.Fatal("progressive accepted")
 	}
-	w, _ := NewJPEGWriter(&buf, 8, 8, RGB, nil, Metadata{})
+	w, _ := NewJPEGWriter(&buf, 8, 8, RGB8, nil, Metadata{})
 	if err := w.WriteRows(NewPixmap(image.Rect(0, 0, 9, 1), RGB8)); err == nil {
 		t.Fatal("wrong width accepted")
 	}
@@ -677,7 +677,7 @@ func TestJPEGWriterTallImage(t *testing.T) {
 	}
 	w, h := 2000, 12000
 	var buf bytes.Buffer
-	jw, err := NewJPEGWriter(&buf, w, h, RGB, &JPEGOptions{Quality: 70}, Metadata{})
+	jw, err := NewJPEGWriter(&buf, w, h, RGB8, &JPEGOptions{Quality: 70}, Metadata{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -721,11 +721,14 @@ func TestJPEGWriterMetadataWithMarkerBytes(t *testing.T) {
 	exif := append([]byte("II*\x00\x08\x00\x00\x00\x00\x00\x00\x00"), 0xFF, 0xDA, 0xFF, 0xD9, 0xFF, 0xC0)
 	src := streamTestPixmap(40, 150, RGB8, 61)
 	var buf bytes.Buffer
-	w, err := NewJPEGWriter(&buf, 40, 150, RGB, nil, Metadata{Exif: exif})
+	w, err := NewJPEGWriter(&buf, 40, 150, RGB8, nil, Metadata{Exif: exif})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := w.WriteBands(func(yield func(*Pixmap, error) bool) { yield(src, nil) }); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Close(); err != nil {
 		t.Fatal(err)
 	}
 	img, err := DecodeBytes(buf.Bytes())

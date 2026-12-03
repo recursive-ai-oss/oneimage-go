@@ -111,10 +111,7 @@ func thumbnailData(data []byte, width, height int, c *opConfig) (*Image, error) 
 		cp := *img
 		out = &cp
 	}
-	if !c.keepMeta {
-		out.Metadata.Exif, out.Metadata.XMP, out.Metadata.IPTC, out.Metadata.Text = nil, nil, nil, nil
-	}
-	return out, nil
+	return thumbnailStrip(out, img, c), nil
 }
 
 // thumbScale picks the largest of 8, 4 and 2 that still leaves the decoded

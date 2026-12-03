@@ -32,6 +32,8 @@ type PNGWriter struct {
 	bpp    int
 	rows   int // rows written
 	closed bool
+	// closeErr is what the first Close returned.
+	closeErr error
 }
 
 // NewPNGWriter starts a PNG of width x height pixels in the given pixel
@@ -150,9 +152,9 @@ func (p *PNGWriter) WriteRows(img image.Image) error {
 	return nil
 }
 
-// WriteBands writes every band of seq with [PNGWriter.WriteRows] and closes
-// the writer, so `w.WriteBands(src.Bands(0, image.Rectangle{}, 0))` copies a
-// frame. It stops at the first error, which is returned (a band error from
+// WriteBands writes every band of seq with [PNGWriter.WriteRows]; it does not
+// close the writer, so `w.WriteBands(src.Bands(0, image.Rectangle{}, 0))`
+// followed by [PNGWriter.Close] copies a frame. It stops at the first error, which is returned (a band error from
 // the sequence included).
 func (p *PNGWriter) WriteBands(seq iter.Seq2[*Pixmap, error]) error {
 	for b, err := range seq {
@@ -163,23 +165,26 @@ func (p *PNGWriter) WriteBands(seq iter.Seq2[*Pixmap, error]) error {
 			return err
 		}
 	}
-	return p.Close()
+	return nil
 }
 
 // Close finishes the image. Fewer rows than the declared height is an error
-// and leaves the output unfinished.
+// and leaves the output unfinished. It does not close the destination, and
+// calling it again returns the first call's result.
 func (p *PNGWriter) Close() error {
 	if p.closed {
-		return nil
+		return p.closeErr
 	}
 	p.closed = true
 	if p.rows != p.e.h {
-		return fmt.Errorf("%w: wrote %d of %d rows", ErrOperation, p.rows, p.e.h)
+		p.closeErr = fmt.Errorf("%w: wrote %d of %d rows", ErrOperation, p.rows, p.e.h)
+		return p.closeErr
 	}
 	if err := p.zw.Close(); err != nil && p.cw.err == nil {
 		p.cw.err = err
 	}
 	p.sink.flush()
 	p.cw.chunk("IEND")
-	return p.cw.err
+	p.closeErr = p.cw.err
+	return p.closeErr
 }

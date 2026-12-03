@@ -42,22 +42,22 @@ func (pngDecoder) Identify(data []byte, lim Limits) (Info, error) {
 		return Info{}, err
 	}
 	info := Info{
-		Format:   pngName,
-		Width:    f.hdr.w,
-		Height:   f.hdr.h,
-		Frames:   1,
-		BitDepth: 8,
-		HasAlpha: f.hdr.ct == 4 || f.hdr.ct == 6 || f.hasTRNS,
-		HasICC:   f.hasICC,
-		HasExif:  f.hasEXIF,
-		HasXMP:   f.hasXMP,
-		Metadata: f.meta,
+		Format:    pngName,
+		Width:     f.hdr.w,
+		Height:    f.hdr.h,
+		NumFrames: 1,
+		BitDepth:  8,
+		HasAlpha:  f.hdr.ct == 4 || f.hdr.ct == 6 || f.hasTRNS,
+		HasICC:    f.hasICC,
+		HasExif:   f.hasEXIF,
+		HasXMP:    f.hasXMP,
+		Metadata:  f.meta,
 	}
 	if f.hdr.depth == 16 {
 		info.BitDepth = 16
 	}
 	if f.hasACTL {
-		info.Frames = len(f.frames)
+		info.NumFrames = len(f.frames)
 		info.LoopCount = clampPlays(f.numPlay)
 		for _, fr := range f.frames {
 			info.FrameInfo = append(info.FrameInfo, FrameInfo{Width: f.hdr.w, Height: f.hdr.h, Delay: apngDelay(fr.ctl.delayNum, fr.ctl.delayDen)})

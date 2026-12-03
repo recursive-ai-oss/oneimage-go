@@ -258,7 +258,7 @@ func TestGIFIdentify(t *testing.T) {
 		t.Fatal(err)
 	}
 	gi := info.Details.(*oneimage.GIFInfo)
-	if info.Format != "gif" || info.Width != 10 || info.Height != 7 || info.Frames != 4 || info.LoopCount != 3 || gi.Version != "89a" || len(gi.Frames) != 4 {
+	if info.Format != "gif" || info.Width != 10 || info.Height != 7 || info.NumFrames != 4 || info.LoopCount != 3 || gi.Version != "89a" || len(gi.Frames) != 4 {
 		t.Fatalf("%+v %+v", info, gi)
 	}
 }

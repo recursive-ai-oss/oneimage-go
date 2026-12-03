@@ -87,7 +87,7 @@ func (d decoder) Identify(data []byte, lim oneimage.Limits) (oneimage.Info, erro
 	if err != nil {
 		return oneimage.Info{}, err
 	}
-	return oneimage.Info{Format: formatName, Width: w, Height: h, Frames: 1, BitDepth: 8, HasAlpha: true}, nil
+	return oneimage.Info{Format: formatName, Width: w, Height: h, NumFrames: 1, BitDepth: 8, HasAlpha: true}, nil
 }
 
 func (d decoder) Decode(data []byte, req *oneimage.DecodeRequest) (*oneimage.Image, error) {

@@ -32,10 +32,9 @@ func ExampleFile_Save() {
 		fmt.Println(err)
 		return
 	}
-	f.Document().Walk(func(l layers.Layer, depth int) bool {
+	for l := range f.Document().All() {
 		fmt.Printf("%s %.2f %v\n", l.Name(), l.Opacity(), l.Bounds())
-		return true
-	})
+	}
 	// Output:
 	// background 1.00 (0,0)-(6,4)
 	// ink 0.50 (1,1)-(3,3)

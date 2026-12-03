@@ -108,7 +108,7 @@ func bmpHeader(width, height, bpp int, icc []byte, topDown bool) (b []byte, stri
 	return b, stride, total, nil
 }
 
-func (bmpEncoder) Encode(w io.Writer, img *Image, opts any) error {
+func (bmpEncoder) Encode(w io.Writer, img *Image, opts any, _ *EncodeRequest) error {
 	var o BMPOptions
 	switch v := opts.(type) {
 	case nil:

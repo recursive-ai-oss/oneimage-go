@@ -17,6 +17,7 @@ func init() {
 		Sniff:      func(head []byte) bool { return bytes.HasPrefix(head, []byte("BM")) },
 		Decoder:    bmpDecoder{},
 		Encoder:    bmpEncoder{},
+		NewOptions: func() any { return new(BMPOptions) },
 	})
 }
 
@@ -240,7 +241,7 @@ func (bmpDecoder) Identify(data []byte, lim Limits) (Info, error) {
 		return Info{}, err
 	}
 	return Info{
-		Format: bmpName, Width: d.w, Height: d.h, Frames: 1, BitDepth: 8,
+		Format: bmpName, Width: d.w, Height: d.h, NumFrames: 1, BitDepth: 8,
 		HasAlpha: d.hasAlpha, HasICC: len(d.icc) > 0, Details: d.info(),
 		Metadata: Metadata{ICC: append([]byte(nil), d.icc...)},
 	}, nil

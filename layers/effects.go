@@ -740,8 +740,8 @@ func (c *lctx) patternPaint(n *rnode, f *PatternFill, cov []float32) []float32 {
 			ix := int(math.Mod(math.Mod(u, float64(p.Width))+float64(p.Width), float64(p.Width)))
 			iy := int(math.Mod(math.Mod(v, float64(p.Height))+float64(p.Height), float64(p.Height)))
 			o := (iy*p.Width + ix) * 4
-			px[4*i], px[4*i+1], px[4*i+2] = float32(p.RGBA[o])/255, float32(p.RGBA[o+1])/255, float32(p.RGBA[o+2])/255
-			px[4*i+3] = c.q(cov[i] * float32(p.RGBA[o+3]) / 255)
+			px[4*i], px[4*i+1], px[4*i+2] = float32(p.NRGBA[o])/255, float32(p.NRGBA[o+1])/255, float32(p.NRGBA[o+2])/255
+			px[4*i+3] = c.q(cov[i] * float32(p.NRGBA[o+3]) / 255)
 		}
 	}
 	return px

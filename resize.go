@@ -41,8 +41,12 @@ func Resize(width, height int, opts ...OpOption) Op {
 }
 
 // ThumbnailOp is [Resize] with upscaling off unless [WithUpscale](true)
-// follows: the result never exceeds the source size. Its name in
-// descriptors is "thumbnail".
+// follows: the result never exceeds the source size. It is the one rule
+// behind [Thumbnail], [ThumbnailImage] and [Source.Thumbnail]: the image is
+// turned upright by its Exif orientation first, and the result carries the ICC
+// profile but not the Exif, XMP, IPTC or text blocks, which can hold a
+// location; [WithKeepMetadata](true) keeps them. Its name in descriptors is
+// "thumbnail". Options read: those of [Resize] and [WithKeepMetadata].
 func ThumbnailOp(width, height int, opts ...OpOption) Op {
 	all := append([]OpOption{WithUpscale(false)}, opts...)
 	return &resizeOp{name: "thumbnail", w: width, h: height, cfg: newOpConfig(all)}
@@ -71,6 +75,41 @@ func (o *resizeOp) Params() []Param {
 }
 
 func (o *resizeOp) Apply(img *Image) (*Image, error) {
+	if o.name != "thumbnail" {
+		return o.apply(img)
+	}
+	// A thumbnail is the privacy-safe form of a resize: turned upright first
+	// (the box is the upright size), then stripped of Exif, XMP, IPTC and
+	// text, which can carry a location; the ICC profile stays.
+	if img == nil || len(img.Frames) == 0 {
+		return nil, fmt.Errorf("%w: image without frames", ErrOperation)
+	}
+	up, err := AutoOrient().Apply(img)
+	if err != nil {
+		return nil, err
+	}
+	out, err := o.apply(up)
+	if err != nil {
+		return nil, err
+	}
+	return thumbnailStrip(out, img, o.cfg), nil
+}
+
+// thumbnailStrip drops the private metadata from a thumbnail result unless
+// the call keeps it. out is copied first when it is the input itself.
+func thumbnailStrip(out, in *Image, c *opConfig) *Image {
+	if c.keepMeta {
+		return out
+	}
+	if out == in {
+		cp := *out
+		out = &cp
+	}
+	out.Metadata.Exif, out.Metadata.XMP, out.Metadata.IPTC, out.Metadata.Text = nil, nil, nil, nil
+	return out
+}
+
+func (o *resizeOp) apply(img *Image) (*Image, error) {
 	c := o.cfg
 	if o.resizeIntoSet {
 		if o.w <= 0 || o.h <= 0 || o.canvasW <= 0 || o.canvasH <= 0 {
@@ -341,3 +380,5 @@ func resizeBestWindow(n, win int, centre float64, sum func(int) float64) int {
 	}
 	return best
 }
+
+func (o *resizeOp) options() *opConfig { return o.cfg }

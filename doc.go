@@ -8,9 +8,14 @@
 //
 // The happy path is a few functions on io.Reader and io.Writer:
 //
-//	img, err := oneimage.Decode(r)               // any registered format
+//	img, err := oneimage.Decode(r)               // any registered format, upright
 //	info, err := oneimage.Identify(r)            // size and metadata, no pixels
 //	err = oneimage.EncodePNG(w, img, nil)        // PNG, APNG for several frames
+//	th, err := oneimage.Thumbnail(r, 200, 200)   // decode small, scale, strip private metadata
+//	err = oneimage.Convert(w, "webp", r, oneimage.ThumbnailOp(200, 200))
+//
+// A blank import of oneimage/stdreg makes the standard library's image.Decode
+// read every format this package does.
 //
 // The low layer is the registry: a [Format] bundles a name, a signature test, a
 // [Decoder] and an [Encoder]. Decoders take the whole file as []byte plus a
@@ -37,9 +42,10 @@
 //
 // [Open] reads only the header facts of an image and decodes pixels when they
 // are first asked for, frame by frame ([Source.Frame]), or a rectangle at a time
-// ([Source.Region]). It applies the Exif orientation by default (see
-// [WithAutoOrient]; [Decode] returns pixels as stored), [WithValidate] decodes
-// everything up front, and a [Registry] restricts a call to chosen formats.
+// ([Source.Region]). [Decode], [Open] and [Thumbnail] all turn the pixels
+// upright by the Exif orientation (and set it to 1); [WithAutoOrient](false)
+// keeps the stored pixels. [WithValidate] decodes everything up front, and a
+// [Registry] restricts a call to chosen formats.
 //
 // # Pixels
 //
@@ -79,7 +85,8 @@
 // [Apply] runs a chain, [Describe] lists its graph, and an operation whose
 // parameters change nothing returns its input itself. [Thumbnail] is the happy
 // path: decode (at reduced size where the format allows), turn upright, scale,
-// keep only the colour profile.
+// keep only the colour profile; [ThumbnailOp] carries the same rule into a
+// chain, and [Convert] runs decode, ops and encode in one call.
 //
 // Resampling is separable float32 on premultiplied alpha, in linear light unless
 // [WithLinear](false), with pixel-centre mapping and replicated edges; results
@@ -98,6 +105,32 @@
 // smaller ones and all float data use the exact arithmetic. CMYK and Lab
 // pixmaps convert to other pixel formats ([Pixmap.Convert]) through the default
 // profiles.
+//
+// # Options
+//
+// Four idioms are used, each where it fits. A format with many independent
+// settings takes a struct whose zero value is the default ([PNGOptions],
+// [JPEGOptions], [WebPOptions]); a field whose zero would be a real value
+// says so in its first sentence (a sentinel such as [PNGNoCompression]).
+// Calls that vary per use take functional options: [DecodeOption],
+// [EncodeOption], [OpOption] and [ColorOption] are sealed interfaces, so
+// [WithLimits] and [WithParallelism] are one function each, accepted by all of
+// them, while an option an operation does not read is ignored ([Describe]
+// reports it). Things built up in steps use a builder ([PathBuilder],
+// [MatrixBuilder]). Entities that change over time have setters
+// ([layers.Document] layers). The same names mean the same everywhere:
+// WithLimits bounds a call's resources, WithParallelism its goroutines (both
+// default to the settings of the registry or [SetParallelism]), and
+// Limits fields follow one rule, zero for the default and negative for off.
+//
+// # Streaming writers
+//
+// [NewPNGWriter], [NewJPEGWriter], [NewTIFFWriter] and [NewBMPWriter] take the
+// destination, the size and a [PixelFormat], then rows or bands in order.
+// WriteBands does not close the writer; Close finishes the file, can be called
+// again (it returns its first result) and never closes the destination. None of
+// them is safe for concurrent use. The TIFF writer needs an io.WriteSeeker
+// because the format puts the first directory's offset in the header.
 //
 // # Errors and limits
 //

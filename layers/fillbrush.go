@@ -10,6 +10,7 @@ import (
 // layers. Fill.AlignWithLayer is not consulted; Box is the area the gradient
 // spans.
 type GradientFillBrush struct {
+	// Fill is the gradient to lay out.
 	Fill GradientFill
 	// Box is the rectangle the gradient is laid out on, in document pixels.
 	Box image.Rectangle
@@ -55,6 +56,7 @@ func (b *GradientFillBrush) FillRow(x, y int, rgba []float32) {
 
 // PatternFillBrush is a [Brush] that tiles a [PatternFill] from Origin.
 type PatternFillBrush struct {
+	// Fill is the pattern to tile.
 	Fill PatternFill
 	// Origin is where the pattern's top-left pixel sits when LinkWithLayer is
 	// set; otherwise the document origin is used.
@@ -69,7 +71,7 @@ func (b *PatternFillBrush) FillRow(x, y int, rgba []float32) {
 	if f.LinkWithLayer {
 		ox, oy = float64(b.Origin.X), float64(b.Origin.Y)
 	}
-	if p.Width <= 0 || p.Height <= 0 || len(p.RGBA) < p.Width*p.Height*4 {
+	if p.Width <= 0 || p.Height <= 0 || len(p.NRGBA) < p.Width*p.Height*4 {
 		for i := range rgba {
 			rgba[i] = 0
 		}
@@ -81,6 +83,6 @@ func (b *PatternFillBrush) FillRow(x, y int, rgba []float32) {
 		ix := int(math.Mod(math.Mod(u, float64(p.Width))+float64(p.Width), float64(p.Width)))
 		iy := int(math.Mod(math.Mod(v, float64(p.Height))+float64(p.Height), float64(p.Height)))
 		o := (iy*p.Width + ix) * 4
-		rgba[i], rgba[i+1], rgba[i+2], rgba[i+3] = float32(p.RGBA[o])/255, float32(p.RGBA[o+1])/255, float32(p.RGBA[o+2])/255, float32(p.RGBA[o+3])/255
+		rgba[i], rgba[i+1], rgba[i+2], rgba[i+3] = float32(p.NRGBA[o])/255, float32(p.NRGBA[o+1])/255, float32(p.NRGBA[o+2])/255, float32(p.NRGBA[o+3])/255
 	}
 }

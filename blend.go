@@ -43,6 +43,7 @@ var blendNames = []string{"normal", "multiply", "screen", "overlay", "darken", "
 	"hard-light", "soft-light", "difference", "exclusion", "add", "linear-dodge", "subtract", "linear-burn", "vivid-light",
 	"linear-light", "pin-light", "hard-mix", "divide", "hue", "saturation", "color", "luminosity"}
 
+// String returns the name of the BlendMode, spelled as its text form and Parse function read it.
 func (m BlendMode) String() string { return opEnumName(blendNames, int(m), "BlendMode") }
 
 // ParseBlendMode reads a blend mode name as String writes it.
@@ -75,6 +76,7 @@ const (
 var compNames = []string{"src-over", "dest-over", "clear", "src", "dest", "src-in", "dest-in", "src-out", "dest-out",
 	"src-atop", "dest-atop", "xor", "plus"}
 
+// String returns the name of the AlphaComposition, spelled as its text form and Parse function read it.
 func (a AlphaComposition) String() string { return opEnumName(compNames, int(a), "AlphaComposition") }
 
 // ParseAlphaComposition reads an operator name as String writes it.

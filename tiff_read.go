@@ -87,7 +87,7 @@ func (tiffDecoder) Identify(data []byte, lim Limits) (Info, error) {
 	}
 	p := pages[0]
 	info := Info{
-		Format: tiffName, Width: p.Width, Height: p.Height, Frames: len(pages),
+		Format: tiffName, Width: p.Width, Height: p.Height, NumFrames: len(pages),
 		BitDepth: p.fmt.BitDepth(), HasAlpha: p.fmt.HasAlpha(), Details: tiffInfoOf(f, pages),
 	}
 	for _, pg := range pages {

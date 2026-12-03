@@ -1,6 +1,7 @@
 package oneimage
 
 import (
+	"context"
 	"fmt"
 	"image"
 	"math"
@@ -41,6 +42,7 @@ const (
 
 var taperSideNames = [...]string{"top", "bottom", "left", "right"}
 
+// String returns the name of the TaperSide, spelled as its text form and Parse function read it.
 func (s TaperSide) String() string {
 	if int(s) < len(taperSideNames) {
 		return taperSideNames[s]
@@ -61,6 +63,7 @@ const (
 
 var taperCornerNames = [...]string{"both", "left-or-top", "right-or-bottom"}
 
+// String returns the name of the TaperCorner, spelled as its text form and Parse function read it.
 func (c TaperCorner) String() string {
 	if int(c) < len(taperCornerNames) {
 		return taperCornerNames[c]
@@ -514,6 +517,7 @@ func (o *transformOp) Params() []Param {
 }
 
 func (o *transformOp) Apply(img *Image) (*Image, error) {
+	ctx := imgCtx(img)
 	c := o.cfg
 	w, h := img.Width(), img.Height()
 	if w <= 0 || h <= 0 {
@@ -600,7 +604,7 @@ func (o *transformOp) Apply(img *Image) (*Image, error) {
 		return nil, err
 	}
 	return opMapFrames(img, func(p *Pixmap) (*Pixmap, error) {
-		return geomSample(p, inv, ow, oh, ox, oy, c)
+		return geomSample(ctx, p, inv, ow, oh, ox, oy, c)
 	})
 }
 
@@ -608,7 +612,7 @@ func (o *transformOp) Apply(img *Image) (*Image, error) {
 // at (ox+i+0.5, oy+j+0.5) in destination space; the inverse map takes it
 // back into the source, where a separable kernel reconstructs the value
 // between the pixel centres.
-func geomSample(p *Pixmap, inv Matrix, ow, oh int, ox, oy float64, c *opConfig) (*Pixmap, error) {
+func geomSample(ctx context.Context, p *Pixmap, inv Matrix, ow, oh int, ox, oy float64, c *opConfig) (*Pixmap, error) {
 	src, converted, err := resizeStraight(p)
 	if err != nil {
 		return nil, err
@@ -623,7 +627,7 @@ func geomSample(p *Pixmap, inv Matrix, ow, oh int, ox, oy float64, c *opConfig) 
 	bgw := make([]float32, nc)
 	resizeUnpackRow(px, 0, s, bgw)
 	wk := make([]float32, sw*sh*nc)
-	resizeParallel(sh, resizeWorkers(c.par, sh, int64(sw)*int64(sh)), func(lo, hi int) {
+	opRows(ctx, sh, resizeWorkers(c.par, sh, int64(sw)*int64(sh)), func(lo, hi int) {
 		for y := lo; y < hi; y++ {
 			resizeUnpackRow(src, src.Rect.Min.Y+y, s, wk[y*sw*nc:(y+1)*sw*nc])
 		}
@@ -661,7 +665,7 @@ func geomSample(p *Pixmap, inv Matrix, ow, oh int, ox, oy float64, c *opConfig) 
 	}
 	edge := c.edge
 	out := NewPixmap(image.Rect(0, 0, ow, oh), src.Format)
-	resizeParallel(oh, resizeWorkers(c.par, oh, int64(ow)*int64(oh)*int64(taps*taps+1)), func(lo, hi int) {
+	opRows(ctx, oh, resizeWorkers(c.par, oh, int64(ow)*int64(oh)*int64(taps*taps+1)), func(lo, hi int) {
 		row := make([]float32, ow*nc)
 		wx := make([]float32, taps)
 		wy := make([]float32, taps)
@@ -757,3 +761,5 @@ func geomSample(p *Pixmap, inv Matrix, ow, oh int, ox, oy float64, c *opConfig) 
 	}
 	return out, nil
 }
+
+func (o *transformOp) options() *opConfig { return o.cfg }

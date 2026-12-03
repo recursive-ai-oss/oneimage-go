@@ -342,11 +342,11 @@ func TestRegistryOrderAndLookup(t *testing.T) {
 	png, _ := LookupFormat("PNG")
 	all := Format{Name: "all", Sniff: func([]byte) bool { return true }}
 	sig, _ := EncodeBytes(NewPixmap(image.Rect(0, 0, 1, 1), NRGBA8), "png", nil)
-	r := NewRegistry(all, png)
+	r := testRegistry(all, png)
 	if f, ok := r.Detect(sig); !ok || f.Name != "all" {
 		t.Errorf("earlier registration should win: %v %v", f.Name, ok)
 	}
-	r = NewRegistry(png, all)
+	r = testRegistry(png, all)
 	if f, _ := r.Detect(sig); f.Name != "png" {
 		t.Errorf("got %v", f.Name)
 	}
@@ -359,7 +359,7 @@ func TestRegistryOrderAndLookup(t *testing.T) {
 	if err := r.Add(Format{Name: "x"}); !errors.Is(err, ErrOperation) {
 		t.Errorf("no sniff: %v", err)
 	}
-	if _, ok := NewRegistry().Detect(sig); ok {
+	if _, ok := testRegistry().Detect(sig); ok {
 		t.Error("an empty registry detects nothing")
 	}
 	for in, want := range map[string]string{"png": "png", ".PNG": "png", "dir/a.b/photo.JPG": "jpeg", "x.webp": "webp", "scan.jpeg": "jpeg"} {
@@ -376,7 +376,7 @@ func TestRegistryOrderAndLookup(t *testing.T) {
 
 func TestRegistryLimits(t *testing.T) {
 	data, _ := EncodeBytes(NewPixmap(image.Rect(0, 0, 20, 2), NRGBA8), "png", nil)
-	reg := NewRegistry()
+	reg := testRegistry()
 	png, _ := LookupFormat("png")
 	reg.Add(png)
 	reg.SetLimits(Limits{MaxDimension: 10})
@@ -412,12 +412,18 @@ func pngWithOrientation(t *testing.T, w, h, o int) []byte {
 
 func TestOpenAppliesOrientation(t *testing.T) {
 	data := pngWithOrientation(t, 5, 3, 6)
-	stored, err := DecodeBytes(data)
+	stored, err := DecodeBytes(data, WithAutoOrient(false))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if stored.Width() != 5 || stored.Metadata.Orientation != 6 {
-		t.Fatalf("Decode keeps the stored pixels: %dx%d orientation %d", stored.Width(), stored.Height(), stored.Metadata.Orientation)
+		t.Fatalf("WithAutoOrient(false) keeps the stored pixels: %dx%d orientation %d", stored.Width(), stored.Height(), stored.Metadata.Orientation)
+	}
+	if def, err := DecodeBytes(data); err != nil || def.Width() != 3 || def.Metadata.Orientation != 1 {
+		t.Fatalf("Decode is upright by default: %v %v", def, err)
+	}
+	if reg, err := DecodeBytes(data, WithRegion(image.Rect(0, 0, 2, 2))); err != nil || reg.Width() != 2 || reg.Metadata.Orientation != 6 {
+		t.Fatalf("a region decode stays in the stored frame: %v %v", reg.Metadata.Orientation, err)
 	}
 	s, err := Open(data)
 	if err != nil {
@@ -634,21 +640,17 @@ type plugEncoder struct {
 	lim     Limits
 }
 
-func (e *plugEncoder) PixelFormats() []PixelFormat { return e.formats }
-func (e *plugEncoder) SingleFrame() bool           { return e.single }
-func (e *plugEncoder) Encode(w io.Writer, img *Image, opts any) error {
-	e.got = img
-	return nil
+func (e *plugEncoder) EncoderInfo() EncoderInfo {
+	return EncoderInfo{SingleFrame: e.single, PixelFormats: e.formats}
 }
-func (e *plugEncoder) EncodeLimited(w io.Writer, img *Image, opts any, req *EncodeRequest) error {
-	lim := req.Limits
-	e.got, e.lim = img, lim
+func (e *plugEncoder) Encode(w io.Writer, img *Image, opts any, req *EncodeRequest) error {
+	e.got, e.lim = img, req.Limits
 	return nil
 }
 
 func TestPluginEncoderNegotiation(t *testing.T) {
 	enc := &plugEncoder{formats: []PixelFormat{NRGBA16, NRGBA8}, single: true}
-	reg := NewRegistry(Format{Name: "plug", Sniff: func([]byte) bool { return false }, Encoder: enc})
+	reg := testRegistry(Format{Name: "plug", Sniff: func([]byte) bool { return false }, Encoder: enc})
 	a := NewPixmap(image.Rect(0, 0, 2, 2), NRGBA8)
 	b := NewPixmap(image.Rect(0, 0, 2, 2), NRGBA8)
 	img := &Image{Frames: []Frame{{Image: a}, {Image: b}}, LoopCount: 3}
