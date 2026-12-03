@@ -3,7 +3,9 @@ package text
 import (
 	"fmt"
 	"math"
+	"slices"
 	"sort"
+	"sync"
 	"unicode/utf8"
 
 	"recursiveai.org/go/onefont"
@@ -91,7 +93,36 @@ type layout struct {
 	vertical       bool
 	styles         map[styleKey]*style
 	paras          []paraInfo
+	sc             *textScratch
+	lastKey        styleKey // the style looked up last: text rarely changes style
+	lastStyle      *style
+	visAll         []int // backing array of the lines' visual orders
+	reuse          bool  // the caller drops the layout after measuring: cells come from the scratch
+	ident          []int // 0..n-1: every line's cell list is a window of it
 }
+
+// textScratch holds the buffers one layout needs while it is built. They are
+// pooled: laying out again allocates only where the text outgrew them.
+type textScratch struct {
+	shaper onefont.Shaper
+	run    onefont.Run
+	seg    onefont.Segmenter
+	gb     []int
+	starts []int
+	runes  []rune
+	levels []onefont.BidiLevel
+	groups []shapeGroup
+	opp    []bool
+	lbs    []onefont.LineBreak
+	vis    []int
+	cells  []cell
+	slab   []placedGlyph
+	ident  []int
+}
+
+var textScratchPool = sync.Pool{New: func() any { return new(textScratch) }}
+
+type shapeGroup struct{ g0, g1, cluster int }
 
 type styleKey struct {
 	run  int
@@ -155,7 +186,11 @@ func (o *Options) validate(text string) error {
 
 func (l *layout) styleFor(run int, fc *face, base *Font) *style {
 	k := styleKey{run, fc}
+	if l.lastStyle != nil && l.lastKey == k {
+		return l.lastStyle
+	}
 	if s, ok := l.styles[k]; ok {
+		l.lastKey, l.lastStyle = k, s
 		return s
 	}
 	o := l.o
@@ -184,6 +219,7 @@ func (l *layout) styleFor(run int, fc *face, base *Font) *style {
 	natural := float64(m.LineHeight) * sy
 	st.asc = float64(m.Ascender)*sy - (natural-pitch)/2
 	l.styles[k] = st
+	l.lastKey, l.lastStyle = k, st
 	return st
 }
 
@@ -207,21 +243,48 @@ func isLineBreakRune(r rune) bool {
 }
 
 func newLayout(text string, o *Options) (*layout, error) {
+	return newLayoutScratch(text, o, false)
+}
+
+// newLayoutScratch builds the layout. With reuse set the caller reads the
+// result and calls release; the layout's own arrays then come from the pool.
+func newLayoutScratch(text string, o *Options, reuse bool) (*layout, error) {
 	if err := o.validate(text); err != nil {
 		return nil, err
 	}
-	l := &layout{text: text, o: o, dpi: o.dpiValue(), styles: map[styleKey]*style{}, vertical: o.LayoutMode.vertical()}
-	if err := l.build(); err != nil {
+	l := &layout{text: text, o: o, dpi: o.dpiValue(), styles: map[styleKey]*style{}, vertical: o.LayoutMode.vertical(), reuse: reuse}
+	l.sc = textScratchPool.Get().(*textScratch)
+	err := l.build()
+	if err == nil {
+		if l.vertical {
+			for i := range l.cells {
+				l.uprightCell(&l.cells[i], !o.LayoutMode.mixed())
+			}
+		}
+		l.wrap()
+		l.place()
+	}
+	if err != nil || !reuse {
+		l.sc.cells = nil
+		textScratchPool.Put(l.sc)
+		l.sc = nil
+	}
+	if err != nil {
 		return nil, err
 	}
-	if l.vertical {
-		for i := range l.cells {
-			l.uprightCell(&l.cells[i], !o.LayoutMode.mixed())
-		}
-	}
-	l.wrap()
-	l.place()
 	return l, nil
+}
+
+// release returns the scratch of a layout made with reuse; the layout must
+// not be used afterwards.
+func (l *layout) release() {
+	if l.sc == nil {
+		return
+	}
+	l.sc.cells = l.cells[:0]
+	l.sc.ident = l.ident
+	textScratchPool.Put(l.sc)
+	l.sc = nil
 }
 
 // resolveRuns maps every rune to the last run covering it.
@@ -265,19 +328,23 @@ func resolveRuns(text string, runs []Run, starts []int) []int32 {
 
 func (l *layout) build() error {
 	text, o := l.text, l.o
+	sc := l.sc
 	n := utf8.RuneCountInString(text)
-	starts := make([]int, 0, n)
-	runes := make([]rune, 0, n)
+	starts := slices.Grow(sc.starts[:0], n)
+	runes := slices.Grow(sc.runes[:0], n)
 	for i, r := range text {
 		starts = append(starts, i)
 		runes = append(runes, r)
 	}
+	sc.starts, sc.runes = starts, runes
 	runOf := resolveRuns(text, o.Runs, starts)
-	var seg onefont.Segmenter
-	gb := seg.AppendGraphemeBreaks(nil, text)
+	sc.gb = sc.seg.AppendGraphemeBreaks(sc.gb[:0], text)
+	gb := sc.gb
 
 	// Bidi levels per rune.
-	levels := make([]onefont.BidiLevel, n)
+	levels := slices.Grow(sc.levels[:0], n)[:n]
+	clear(levels)
+	sc.levels = levels
 	var bidi *onefont.Bidi
 	if needBidi(runes, o.Direction) {
 		bidi = onefont.ResolveBidi(text, bidiDir(o.Direction))
@@ -292,15 +359,18 @@ func (l *layout) build() error {
 		}
 	}
 
-	if l.cells == nil {
+	if l.reuse && cap(sc.cells) > n {
+		l.cells = sc.cells[:0]
+	} else {
 		l.cells = make([]cell, 0, n+1)
 	}
-	var shaper onefont.Shaper
-	var run onefont.Run
+	l.sc.slab = l.sc.slab[:0]
+	shaper, run := &sc.shaper, &sc.run
 	script := ""
 
 	// Clusters in logical order → cells.
-	gi := 0 // rune index of the cluster start
+	gi := 0   // rune index of the cluster start
+	next := 0 // first rune whose byte offset is at or past the cluster end
 	var lastFace *face
 	type pend struct {
 		a, b  int // rune index range of the segment
@@ -314,7 +384,7 @@ func (l *layout) build() error {
 		}
 		p := cur
 		cur = nil
-		return l.shapeSegment(&shaper, &run, &script, runes, starts, p.a, p.b, p.st, p.level)
+		return l.shapeSegment(shaper, run, &script, runes, starts, p.a, p.b, p.st, p.level)
 	}
 	runStyle := func(ri int32) *Font {
 		if ri >= 0 && o.Runs[ri].Font != nil {
@@ -324,7 +394,10 @@ func (l *layout) build() error {
 	}
 	for _, end := range gb {
 		a := gi
-		b := sort.SearchInts(starts, end)
+		for next < n && starts[next] < end {
+			next++
+		}
+		b := next
 		if end >= len(text) {
 			b = n
 		}
@@ -366,7 +439,7 @@ func (l *layout) build() error {
 			l.cells = append(l.cells, cell{start: starts[a], end: end, r: r0, kind: cellDropped, st: l.styleFor(int(ri), fc, base), level: uint8(levels[a])})
 			continue
 		}
-		if fc.glyph(r0) == 0 && len(o.Fallback) > 0 {
+		if len(o.Fallback) > 0 && fc.glyph(r0) == 0 {
 			for _, fam := range o.Fallback {
 				if fam == nil {
 					continue

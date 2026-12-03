@@ -56,7 +56,7 @@ func ShapeRun(text string, f *Font, rtl bool, so ShapeOptions) ([]Cluster, error
 	if so.Vertical {
 		o.LayoutMode = VerticalLeftRight
 	}
-	l := &layout{text: text, o: o, dpi: 72, styles: map[styleKey]*style{}, vertical: so.Vertical}
+	l := &layout{text: text, o: o, dpi: 72, styles: map[styleKey]*style{}, vertical: so.Vertical, sc: new(textScratch)}
 	st := l.styleFor(-1, f.face, f)
 	n := utf8.RuneCountInString(text)
 	starts := make([]int, 0, n)
