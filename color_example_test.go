@@ -39,7 +39,7 @@ func ExampleWithIntent() {
 func ExampleImage_ConvertColor() {
 	// The result embeds the destination profile.
 	img := oneimage.NewImage(oneimage.NewPixmap(image.Rect(0, 0, 1, 1), oneimage.RGB8))
-	out, err := img.AssignProfile(oneimage.DisplayP3()).ConvertColor(oneimage.SRGB())
+	out, err := img.AssignProfile(oneimage.DisplayP3()).ConvertColor(nil, oneimage.SRGB())
 	p, embedded := out.Profile()
 	fmt.Println(err, embedded, p.Description())
 	// Output: <nil> true sRGB

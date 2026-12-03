@@ -43,7 +43,7 @@ type EncodeOptions struct {
 
 type encoder struct{}
 
-func (encoder) Encode(w io.Writer, img *oneimage.Image, opts any) error {
+func (encoder) Encode(w io.Writer, img *oneimage.Image, opts any, _ *oneimage.EncodeRequest) error {
 	var o EncodeOptions
 	switch v := opts.(type) {
 	case nil:
@@ -123,7 +123,7 @@ func fromPixmap(pm *oneimage.Pixmap) (*File, error) {
 // [File.Save]. The document is not copied.
 func FromDocument(doc *layers.Document) *File {
 	d := 8
-	switch doc.Format() {
+	switch doc.PixelFormat() {
 	case oneimage.NRGBA16:
 		d = 16
 	case oneimage.NRGBAF32:
@@ -323,7 +323,7 @@ func rgbaPlanes(pm *oneimage.Pixmap, depth int) [4][]byte {
 }
 
 func (f *File) docDepth() int {
-	switch f.doc.Format() {
+	switch f.doc.PixelFormat() {
 	case oneimage.NRGBA16:
 		return 16
 	case oneimage.NRGBAF32:
@@ -642,7 +642,7 @@ func (f *File) maskOut(m *layers.LayerMask, st *layerState, cfg *flatConfig, dep
 // renderBrush draws a brush over the document into planes.
 func (f *File) renderBrush(b oneimage.Brush, depth int) [4][]byte {
 	w, h := f.doc.Width(), f.doc.Height()
-	pm := oneimage.NewPixmap(image16rect(w, h), f.doc.Format())
+	pm := oneimage.NewPixmap(image16rect(w, h), f.doc.PixelFormat())
 	row := make([]float32, w*4)
 	for y := 0; y < h; y++ {
 		b.FillRow(0, y, row)

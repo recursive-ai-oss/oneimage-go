@@ -15,9 +15,12 @@ func WithValidate(v bool) DecodeOption {
 }
 
 // WithAutoOrient chooses whether the Exif orientation is applied to the
-// pixels. [Open] applies it by default; [Decode] does not (it returns pixels
-// as stored). With it applied, frames are upright, Width and Height are the
-// upright size and Metadata.Orientation is 1.
+// pixels. [Decode], [Open] and [Thumbnail] apply it by default; false returns
+// the pixels as stored, with Metadata.Orientation untouched. With it applied,
+// frames are upright, Width and Height are the upright size and
+// Metadata.Orientation is 1. A [Decode] that asks for a [WithRegion] or
+// [WithScale] keeps the stored orientation unless this is set to true, since
+// the region is in stored coordinates.
 func WithAutoOrient(v bool) DecodeOption {
 	return decodeOptFunc(func(c *decodeConfig) {
 		if v {
@@ -95,6 +98,12 @@ func OpenContext(ctx context.Context, data []byte, opts ...DecodeOption) (*Sourc
 	if err != nil {
 		return nil, err
 	}
+	return newSource(c, f, info, data)
+}
+
+// newSource builds the Source for an opened file; data is nil when the format
+// is read through a ReaderAt.
+func newSource(c *decodeConfig, f Format, info Info, data []byte) (*Source, error) {
 	s := &Source{data: data, format: f, cfg: *c, orient: c.orient >= 0}
 	s.info = info
 	s.stored = info.Metadata.Orientation
@@ -145,12 +154,63 @@ func OpenReaderAt(r io.ReaderAt, size int64, opts ...DecodeOption) (*Source, err
 
 // OpenReaderAtContext is [OpenReaderAt] with the context of [OpenContext].
 func OpenReaderAtContext(ctx context.Context, r io.ReaderAt, size int64, opts ...DecodeOption) (*Source, error) {
+	if s, handled, err := openReaderAtDirect(ctx, r, size, opts); handled {
+		return s, err
+	}
 	s, err := OpenReaderContext(ctx, io.NewSectionReader(r, 0, size), opts...)
 	if err != nil {
 		return nil, err
 	}
 	s.ra, s.size = r, size
 	return s, nil
+}
+
+// openReaderAtDirect opens a Source on a ReaderAt without buffering the file
+// when the format's decoder reads one itself. handled is false when it does
+// not, and the caller buffers the file.
+func openReaderAtDirect(ctx context.Context, r io.ReaderAt, size int64, opts []DecodeOption) (s *Source, handled bool, err error) {
+	if size < 0 {
+		return nil, false, nil
+	}
+	c := newDecodeConfig(opts).withContext(ctx)
+	head := make([]byte, min(size, SniffLength))
+	if n, err := r.ReadAt(head, 0); n < len(head) {
+		if err == nil || err == io.EOF {
+			err = io.ErrUnexpectedEOF
+		}
+		return nil, true, err
+	}
+	f, err := c.pick(head)
+	if err != nil {
+		return nil, false, nil
+	}
+	rad, ok := f.Decoder.(ReaderAtDecoder)
+	if !ok {
+		return nil, false, nil
+	}
+	if err := c.cancelled(); err != nil {
+		return nil, true, err
+	}
+	if size > c.req.Limits.MaxInputBytes {
+		return nil, true, &LimitError{Format: f.Name, Limit: "input bytes", Value: size, Max: c.req.Limits.MaxInputBytes}
+	}
+	info, err := rad.IdentifyReaderAt(r, size, c.req.Limits)
+	if err == nil {
+		if info.Format == "" {
+			info.Format = f.Name
+		}
+		info, err = normalizeInfo(info, c.req.Limits)
+	}
+	if err != nil {
+		return nil, true, err
+	}
+	c.format, c.ra, c.raSize = f.Name, r, size
+	s, err = newSource(c, f, info, nil)
+	if err != nil {
+		return nil, true, err
+	}
+	s.ra, s.size = r, size
+	return s, true, nil
 }
 
 // bytes returns the compressed file, reading it again from the ReaderAt a
@@ -180,7 +240,7 @@ func (s *Source) bytes() ([]byte, error) {
 func (s *Source) Info() Info { return s.info }
 
 // NumFrames returns the number of frames the file declares.
-func (s *Source) NumFrames() int { return s.info.Frames }
+func (s *Source) NumFrames() int { return s.info.NumFrames }
 
 // Bounds returns the bounds of the pixels (origin at zero).
 func (s *Source) Bounds() image.Rectangle {
@@ -207,8 +267,8 @@ func (s *Source) checkSource() error {
 
 // decodeUpTo makes sure frames [0, n) are decoded.
 func (s *Source) decodeUpTo(n int) error {
-	if n > s.info.Frames {
-		return fmt.Errorf("%w: frame %d of %d", ErrOperation, n-1, s.info.Frames)
+	if n > s.info.NumFrames {
+		return fmt.Errorf("%w: frame %d of %d", ErrOperation, n-1, s.info.NumFrames)
 	}
 	if s.full || len(s.frames) >= n {
 		return nil
@@ -218,12 +278,15 @@ func (s *Source) decodeUpTo(n int) error {
 	}
 	c := s.cfg
 	c.req.FrameLimit = n
-	if n >= s.info.Frames {
+	if n >= s.info.NumFrames {
 		c.req.FrameLimit = 0
 	}
-	data, err := s.bytes()
-	if err != nil {
-		return err
+	var data []byte
+	if c.ra == nil {
+		var err error
+		if data, err = s.bytes(); err != nil {
+			return err
+		}
 	}
 	img, err := decodeBytes(data, &c)
 	if err != nil {
@@ -234,7 +297,7 @@ func (s *Source) decodeUpTo(n int) error {
 		return err
 	}
 	s.frames, s.meta, s.img, s.loops = frames, meta, img, img.LoopCount
-	s.full = len(frames) >= s.info.Frames
+	s.full = len(frames) >= s.info.NumFrames
 	return nil
 }
 
@@ -268,8 +331,8 @@ func (s *Source) upright(img *Image) ([]Frame, Metadata, error) {
 // compositing needs, when first asked. An index outside the file is an
 // [ErrOperation].
 func (s *Source) Frame(i int) (Frame, error) {
-	if i < 0 || i >= s.info.Frames {
-		return Frame{}, fmt.Errorf("%w: frame %d of %d", ErrOperation, i, s.info.Frames)
+	if i < 0 || i >= s.info.NumFrames {
+		return Frame{}, fmt.Errorf("%w: frame %d of %d", ErrOperation, i, s.info.NumFrames)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -287,7 +350,7 @@ func (s *Source) Frame(i int) (Frame, error) {
 func (s *Source) Image() (*Image, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if err := s.decodeUpTo(s.info.Frames); err != nil {
+	if err := s.decodeUpTo(s.info.NumFrames); err != nil {
 		return nil, err
 	}
 	out := *s.img
@@ -304,8 +367,8 @@ func (s *Source) Image() (*Image, error) {
 // decoded and kept, and the region copied from it. A rectangle that is empty or
 // not inside the frame is an [ErrOperation].
 func (s *Source) Region(i int, r image.Rectangle) (*Pixmap, error) {
-	if i < 0 || i >= s.info.Frames {
-		return nil, fmt.Errorf("%w: frame %d of %d", ErrOperation, i, s.info.Frames)
+	if i < 0 || i >= s.info.NumFrames {
+		return nil, fmt.Errorf("%w: frame %d of %d", ErrOperation, i, s.info.NumFrames)
 	}
 	fb := s.info.FrameInfo[i]
 	if r.Empty() || !r.In(image.Rect(0, 0, fb.Width, fb.Height)) {
@@ -342,9 +405,12 @@ func (s *Source) Region(i int, r image.Rectangle) (*Pixmap, error) {
 		c := s.cfg
 		c.req.FrameLimit = i + 1
 		c.req.Region = r
-		data, err := s.bytes()
-		if err != nil {
-			return nil, err
+		var data []byte
+		if c.ra == nil {
+			var err error
+			if data, err = s.bytes(); err != nil {
+				return nil, err
+			}
 		}
 		img, err := decodeBytes(data, &c)
 		if err != nil {

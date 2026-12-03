@@ -48,7 +48,7 @@ func ExampleGIFOptions() {
 		panic(err)
 	}
 	info, _ := oneimage.IdentifyBytes(buf.Bytes())
-	fmt.Println(info.Width, info.Height, info.Frames, opts.Dither)
+	fmt.Println(info.Width, info.Height, info.NumFrames, opts.Dither)
 	// Output: 40 25 1 bayer4x4
 }
 

@@ -150,7 +150,7 @@ func TestThumbnailVariants(t *testing.T) {
 	for name, f := range map[string]func() (*Image, error){
 		"bytes":  func() (*Image, error) { return ThumbnailBytes(data, 30, 30) },
 		"image":  func() (*Image, error) { return ThumbnailImage(src, 30, 30) },
-		"source": func() (*Image, error) { s, _ := Open(data); return ThumbnailSource(s, 30, 30) },
+		"source": func() (*Image, error) { s, _ := Open(data); return s.Thumbnail(30, 30) },
 	} {
 		got, err := f()
 		if err != nil {

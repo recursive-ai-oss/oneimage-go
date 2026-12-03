@@ -11,7 +11,9 @@ type Dither uint8
 
 // Dithers.
 const (
-	// DitherDefault is the encoder's choice: Floyd–Steinberg.
+	// DitherDefault is the zero value and means "the call's own default",
+	// which differs by use: [DitherNone] for [Quantize] and Floyd–Steinberg
+	// for [GIFOptions], [DitherToPalette] and [BinaryDither].
 	DitherDefault Dither = iota
 	// DitherNone maps every pixel to its nearest palette colour.
 	DitherNone
@@ -32,15 +34,12 @@ const (
 	DitherBayer16x16
 	// DitherOrdered3x3 is an ordered dither with a 3 by 3 matrix.
 	DitherOrdered3x3
-	// DitherOrdered is the general-purpose ordered dither; it uses the 3 by 3
-	// matrix.
-	DitherOrdered
 )
 
 var ditherNames = [...]string{
 	"default", "none", "floyd-steinberg", "atkinson", "burkes", "jarvis-judice-ninke",
 	"sierra2", "sierra3", "sierra-lite", "stevenson-arce", "stucki",
-	"bayer2x2", "bayer4x4", "bayer8x8", "bayer16x16", "ordered3x3", "ordered",
+	"bayer2x2", "bayer4x4", "bayer8x8", "bayer16x16", "ordered3x3",
 }
 
 // String returns the dither's name as the options of other tools spell it

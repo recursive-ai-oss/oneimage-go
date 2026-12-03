@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"image"
-	"io"
 	"sort"
 	"sync"
 )
@@ -26,14 +25,21 @@ type Registry struct {
 }
 
 // NewRegistry returns a registry holding the given formats, in order. A
-// format without a name or signature test, or with a name already present, is
-// skipped; use [Registry.Add] to learn why.
-func NewRegistry(formats ...Format) *Registry {
+// format without a name or signature test, or with a name already present,
+// makes it fail: the error joins every such failure (see [errors.Join]), each
+// an [ErrOperation], and the registry is nil.
+func NewRegistry(formats ...Format) (*Registry, error) {
 	r := &Registry{}
+	var errs []error
 	for _, f := range formats {
-		_ = r.Add(f)
+		if err := r.Add(f); err != nil {
+			errs = append(errs, err)
+		}
 	}
-	return r
+	if err := errors.Join(errs...); err != nil {
+		return nil, err
+	}
+	return r, nil
 }
 
 // DefaultRegistry returns a registry holding a copy of the process-wide
@@ -92,11 +98,12 @@ func (r *Registry) Names() []string {
 	return names
 }
 
-// Lookup finds a format by name, ignoring ASCII case.
+// Lookup finds a format by name, ignoring ASCII case, or else by extension,
+// as [LookupFormat] does.
 func (r *Registry) Lookup(name string) (Format, bool) {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
-	return lookupIn(r.formats, name)
+	return lookupFormatIn(r.formats, name)
 }
 
 // ForExtension finds a format by file extension or path, as
@@ -132,6 +139,14 @@ func lookupIn(list []Format, name string) (Format, bool) {
 		}
 	}
 	return Format{}, false
+}
+
+// lookupFormatIn finds a format by name and, failing that, by extension.
+func lookupFormatIn(list []Format, name string) (Format, bool) {
+	if f, ok := lookupIn(list, name); ok {
+		return f, true
+	}
+	return forExtensionIn(list, name)
 }
 
 func detectIn(list []Format, head []byte) (Format, bool) {
@@ -183,9 +198,9 @@ func forExtensionIn(list []Format, s string) (Format, bool) {
 	return Format{}, false
 }
 
-// CheckMetadata verifies the metadata blobs against MaxMetadataBytes (the
-// receiver must be resolved) and returns a [*LimitError] when they are too
-// large. Text entries count with their keyword and text.
+// CheckMetadata verifies the metadata blobs against MaxMetadataBytes and
+// returns a [*LimitError] when they are too large. Like every Check method it
+// resolves the receiver itself, so unset fields mean the defaults. Text entries count with their keyword and text.
 func (l Limits) CheckMetadata(format string, m Metadata) error {
 	total := int64(m.TotalBytes())
 	for _, t := range m.Text {
@@ -195,8 +210,9 @@ func (l Limits) CheckMetadata(format string, m Metadata) error {
 }
 
 // CheckMetadataBytes verifies a metadata size in bytes against
-// MaxMetadataBytes (the receiver must be resolved).
+// MaxMetadataBytes.
 func (l Limits) CheckMetadataBytes(format string, n int64) error {
+	l = l.Resolved()
 	if n > l.MaxMetadataBytes {
 		return &LimitError{Format: format, Limit: "metadata bytes", Value: n, Max: l.MaxMetadataBytes}
 	}
@@ -204,10 +220,11 @@ func (l Limits) CheckMetadataBytes(format string, n int64) error {
 }
 
 // CheckFrames verifies a list of frame sizes (as width, height pairs) against
-// the frame-count, per-frame, per-dimension and total-pixel limits (the
-// receiver must be resolved). It is the check a decoder runs on a file's
+// the frame-count, per-frame, per-dimension and total-pixel limits. It is the
+// check a decoder runs on a file's
 // declared frames before allocating anything.
 func (l Limits) CheckFrames(format string, sizes []image.Point) error {
+	l = l.Resolved()
 	if len(sizes) > l.MaxFrames {
 		return &LimitError{Format: format, Limit: "frames", Value: int64(len(sizes)), Max: int64(l.MaxFrames)}
 	}
@@ -227,8 +244,8 @@ func (l Limits) CheckFrames(format string, sizes []image.Point) error {
 // normalizeInfo completes what a decoder's Identify reported and applies the
 // limits that need the whole picture: frame sizes and counts, and metadata.
 func normalizeInfo(info Info, lim Limits) (Info, error) {
-	if info.Frames < 1 {
-		info.Frames = 1
+	if info.NumFrames < 1 {
+		info.NumFrames = 1
 	}
 	if info.Metadata.Orientation == 0 {
 		info.Metadata.Orientation = exifOrientation(info.Metadata.Exif)
@@ -239,10 +256,10 @@ func normalizeInfo(info Info, lim Limits) (Info, error) {
 	if len(info.FrameInfo) == 0 {
 		// A decoder that lists no frames declares Frames pictures of the
 		// canvas size; the count is bounded before the list is built.
-		if info.Frames > lim.MaxFrames {
-			return Info{}, &LimitError{Format: info.Format, Limit: "frames", Value: int64(info.Frames), Max: int64(lim.MaxFrames)}
+		if info.NumFrames > lim.MaxFrames {
+			return Info{}, &LimitError{Format: info.Format, Limit: "frames", Value: int64(info.NumFrames), Max: int64(lim.MaxFrames)}
 		}
-		for i := 0; i < info.Frames; i++ {
+		for i := 0; i < info.NumFrames; i++ {
 			info.FrameInfo = append(info.FrameInfo, FrameInfo{Width: info.Width, Height: info.Height})
 		}
 	}
@@ -270,6 +287,7 @@ type SourceChangedError struct {
 	Err error
 }
 
+// Error describes the failed check.
 func (e *SourceChangedError) Error() string {
 	if e.Err != nil {
 		return ErrSourceChanged.Error() + ": " + e.Err.Error()
@@ -308,17 +326,33 @@ func WithEncodeRegistry(r *Registry) EncodeOption {
 	return encodeOptFunc(func(c *encodeConfig) { c.reg = r })
 }
 
-// FormatEncoder is implemented by encoders that take only some pixel formats.
-// [Encode] converts each frame to the best of the listed formats (see
-// [BestFormat]) before calling Encode.
-type FormatEncoder interface {
-	Encoder
+// EncoderInfo describes what an [Encoder] accepts, so the core can prepare
+// the image before the encoder sees it. An encoder reports it by implementing
+// [InfoEncoder]; the zero value (what an encoder without the method gets)
+// means any number of frames in any pixel format.
+type EncoderInfo struct {
+	// SingleFrame says the encoder writes one picture. [Encode] then passes
+	// only the first frame, with a loop count of zero.
+	SingleFrame bool
 	// PixelFormats lists the formats the encoder reads, most preferred last
-	// among equals.
-	PixelFormats() []PixelFormat
+	// among equals. [Encode] converts each frame to the best of them (see
+	// [BestFormat]) before calling the encoder. Empty means every format.
+	PixelFormats []PixelFormat
 }
 
-// EncodeRequest is what an encoder is told about the call it serves.
+// InfoEncoder is implemented by encoders that restrict their input. It is the
+// one place a format states what it takes; new capabilities become fields of
+// [EncoderInfo] rather than new interfaces.
+type InfoEncoder interface {
+	Encoder
+	// EncoderInfo reports the encoder's capabilities. It must return the same
+	// value every time.
+	EncoderInfo() EncoderInfo
+}
+
+// EncodeRequest is what an encoder is told about the call it serves. It is
+// the last argument of [Encoder.Encode]; the core always passes one, and
+// code that calls an encoder directly may pass nil for defaults.
 type EncodeRequest struct {
 	// Limits are the call's limits with defaults filled in; the image has
 	// already been checked against them.
@@ -330,13 +364,6 @@ type EncodeRequest struct {
 	// the destination already stop when it is cancelled; an encoder with long
 	// stretches between writes checks it as well.
 	Context context.Context
-}
-
-// LimitedEncoder is implemented by encoders that want the limits and the
-// per-call settings in force. It is called instead of Encode.
-type LimitedEncoder interface {
-	Encoder
-	EncodeLimited(w io.Writer, img *Image, opts any, req *EncodeRequest) error
 }
 
 // BestFormat picks, from the formats an encoder takes, the one that keeps the
@@ -380,8 +407,8 @@ func BestFormat(src PixelFormat, supported []PixelFormat) (PixelFormat, bool) {
 }
 
 // prepareEncode checks img against the limits and returns the image the
-// encoder gets: a shallow copy with a corrected Exif block and, for a
-// FormatEncoder, frames in a format it takes.
+// encoder gets: a shallow copy with a corrected Exif block and, for an
+// InfoEncoder, the frames it takes in a format it reads.
 func prepareEncode(img *Image, enc Encoder, c *encodeConfig) (*Image, error) {
 	if len(img.Frames) == 0 {
 		return nil, fmt.Errorf("%w: image has no frames", ErrOperation)
@@ -403,7 +430,11 @@ func prepareEncode(img *Image, enc Encoder, c *encodeConfig) (*Image, error) {
 	}
 	out := *img
 	out.par = lim.par
-	if se, ok := enc.(SingleFrameEncoder); ok && se.SingleFrame() && len(out.Frames) > 1 {
+	var info EncoderInfo
+	if ie, ok := enc.(InfoEncoder); ok {
+		info = ie.EncoderInfo()
+	}
+	if info.SingleFrame && len(out.Frames) > 1 {
 		out.Frames, out.LoopCount = out.Frames[:1], 0
 	}
 	if len(img.Metadata.Exif) > 0 {
@@ -414,8 +445,7 @@ func prepareEncode(img *Image, enc Encoder, c *encodeConfig) (*Image, error) {
 		}
 		out.Metadata.Exif = ex
 	}
-	if fe, ok := enc.(FormatEncoder); ok {
-		supported := fe.PixelFormats()
+	if supported := info.PixelFormats; len(supported) > 0 {
 		src := out.Frames
 		out.Frames = make([]Frame, len(src))
 		for i, f := range src {

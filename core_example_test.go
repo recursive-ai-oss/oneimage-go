@@ -49,7 +49,11 @@ func ExampleRegistry() {
 	png, _ := oneimage.LookupFormat("png")
 	all := oneimage.Format{Name: "any", Sniff: func([]byte) bool { return true }}
 	// The first format whose signature matches wins.
-	reg := oneimage.NewRegistry(png, all)
+	reg, err := oneimage.NewRegistry(png, all)
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
 	data, _ := oneimage.EncodeBytes(oneimage.NewPixmap(image.Rect(0, 0, 1, 1), oneimage.NRGBA8), "png", nil)
 	f, _ := reg.Detect(data)
 	g, _ := reg.Detect([]byte("something else"))

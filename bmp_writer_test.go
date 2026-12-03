@@ -20,18 +20,15 @@ func TestBMPWriterEqualsEncoder(t *testing.T) {
 			for _, w := range []int{1, 5, 31, 64} {
 				src := writerTestPixmap(w, 23, NRGBA8, 4)
 				o := &BMPOptions{BitsPerPixel: bpp, TopDown: true}
-				// The encoder picks 32 bits for an image with alpha when bpp is 0; the
-				// writer takes 24 then, so compare with the depth made explicit.
+				// With bpp 0 the encoder picks 32 bits for pixels with alpha, and the
+				// writer for a format with alpha: the same here.
 				eo := *o
-				if bpp == 0 {
-					eo.BitsPerPixel = 24
-				}
 				var want bytes.Buffer
 				if err := bmpTestEncodeMeta(&want, src, &eo, meta); err != nil {
 					t.Fatal(err)
 				}
 				var got bytes.Buffer
-				bw, err := NewBMPWriter(&got, w, 23, o, meta)
+				bw, err := NewBMPWriter(&got, w, 23, NRGBA8, o, meta)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -90,7 +87,7 @@ func TestBMPTopDownDecodesLikeBottomUp(t *testing.T) {
 
 func TestBMPWriterErrors(t *testing.T) {
 	var buf bytes.Buffer
-	bw, err := NewBMPWriter(&buf, 4, 4, nil, Metadata{})
+	bw, err := NewBMPWriter(&buf, 4, 4, RGB8, nil, Metadata{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -103,7 +100,7 @@ func TestBMPWriterErrors(t *testing.T) {
 	if err := bw.Close(); !errors.Is(err, ErrOperation) {
 		t.Errorf("short image: %v", err)
 	}
-	if _, err := NewBMPWriter(&buf, 1<<20, 1<<20, nil, Metadata{}); err == nil {
+	if _, err := NewBMPWriter(&buf, 1<<20, 1<<20, RGB8, nil, Metadata{}); err == nil {
 		t.Error("a 3 TB file was accepted")
 	}
 }
@@ -116,7 +113,7 @@ func TestBMPWriterBoundedMemory(t *testing.T) {
 	src := streamTestPixmap(w, band, RGB8, 3)
 	sink := &discardCount{}
 	peak := heapPeak(func() {
-		bw, err := NewBMPWriter(sink, w, h, &BMPOptions{BitsPerPixel: 24}, Metadata{})
+		bw, err := NewBMPWriter(sink, w, h, RGB8, &BMPOptions{BitsPerPixel: 24}, Metadata{})
 		if err != nil {
 			t.Error(err)
 			return
@@ -141,7 +138,7 @@ func BenchmarkBMPWriter(b *testing.B) {
 	b.ReportAllocs()
 	b.SetBytes(2000 * 1024 * 3)
 	for b.Loop() {
-		bw, err := NewBMPWriter(&discardCount{}, 2000, 1024, &BMPOptions{BitsPerPixel: 24}, Metadata{})
+		bw, err := NewBMPWriter(&discardCount{}, 2000, 1024, RGB8, &BMPOptions{BitsPerPixel: 24}, Metadata{})
 		if err != nil {
 			b.Fatal(err)
 		}

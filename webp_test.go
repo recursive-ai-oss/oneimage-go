@@ -160,7 +160,7 @@ func TestWebPAnimation(t *testing.T) {
 	for _, lossless := range []bool{true, false} {
 		var b bytes.Buffer
 		img := &Image{Frames: frames, LoopCount: 3}
-		if err := (webpEncoder{}).Encode(&b, img, &WebPOptions{Lossless: lossless}); err != nil {
+		if err := (webpEncoder{}).Encode(&b, img, &WebPOptions{Lossless: lossless}, nil); err != nil {
 			t.Fatal(err)
 		}
 		got, err := DecodeBytes(b.Bytes())
@@ -193,7 +193,7 @@ func TestWebPMetadata(t *testing.T) {
 	img := &Image{Frames: []Frame{{Image: src}}, Metadata: Metadata{ICC: []byte("icc-profile!"), Exif: []byte("exif-data"), XMP: []byte("<xmp/>")}}
 	for _, lossless := range []bool{true, false} {
 		var b bytes.Buffer
-		if err := (webpEncoder{}).Encode(&b, img, &WebPOptions{Lossless: lossless}); err != nil {
+		if err := (webpEncoder{}).Encode(&b, img, &WebPOptions{Lossless: lossless}, nil); err != nil {
 			t.Fatal(err)
 		}
 		got, err := DecodeBytes(b.Bytes())
@@ -204,7 +204,7 @@ func TestWebPMetadata(t *testing.T) {
 			t.Errorf("lossless=%v: metadata changed: %+v", lossless, got.Metadata)
 		}
 		b.Reset()
-		if err := (webpEncoder{}).Encode(&b, img, &WebPOptions{Lossless: lossless, StripMetadata: true}); err != nil {
+		if err := (webpEncoder{}).Encode(&b, img, &WebPOptions{Lossless: lossless, StripMetadata: true}, nil); err != nil {
 			t.Fatal(err)
 		}
 		got, _ = DecodeBytes(b.Bytes())
@@ -301,7 +301,7 @@ func FuzzWebPDecode(f *testing.F) {
 	}
 	b.Reset()
 	anim := &Image{Frames: []Frame{{Image: small, Delay: time.Second}, {Image: webpTestImage(17, 13, true, 2)}}}
-	webpEncoder{}.Encode(&b, anim, &WebPOptions{Lossless: true})
+	webpEncoder{}.Encode(&b, anim, &WebPOptions{Lossless: true}, nil)
 	f.Add(append([]byte(nil), b.Bytes()...))
 	f.Fuzz(func(t *testing.T, data []byte) {
 		lim := Limits{MaxPixels: 1 << 20, MaxFrames: 20, MaxTotalPixels: 1 << 22}

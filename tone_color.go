@@ -302,6 +302,7 @@ const (
 
 var blindNames = []string{"protanopia", "protanomaly", "deuteranopia", "deuteranomaly", "tritanopia", "tritanomaly", "achromatopsia", "achromatomaly"}
 
+// String returns the name of the BlindnessMode, spelled as its text form and Parse function read it.
 func (m BlindnessMode) String() string { return opEnumName(blindNames, int(m), "BlindnessMode") }
 
 // ParseBlindnessMode reads a mode name as String writes it.

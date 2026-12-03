@@ -1,6 +1,7 @@
 package oneimage
 
 import (
+	"context"
 	"fmt"
 	"image"
 	"math"
@@ -216,10 +217,10 @@ func toneFormat(f PixelFormat, model ColorModel, alpha bool) PixelFormat {
 // toneMapPixels builds a dstF pixmap from src by calling fn on every pixel's
 // NRGBA values. Rows are processed in parallel; fn must not share
 // state between pixels.
-func toneMapPixels(par int, src *Pixmap, dstF PixelFormat, fn func(px *[4]float64)) *Pixmap {
+func toneMapPixels(ctx context.Context, par int, src *Pixmap, dstF PixelFormat, fn func(px *[4]float64)) *Pixmap {
 	w, h := src.Rect.Dx(), src.Rect.Dy()
 	dst := NewPixmap(image.Rect(0, 0, w, h), dstF)
-	resizeParallel(h, resizeWorkers(par, h, int64(w)*int64(h)*8), func(lo, hi int) {
+	opRows(ctx, h, resizeWorkers(par, h, int64(w)*int64(h)*8), func(lo, hi int) {
 		buf := make([][4]float64, w)
 		for y := lo; y < hi; y++ {
 			toneLoad(src, y, buf)
@@ -304,15 +305,16 @@ func opFuse(ops []Op) []Op {
 }
 
 func toneApplyChain(img *Image, chain []*lutOp) (*Image, error) {
+	ctx := imgCtx(img)
 	for _, o := range chain {
 		if o.err != nil {
 			return nil, o.err
 		}
 	}
-	return opMapFrames(img, func(p *Pixmap) (*Pixmap, error) { return toneLUTPixmap(0, p, chain) })
+	return opMapFrames(img, func(p *Pixmap) (*Pixmap, error) { return toneLUTPixmap(ctx, 0, p, chain) })
 }
 
-func toneLUTPixmap(par int, p *Pixmap, chain []*lutOp) (*Pixmap, error) {
+func toneLUTPixmap(ctx context.Context, par int, p *Pixmap, chain []*lutOp) (*Pixmap, error) {
 	w, restore, err := toneWorking(p)
 	if err != nil {
 		return nil, err
@@ -357,7 +359,7 @@ func toneLUTPixmap(par int, p *Pixmap, chain []*lutOp) (*Pixmap, error) {
 				tab[c][i] = uint8(idx)
 			}
 		}
-		resizeParallel(h, resizeWorkers(par, h, int64(wd)*int64(h)), func(lo, hi int) {
+		opRows(ctx, h, resizeWorkers(par, h, int64(wd)*int64(h)), func(lo, hi int) {
 			for y := lo; y < hi; y++ {
 				row := out.Pix8[y*out.Stride : y*out.Stride+wd*nc]
 				for i := 0; i < len(row); i += nc {
@@ -382,7 +384,7 @@ func toneLUTPixmap(par int, p *Pixmap, chain []*lutOp) (*Pixmap, error) {
 				tab[c][i] = uint16(idx)
 			}
 		}
-		resizeParallel(h, resizeWorkers(par, h, int64(wd)*int64(h)), func(lo, hi int) {
+		opRows(ctx, h, resizeWorkers(par, h, int64(wd)*int64(h)), func(lo, hi int) {
 			for y := lo; y < hi; y++ {
 				row := out.Pix16[y*out.Stride : y*out.Stride+wd*nc]
 				for i := 0; i < len(row); i += nc {
@@ -395,7 +397,7 @@ func toneLUTPixmap(par int, p *Pixmap, chain []*lutOp) (*Pixmap, error) {
 			}
 		})
 	default:
-		resizeParallel(h, resizeWorkers(par, h, int64(wd)*int64(h)*4), func(lo, hi int) {
+		opRows(ctx, h, resizeWorkers(par, h, int64(wd)*int64(h)*4), func(lo, hi int) {
 			for y := lo; y < hi; y++ {
 				row := out.PixF[y*out.Stride : y*out.Stride+wd*nc]
 				for i := 0; i < len(row); i += nc {
@@ -441,6 +443,7 @@ func (o *pixOp) Name() string    { return o.name }
 func (o *pixOp) Params() []Param { return o.params }
 
 func (o *pixOp) Apply(img *Image) (*Image, error) {
+	ctx := imgCtx(img)
 	if o.err != nil {
 		return nil, o.err
 	}
@@ -456,7 +459,7 @@ func (o *pixOp) Apply(img *Image) (*Image, error) {
 		if ident {
 			return p, nil
 		}
-		return restore(toneMapPixels(0, w, out, fn))
+		return restore(toneMapPixels(ctx, 0, w, out, fn))
 	})
 }
 

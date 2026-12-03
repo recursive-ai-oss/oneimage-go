@@ -42,9 +42,13 @@ const (
 	// PNGFilterNone, PNGFilterSub, PNGFilterUp, PNGFilterAverage and
 	// PNGFilterPaeth use that filter type on every scanline.
 	PNGFilterNone
+	// PNGFilterSub predicts each byte from the one to its left.
 	PNGFilterSub
+	// PNGFilterUp predicts each byte from the one above.
 	PNGFilterUp
+	// PNGFilterAverage predicts from the mean of the left and upper bytes.
 	PNGFilterAverage
+	// PNGFilterPaeth predicts with the Paeth predictor (PNG section 9.4).
 	PNGFilterPaeth
 )
 
@@ -101,7 +105,7 @@ func EncodePNG(w io.Writer, img image.Image, opts *PNGOptions) error {
 	return Encode(w, img, pngName, opts)
 }
 
-func (pngEncoder) Encode(w io.Writer, img *Image, opts any) error {
+func (pngEncoder) Encode(w io.Writer, img *Image, opts any, _ *EncodeRequest) error {
 	var o PNGOptions
 	switch v := opts.(type) {
 	case nil:

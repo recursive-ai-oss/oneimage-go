@@ -127,7 +127,8 @@ func ExampleWithFlattenColor() {
 // WebP result cannot be written.
 func ExampleWithRegistry() {
 	png, _ := oneimage.LookupFormat("png")
-	_, h := exampleServer(web.WithRegistry(oneimage.NewRegistry(png)))
+	reg, _ := oneimage.NewRegistry(png)
+	_, h := exampleServer(web.WithRegistry(reg))
 	get := func(target string) int {
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, httptest.NewRequest("GET", target, nil))

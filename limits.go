@@ -149,10 +149,11 @@ func (l Limits) Resolved() Limits {
 	return l
 }
 
-// CheckFrame verifies a frame size against the limits (the receiver must be
-// [Limits.Resolved]) and returns a [*LimitError] when it is too large. format
-// names the codec for the error message.
+// CheckFrame verifies a frame size against the limits (resolved first, so
+// unset fields mean the defaults) and returns a [*LimitError] when it is too
+// large. format names the codec for the error message.
 func (l Limits) CheckFrame(format string, width, height int) error {
+	l = l.Resolved()
 	if width <= 0 || height <= 0 {
 		return &FormatError{Format: format, Msg: "empty image"}
 	}
@@ -170,8 +171,9 @@ func (l Limits) CheckFrame(format string, width, height int) error {
 }
 
 // CheckTotal verifies that frames frames of the given size stay within the
-// frame-count and total-pixel limits (the receiver must be resolved).
+// frame-count and total-pixel limits.
 func (l Limits) CheckTotal(format string, frames, width, height int) error {
+	l = l.Resolved()
 	if frames > l.MaxFrames {
 		return &LimitError{Format: format, Limit: "frames", Value: int64(frames), Max: int64(l.MaxFrames)}
 	}
@@ -183,10 +185,11 @@ func (l Limits) CheckTotal(format string, frames, width, height int) error {
 }
 
 // CheckFrameBytes verifies that a frame of the given size at bytesPerPixel
-// stays within MaxFrameBytes (the receiver must be resolved) and returns a
+// stays within MaxFrameBytes and returns a
 // [*LimitError] when it does not. Decoders call it, after CheckFrame, with the
 // pixel size of the buffer they are about to allocate.
 func (l Limits) CheckFrameBytes(format string, width, height, bytesPerPixel int) error {
+	l = l.Resolved()
 	n := int64(width) * int64(height) * int64(bytesPerPixel)
 	if n > l.MaxFrameBytes || n < 0 {
 		return &LimitError{Format: format, Limit: "frame bytes", Value: n, Max: l.MaxFrameBytes}

@@ -137,7 +137,7 @@ func ExampleNewPixmapFromBytes() {
 // be in memory.
 func ExampleJPEGWriter() {
 	var out bytes.Buffer
-	w, _ := oneimage.NewJPEGWriter(&out, 32, 200, oneimage.RGB, &oneimage.JPEGOptions{Quality: 90}, oneimage.Metadata{})
+	w, _ := oneimage.NewJPEGWriter(&out, 32, 200, oneimage.RGB8, &oneimage.JPEGOptions{Quality: 90}, oneimage.Metadata{})
 	band := oneimage.NewPixmap(image.Rect(0, 0, 32, 50), oneimage.RGB8)
 	band.FillColor(color.NRGBA{R: 200, G: 100, B: 50, A: 255})
 	for y := 0; y < 200; y += 50 {

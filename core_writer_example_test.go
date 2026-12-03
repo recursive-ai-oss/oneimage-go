@@ -72,7 +72,7 @@ func ExampleTIFFWriter() {
 // A top-down BMP written a band at a time to any writer.
 func ExampleBMPWriter() {
 	var buf bytes.Buffer
-	bw, err := oneimage.NewBMPWriter(&buf, 8, 6, &oneimage.BMPOptions{BitsPerPixel: 24}, oneimage.Metadata{})
+	bw, err := oneimage.NewBMPWriter(&buf, 8, 6, oneimage.RGB8, &oneimage.BMPOptions{BitsPerPixel: 24}, oneimage.Metadata{})
 	if err != nil {
 		fmt.Println(err)
 		return

@@ -22,11 +22,30 @@ type Frame struct {
 	Delay time.Duration
 }
 
+// Pixmap returns the frame's pixels as a *[Pixmap]. A *Pixmap frame is
+// returned as is (shared, not copied); an *image.Paletted or any other
+// image.Image is converted as [FromImage] does, so the common case needs no
+// type assertion. The result is never nil when the error is nil; a frame
+// without an Image is an [ErrOperation].
+func (f Frame) Pixmap() (*Pixmap, error) {
+	pm := FromImage(f.Image)
+	if pm == nil {
+		return nil, errNoPixels()
+	}
+	return pm, nil
+}
+
 // Image is a decoded (or to-be-encoded) picture: one or more frames of one
 // size, metadata, and the facts of the source format.
 //
 // *Image implements [image.Image] by delegating to its first frame, so a still
 // image can be passed straight to code that takes an image.Image.
+//
+// The fields are plain values: a caller may build an Image from them and edit
+// them. Operations ([Apply]) never change their input, but they share the
+// frames they leave alone with their result, so writing into a frame's pixels
+// changes every Image that shares it; copy first (see [Pixmap.Clone]) when
+// that matters.
 type Image struct {
 	// Format is the name of the format the image came from ("png", ...), or
 	// empty for an image built in memory.
@@ -54,8 +73,11 @@ type Image struct {
 }
 
 // NewImage returns a single-frame Image around img. If img is already an
-// *Image it is returned as is.
+// *Image it is returned as is, and a nil img gives nil, as [FromImage] does.
 func NewImage(img image.Image) *Image {
+	if img == nil {
+		return nil
+	}
 	if m, ok := img.(*Image); ok {
 		return m
 	}
@@ -162,8 +184,9 @@ type Info struct {
 	Format string
 	// Width and Height are the canvas size.
 	Width, Height int
-	// Frames is the number of frames the file declares.
-	Frames int
+	// NumFrames is the number of frames the file declares (at least 1 once
+	// [Identify] has normalised it).
+	NumFrames int
 	// LoopCount is the animation's play count, 0 for forever.
 	LoopCount int
 	// BitDepth is the sample depth decoding yields: 8, or 16 for 16-bit files.
@@ -176,9 +199,13 @@ type Info struct {
 	// them; [Identify] fills the rest from the Has flags it cannot see.
 	Metadata Metadata
 	// FrameInfo lists every frame's size and delay in file order. When a
-	// decoder leaves it empty, [Identify] reports Frames frames of the canvas
+	// decoder leaves it empty, [Identify] reports NumFrames frames of the canvas
 	// size with no delay.
 	FrameInfo []FrameInfo
-	// Details holds the format's own facts (a *[PNGInfo] for PNG).
+	// Details holds the format's own facts, a pointer to the format's info
+	// type: *[PNGInfo], *[JPEGInfo], *[GIFInfo], *[WebPInfo], *[TIFFInfo],
+	// *[BMPInfo] or *[ICOInfo] for the built-in formats, a type of the
+	// registering package for the others, nil when the format has none. Use a
+	// type switch or assertion; an open registry has no closed set of types.
 	Details any
 }

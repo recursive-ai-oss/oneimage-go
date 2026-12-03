@@ -27,6 +27,7 @@ const (
 	AbsoluteColorimetric
 )
 
+// String returns the name of the RenderingIntent, spelled as its text form and Parse function read it.
 func (i RenderingIntent) String() string {
 	switch i {
 	case RelativeColorimetric:
@@ -200,14 +201,16 @@ func BuiltinNames() []string { return append([]string(nil), icc.BuiltinNames...)
 // "srgb", "srgb-compact", "display-p3", "wide-gamut-rgb", "prophoto",
 // "rec2020", the "linear-" variants of those (and "linear-gray"), "gray",
 // "lab-d50" and "generic-cmyk". The default profile of a colour model is
-// available through [DefaultProfile].
+// available through [DefaultProfile]. This is the lookup by name, for
+// configuration and command lines; [SRGB], [DisplayP3] and the other named
+// constructors return the same profiles for code that knows what it wants.
 func BuiltinProfile(name string) (*Profile, bool) {
 	p := builtinProfile(name)
 	return p, p != nil
 }
 
-// SRGB returns the sRGB profile (ICC v4, parametric transfer curve). It is
-// the default for RGB data.
+// SRGB returns the sRGB profile (ICC v4, parametric transfer curve), the same
+// profile as BuiltinProfile("srgb"). It is the default for RGB data.
 func SRGB() *Profile { return builtinProfile("srgb") }
 
 // SRGBCompact returns a minimal sRGB profile (description, white point,
