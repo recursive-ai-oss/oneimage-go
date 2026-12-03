@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"image"
 	"image/color"
+	"iter"
 	"math"
 	"sync"
 	"sync/atomic"
@@ -20,6 +21,8 @@ import (
 // [DocumentSnapshot] is a frozen copy of the state taken in time proportional
 // to the number of layers; it and the images rendered from it may be used
 // from any goroutine while the document goes on changing.
+//
+// The zero Document is not usable; make one with [NewDocument].
 //
 // Compositing uses the same blend kernel as [Composite]: a stack of pixel
 // layers renders to the pixels of the equivalent chain of Composite calls.
@@ -116,15 +119,17 @@ func NewDocument(width, height int, opts DocumentOptions) (*Document, error) {
 	return d, nil
 }
 
-// Width and Height are the document's size in pixels.
-func (d *Document) Width() int  { return d.w }
+// Width is the document's width in pixels.
+func (d *Document) Width() int { return d.w }
+
+// Height is the document's height in pixels.
 func (d *Document) Height() int { return d.h }
 
 // Bounds is the document's rectangle, with its corner at the origin.
 func (d *Document) Bounds() image.Rectangle { return image.Rect(0, 0, d.w, d.h) }
 
-// Format is the pixel format of the document's layers and renders.
-func (d *Document) Format() oneimage.PixelFormat { return d.opts.Format }
+// PixelFormat is the pixel format of the document's layers and renders.
+func (d *Document) PixelFormat() oneimage.PixelFormat { return d.opts.Format }
 
 // Root is the top-level group; its layers are the document's layers, bottom
 // first. The root is always pass-through, fully opaque and unmasked.
@@ -149,7 +154,12 @@ func (d *Document) SetBlendInLinearLight(on bool) {
 }
 
 // LayerRenderStats counts tile requests, for tests and tuning.
-type LayerRenderStats struct{ TilesComputed, TilesReused int64 }
+type LayerRenderStats struct {
+	// TilesComputed counts the tiles that were composited.
+	TilesComputed int64
+	// TilesReused counts the tiles answered from the cache.
+	TilesReused int64
+}
 
 // Stats returns how many tile requests were computed and how many were
 // answered from the cache since the document was made.
@@ -190,7 +200,14 @@ const (
 // LayerLocks are lock flags carried as plain data, for formats that store
 // them. The model never refuses an edit because of them.
 type LayerLocks struct {
-	TransparentPixels, Pixels, Position, All bool
+	// TransparentPixels locks the transparency of the layer's pixels.
+	TransparentPixels bool
+	// Pixels locks the layer's pixel values.
+	Pixels bool
+	// Position locks the layer's position.
+	Position bool
+	// All locks everything.
+	All bool
 }
 
 // Layer is one node of a document's layer tree: a [PixelLayer], [GroupLayer],
@@ -203,26 +220,41 @@ type Layer interface {
 	// ID is a number unique within the document, assigned at creation and
 	// kept by edits.
 	ID() int
+	// Name is the layer's display name; names need not be unique.
 	Name() string
+	// SetName changes the name.
 	SetName(name string)
+	// Visible reports whether the layer is drawn (default true).
 	Visible() bool
+	// SetVisible shows or hides the layer.
 	SetVisible(v bool)
 	// Opacity is 0..1 (default 1); the effective opacity of a layer is
 	// Opacity times FillOpacity.
 	Opacity() float64
-	SetOpacity(v float64) error
+	// SetOpacity sets the opacity. A value outside 0..1 is clamped to it and
+	// a NaN is ignored.
+	SetOpacity(v float64)
+	// FillOpacity is 0..1 (default 1): the share of the layer's own pixels
+	// that shows, while effects of its style keep their opacity.
 	FillOpacity() float64
-	SetFillOpacity(v float64) error
+	// SetFillOpacity sets the fill opacity, clamped like [Layer.SetOpacity].
+	SetFillOpacity(v float64)
 	// BlendMode is how the layer's colour combines with the backdrop
 	// (default [BlendNormal]). A group's blend mode applies when the group
 	// is isolated; a pass-through group ignores it.
 	BlendMode() oneimage.BlendMode
+	// SetBlendMode changes the blend mode; a value that is not a blend mode is
+	// an [oneimage.ErrOperation].
 	SetBlendMode(m oneimage.BlendMode) error
 	// ClipToBelow draws the layer only where the nearest unclipped layer
 	// below it (its base) has coverage.
 	ClipToBelow() bool
+	// SetClipToBelow turns clipping to the layer below on or off.
 	SetClipToBelow(v bool)
+	// Locks returns the lock flags, which are data only: the model never
+	// refuses an edit because of them.
 	Locks() LayerLocks
+	// SetLocks stores the lock flags.
 	SetLocks(l LayerLocks)
 	// Mask returns the layer's mask or nil.
 	Mask() *LayerMask
@@ -301,21 +333,17 @@ func (b *layerBase) dirty() {
 }
 
 func (b *layerBase) SetVisible(v bool) { b.visible = v; b.dirty() }
-func (b *layerBase) SetOpacity(v float64) error {
-	if !(v >= 0 && v <= 1) {
-		return fmt.Errorf("%w: opacity %v is outside 0..1", oneimage.ErrOperation, v)
+func (b *layerBase) SetOpacity(v float64) {
+	if v = clampUnit(v, b.opacity); v != b.opacity {
+		b.opacity = v
+		b.dirty()
 	}
-	b.opacity = v
-	b.dirty()
-	return nil
 }
-func (b *layerBase) SetFillOpacity(v float64) error {
-	if !(v >= 0 && v <= 1) {
-		return fmt.Errorf("%w: fill opacity %v is outside 0..1", oneimage.ErrOperation, v)
+func (b *layerBase) SetFillOpacity(v float64) {
+	if v = clampUnit(v, b.fill); v != b.fill {
+		b.fill = v
+		b.dirty()
 	}
-	b.fill = v
-	b.dirty()
-	return nil
 }
 func (b *layerBase) SetBlendMode(m oneimage.BlendMode) error {
 	if m > lastBlendMode {
@@ -442,6 +470,7 @@ func (d *Document) NewPixelLayerFromImage(name string, img image.Image, x, y int
 	return l, nil
 }
 
+// Kind returns [KindPixel].
 func (l *PixelLayer) Kind() LayerKind { return KindPixel }
 
 // Offset is the position of the layer's top-left pixel in the document.
@@ -548,6 +577,7 @@ func (d *Document) NewSolidFillLayer(name string, c color.NRGBA) (*FillLayer, er
 	return d.NewFillLayer(name, oneimage.SolidBrush(c))
 }
 
+// Kind returns [KindFill].
 func (l *FillLayer) Kind() LayerKind { return KindFill }
 
 // Brush returns the layer's brush.
@@ -585,6 +615,7 @@ func (d *Document) NewAdjustmentLayer(name string, op oneimage.Op) (*AdjustmentL
 	return l, nil
 }
 
+// Kind returns [KindAdjustment].
 func (l *AdjustmentLayer) Kind() LayerKind { return KindAdjustment }
 
 // Operation returns the layer's operation.
@@ -618,6 +649,7 @@ func (d *Document) NewGroup(name string, passThrough bool) *GroupLayer {
 	return g
 }
 
+// Kind returns [KindGroup].
 func (g *GroupLayer) Kind() LayerKind { return KindGroup }
 
 // PassThrough reports whether the group is pass-through.
@@ -784,38 +816,39 @@ func markTree(l Layer, in bool) {
 // FindLayer returns the first layer named name in tree order (depth first,
 // bottom first) and false if there is none.
 func (d *Document) FindLayer(name string) (Layer, bool) {
-	var found Layer
-	d.Walk(func(l Layer, depth int) bool {
+	for l := range d.All() {
 		if l.Name() == name {
-			found = l
-			return false
+			return l, true
 		}
-		return true
-	})
-	return found, found != nil
+	}
+	return nil, false
 }
 
-// Walk visits every layer below the root in tree order, bottom first, parents
-// before their children, with the nesting depth (1 for top-level layers).
-// Returning false from fn stops the walk. The walk uses an explicit stack.
-func (d *Document) Walk(fn func(l Layer, depth int) bool) {
-	type item struct {
-		l Layer
-		d int
-	}
-	stack := make([]item, 0, 16)
-	for i := len(d.root.children) - 1; i >= 0; i-- {
-		stack = append(stack, item{d.root.children[i], 1})
-	}
-	for len(stack) > 0 {
-		it := stack[len(stack)-1]
-		stack = stack[:len(stack)-1]
-		if !fn(it.l, it.d) {
-			return
+// All iterates over every layer below the root in tree order, bottom first,
+// parents before their children, with the nesting depth (1 for top-level
+// layers). It stops when the loop body does. It uses an explicit stack, so
+// nesting depth never deepens the call stack, and it does not allocate per
+// layer. Changing the tree during the loop is not supported.
+func (d *Document) All() iter.Seq2[Layer, int] {
+	return func(yield func(Layer, int) bool) {
+		type item struct {
+			l Layer
+			d int
 		}
-		if g, ok := it.l.(*GroupLayer); ok {
-			for i := len(g.children) - 1; i >= 0; i-- {
-				stack = append(stack, item{g.children[i], it.d + 1})
+		stack := make([]item, 0, 16)
+		for i := len(d.root.children) - 1; i >= 0; i-- {
+			stack = append(stack, item{d.root.children[i], 1})
+		}
+		for len(stack) > 0 {
+			it := stack[len(stack)-1]
+			stack = stack[:len(stack)-1]
+			if !yield(it.l, it.d) {
+				return
+			}
+			if g, ok := it.l.(*GroupLayer); ok {
+				for i := len(g.children) - 1; i >= 0; i-- {
+					stack = append(stack, item{g.children[i], it.d + 1})
+				}
 			}
 		}
 	}
@@ -902,24 +935,28 @@ func (m *LayerMask) dirty() {
 	}
 }
 
-// SetDensity changes the density, 0..1.
-func (m *LayerMask) SetDensity(v float64) error {
-	if !(v >= 0 && v <= 1) {
-		return fmt.Errorf("%w: mask density %v is outside 0..1", oneimage.ErrOperation, v)
-	}
-	m.density = v
+// SetDensity changes the density. A value outside 0..1 is clamped to it, and a
+// NaN is ignored.
+func (m *LayerMask) SetDensity(v float64) {
+	m.density = clampUnit(v, m.density)
 	m.dirty()
-	return nil
 }
 
-// SetFeather changes the blur, 0..1000 pixels.
-func (m *LayerMask) SetFeather(v float64) error {
-	if !(v >= 0 && v <= 1000) {
-		return fmt.Errorf("%w: mask feather %v is outside 0..1000", oneimage.ErrOperation, v)
+// SetFeather changes the blur, the standard deviation of a Gaussian in pixels.
+// A value outside 0..1000 is clamped to it, and a NaN is ignored.
+func (m *LayerMask) SetFeather(v float64) {
+	if v == v { // NaN keeps the current value
+		m.feather = min(max(v, 0), 1000)
 	}
-	m.feather = v
 	m.dirty()
-	return nil
+}
+
+// clampUnit limits v to 0..1; a NaN, which has no nearest value, returns keep.
+func clampUnit(v, keep float64) float64 {
+	if v != v {
+		return keep
+	}
+	return min(max(v, 0), 1)
 }
 
 // SetOutsideValue changes the value beyond the mask's pixels.
@@ -954,8 +991,11 @@ func (m *LayerMask) Edit(fn func(p *oneimage.Pixmap) error) error {
 // fixed order whose values are int64, float64, bool or string, and the
 // children of a group, bottom first. Pixels are not part of it.
 type LayerDescription struct {
-	Kind     string
-	Params   []oneimage.Param
+	// Kind is "document", "pixel", "group", "fill" or "adjustment".
+	Kind string
+	// Params are the parameters in a fixed order.
+	Params []oneimage.Param
+	// Children are a group's layers, bottom first.
 	Children []LayerDescription
 }
 

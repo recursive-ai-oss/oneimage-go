@@ -15,7 +15,7 @@ type rowsDecoder struct {
 
 func (d *rowsDecoder) Capabilities() Capabilities { return 0 }
 func (d *rowsDecoder) Identify(data []byte, lim Limits) (Info, error) {
-	return Info{Format: "rows", Width: d.w, Height: d.h, Frames: 1, BitDepth: 8,
+	return Info{Format: "rows", Width: d.w, Height: d.h, NumFrames: 1, BitDepth: 8,
 		FrameInfo: []FrameInfo{{Width: d.w, Height: d.h}}}, nil
 }
 func (d *rowsDecoder) Decode(data []byte, req *DecodeRequest) (*Image, error) {
@@ -60,7 +60,7 @@ func TestRowDecoderBandsAreChecked(t *testing.T) {
 	data := []byte("RWS1")
 	for _, mode := range []string{"order", "overrun", "width", "empty"} {
 		dec := &rowsDecoder{w: 20, h: 30, mode: mode}
-		reg := NewRegistry(Format{Name: "rows", Sniff: func(h []byte) bool { return len(h) >= 4 && string(h[:4]) == "RWS1" }, Decoder: dec})
+		reg := testRegistry(Format{Name: "rows", Sniff: func(h []byte) bool { return len(h) >= 4 && string(h[:4]) == "RWS1" }, Decoder: dec})
 		_, err := DecodeBytes(data, WithRegistry(reg), WithRegion(image.Rect(0, 0, 20, 30)))
 		if !errors.Is(err, ErrOperation) {
 			t.Errorf("%s through a region decode: err = %v, want ErrOperation", mode, err)
@@ -81,7 +81,7 @@ func TestRowDecoderBandsAreChecked(t *testing.T) {
 	}
 	// A well-behaved decoder still works, for the whole frame and a region.
 	dec := &rowsDecoder{w: 20, h: 30}
-	reg := NewRegistry(Format{Name: "rows", Sniff: func(h []byte) bool { return len(h) >= 4 && string(h[:4]) == "RWS1" }, Decoder: dec})
+	reg := testRegistry(Format{Name: "rows", Sniff: func(h []byte) bool { return len(h) >= 4 && string(h[:4]) == "RWS1" }, Decoder: dec})
 	img, err := DecodeBytes(data, WithRegistry(reg), WithRegion(image.Rect(2, 3, 12, 25)))
 	if err != nil {
 		t.Fatal(err)

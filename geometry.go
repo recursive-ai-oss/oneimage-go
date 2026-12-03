@@ -618,3 +618,5 @@ func (o *entropyCropOp) Apply(img *Image) (*Image, error) {
 	}
 	return Crop(image.Rect(minX, minY, maxX+1, maxY+1)).Apply(img)
 }
+
+func (o *padOp) options() *opConfig { return o.cfg }

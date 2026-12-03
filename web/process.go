@@ -136,7 +136,7 @@ func (p *Processor) render(ctx context.Context, data []byte, c Commands) ([]byte
 		return nil, "", err
 	}
 	// The limits bound the result, not just what was asked for.
-	frames := max(info.Frames, 1)
+	frames := max(info.NumFrames, 1)
 	if pl.outW > p.maxWidth || pl.outH > p.maxHeight || int64(pl.outW)*int64(pl.outH) > p.maxPixels ||
 		int64(pl.outW)*int64(pl.outH)*int64(frames) > lim.MaxTotalPixels {
 		return nil, "", &statusError{400, errors.New("web: result over the size limits")}

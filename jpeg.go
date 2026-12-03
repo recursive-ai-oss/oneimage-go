@@ -72,6 +72,7 @@ const (
 	JPEGSubsample444
 )
 
+// String returns the name of the JPEGSubsampling, spelled as its text form and Parse function read it.
 func (s JPEGSubsampling) String() string {
 	switch s {
 	case JPEGSubsample420:
@@ -128,8 +129,9 @@ func init() {
 		Sniff: func(head []byte) bool {
 			return len(head) >= 3 && head[0] == 0xFF && head[1] == 0xD8 && head[2] == 0xFF
 		},
-		Decoder: jpegDecoder{},
-		Encoder: jpegEncoder{},
+		Decoder:    jpegDecoder{},
+		Encoder:    jpegEncoder{},
+		NewOptions: func() any { return new(JPEGOptions) },
 	})
 }
 
@@ -174,7 +176,7 @@ func (jpegDecoder) Identify(data []byte, lim Limits) (Info, error) {
 		return Info{}, err
 	}
 	info := Info{
-		Format: jpegName, Width: d.width, Height: d.height, Frames: 1, BitDepth: 8,
+		Format: jpegName, Width: d.width, Height: d.height, NumFrames: 1, BitDepth: 8,
 		HasICC: d.icc.complete(), HasExif: d.exif != nil, HasXMP: d.xmp != nil,
 		Metadata: Metadata{ICC: d.icc.assemble(), Exif: d.exif, XMP: d.xmp, IPTC: d.iptc},
 	}

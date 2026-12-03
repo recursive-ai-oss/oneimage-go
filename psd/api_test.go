@@ -26,11 +26,7 @@ func apiImage() *oneimage.Image {
 func TestDefaultCompressionIsRLE(t *testing.T) {
 	enc := func(opts any) []byte {
 		var b bytes.Buffer
-		f, ok := oneimage.LookupFormat("psd")
-		if !ok {
-			t.Fatal("psd is not registered")
-		}
-		if err := f.Encoder.Encode(&b, apiImage(), opts); err != nil {
+		if err := oneimage.Encode(&b, apiImage(), "psd", opts); err != nil {
 			t.Fatal(err)
 		}
 		return b.Bytes()
@@ -116,7 +112,11 @@ func TestErrorsMatchRootCategories(t *testing.T) {
 
 // Register the format with your own limits and read the merged image.
 func ExampleNewFormat() {
-	reg := oneimage.NewRegistry()
+	reg, err := oneimage.NewRegistry()
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
 	if err := reg.Add(psd.NewFormat(psd.WithLimits(psd.Limits{MaxLayers: 100}))); err != nil {
 		fmt.Println(err)
 		return

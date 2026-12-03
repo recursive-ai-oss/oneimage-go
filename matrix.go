@@ -4,7 +4,12 @@ import "math"
 
 // Vec2 is a point or vector with fractional coordinates, in pixels unless a
 // function says otherwise. Every float point in the library is a Vec2.
-type Vec2 struct{ X, Y float64 }
+type Vec2 struct {
+	// X is the horizontal coordinate, growing to the right.
+	X float64
+	// Y is the vertical coordinate, growing downwards.
+	Y float64
+}
 
 // Matrix3x2 is the library's one affine map, written in the order SVG's
 // matrix(a b c d e f) and canvas transforms use: a point (x, y) goes to

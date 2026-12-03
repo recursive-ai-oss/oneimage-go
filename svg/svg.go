@@ -709,7 +709,7 @@ func Identify(data []byte, opts ...Option) (oneimage.Info, error) {
 	if err != nil {
 		return oneimage.Info{}, err
 	}
-	return oneimage.Info{Format: formatName, Width: w, Height: h, Frames: 1, BitDepth: 8, HasAlpha: true}, nil
+	return oneimage.Info{Format: formatName, Width: w, Height: h, NumFrames: 1, BitDepth: 8, HasAlpha: true}, nil
 }
 
 func identifySize(data []byte, cfg *config) (int, int, error) {

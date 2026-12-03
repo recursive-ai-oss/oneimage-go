@@ -152,7 +152,12 @@ func (p Path) CurrentPoint() (Vec2, bool) {
 }
 
 // PathBounds is an axis-aligned box.
-type PathBounds struct{ Min, Max Vec2 }
+type PathBounds struct {
+	// Min is the corner with the smallest coordinates.
+	Min Vec2
+	// Max is the corner with the largest coordinates.
+	Max Vec2
+}
 
 // Width returns the extent in x.
 func (b PathBounds) Width() float64 { return b.Max.X - b.Min.X }
@@ -179,7 +184,9 @@ func (p Path) Length(tolerance float64) (float64, error) {
 
 // Polyline is one flattened figure.
 type Polyline struct {
+	// Points are the vertices in order.
 	Points []Vec2
+	// Closed says the last vertex joins back to the first.
 	Closed bool
 }
 

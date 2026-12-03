@@ -68,7 +68,7 @@ func EncodeGIF(w io.Writer, img image.Image, opts *GIFOptions) error {
 	return Encode(w, img, gifName, opts)
 }
 
-func (gifEncoder) Encode(w io.Writer, img *Image, opts any) error {
+func (gifEncoder) Encode(w io.Writer, img *Image, opts any, _ *EncodeRequest) error {
 	var o GIFOptions
 	switch v := opts.(type) {
 	case nil:

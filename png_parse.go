@@ -60,7 +60,15 @@ func isCritical(t uint32) bool { return t&(0x20<<24) == 0 }
 
 // parsePNG validates the chunk structure of data (PNG 3rd ed. sections 5 and
 // 11, APNG section 4.7) and collects metadata. It does not decompress pixels.
-func parsePNG(data []byte, lim Limits, o pngParseOpts) (*pngFile, error) {
+func parsePNG(data []byte, lim Limits, o pngParseOpts) (res *pngFile, err error) {
+	// A structural error reports where the chunk it concerns starts.
+	chunkPos := 0
+	defer func() {
+		var fe *FormatError
+		if err != nil && errors.As(err, &fe) && fe.Offset == 0 {
+			fe.Offset = int64(chunkPos)
+		}
+	}()
 	if len(data) < 8 || string(data[:8]) != string(pngSignature) {
 		return nil, pngFormatErr("bad signature")
 	}
@@ -75,6 +83,7 @@ func parsePNG(data []byte, lim Limits, o pngParseOpts) (*pngFile, error) {
 	curFrame := -1
 
 	for pos < len(data) {
+		chunkPos = pos
 		if len(data)-pos < 12 {
 			return nil, pngFormatErr("truncated chunk header")
 		}

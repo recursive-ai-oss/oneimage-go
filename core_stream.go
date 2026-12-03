@@ -120,8 +120,8 @@ func decodeRegionRows(f Format, rd RowDecoder, data []byte, req *DecodeRequest) 
 // stops the decode.
 func (s *Source) Bands(i int, r image.Rectangle, rows int) iter.Seq2[*Pixmap, error] {
 	return func(yield func(*Pixmap, error) bool) {
-		if i < 0 || i >= s.info.Frames {
-			yield(nil, fmt.Errorf("%w: frame %d of %d", ErrOperation, i, s.info.Frames))
+		if i < 0 || i >= s.info.NumFrames {
+			yield(nil, fmt.Errorf("%w: frame %d of %d", ErrOperation, i, s.info.NumFrames))
 			return
 		}
 		fb := image.Rect(0, 0, s.info.FrameInfo[i].Width, s.info.FrameInfo[i].Height)

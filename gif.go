@@ -15,8 +15,9 @@ func init() {
 		Sniff: func(head []byte) bool {
 			return bytes.HasPrefix(head, []byte("GIF87a")) || bytes.HasPrefix(head, []byte("GIF89a"))
 		},
-		Decoder: gifDecoder{},
-		Encoder: gifEncoder{},
+		Decoder:    gifDecoder{},
+		Encoder:    gifEncoder{},
+		NewOptions: func() any { return new(GIFOptions) },
 	})
 }
 

@@ -2,6 +2,7 @@ package oneimage
 
 import (
 	"container/list"
+	"context"
 	"crypto/sha256"
 	"errors"
 	"fmt"
@@ -71,8 +72,10 @@ func NewColorTransform(src, dst *Profile, opts ...ColorOption) (*ColorTransform,
 	return &ColorTransform{t: t, src: src, dst: dst, par: c.par}, nil
 }
 
-// Source and Destination return the profiles the transform converts between.
-func (t *ColorTransform) Source() *Profile      { return t.src }
+// Source returns the profile the transform converts from.
+func (t *ColorTransform) Source() *Profile { return t.src }
+
+// Destination returns the profile the transform converts to.
 func (t *ColorTransform) Destination() *Profile { return t.dst }
 
 // ---- transform cache -----------------------------------------------------
@@ -167,7 +170,9 @@ func cachedTransform(src, dst *Profile, c colorConfig) (*icc.Transform, error) {
 // result has dst's colour model (gray, RGB, CMYK or Lab), p's sample type
 // (Lab always Float32) and p's alpha mode; the alpha channel is carried
 // through untouched and premultiplied colour is unpremultiplied around the
-// conversion. p's colour model must match src's.
+// conversion. p's colour model must match src's. [Image.ConvertColor] takes
+// the same arguments for every frame of an image, and [NewColorTransform]
+// resolves the profiles once for many pixmaps.
 func (p *Pixmap) ConvertColor(src, dst *Profile, opts ...ColorOption) (*Pixmap, error) {
 	if src == nil {
 		src = DefaultProfile(p.Format.Model)
@@ -182,6 +187,12 @@ func (p *Pixmap) ConvertColor(src, dst *Profile, opts ...ColorOption) (*Pixmap, 
 // Convert converts p, whose colour model must be that of the transform's
 // source profile.
 func (t *ColorTransform) Convert(p *Pixmap) (*Pixmap, error) {
+	return t.convertCtx(nil, p)
+}
+
+// convertCtx is Convert that stops between blocks of rows once ctx (nil for
+// none) is cancelled and then returns ctx.Err().
+func (t *ColorTransform) convertCtx(ctx context.Context, p *Pixmap) (*Pixmap, error) {
 	if p == nil {
 		return nil, fmt.Errorf("%w: nil pixmap", ErrOperation)
 	}
@@ -197,11 +208,16 @@ func (t *ColorTransform) Convert(p *Pixmap) (*Pixmap, error) {
 		return nil, &UnsupportedError{Feature: "pixel format " + of.String()}
 	}
 	q := NewPixmap(p.Rect, of)
-	t.convertInto(p, q)
+	t.convertInto(ctx, p, q)
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+	}
 	return q, nil
 }
 
-func (t *ColorTransform) convertInto(p, q *Pixmap) {
+func (t *ColorTransform) convertInto(ctx context.Context, p, q *Pixmap) {
 	sf, df := p.Format, q.Format
 	sc, dc := sf.Channels(), df.Channels()
 	nin, nout := sf.Model.colorChannels(), df.Model.colorChannels()
@@ -210,7 +226,7 @@ func (t *ColorTransform) convertInto(p, q *Pixmap) {
 	direct := sf.Alpha != AlphaPremultiplied && sf.Sample == df.Sample && sf.Sample != Float16 && df.Model != Lab && sf.Model != Lab
 	if direct || (sf.Sample == Float32 && sf.Alpha != AlphaPremultiplied) {
 		grid := t.t.UseGrid(w * h)
-		colorParallelRows(t.par, h, w*h, func(y0, y1 int) {
+		colorParallelRows(ctx, t.par, h, w*h, func(y0, y1 int) {
 			for y := y0; y < y1; y++ {
 				so, do := y*p.Stride, y*q.Stride
 				switch sf.Sample {
@@ -348,12 +364,19 @@ func (m *Image) AssignProfile(p *Profile) *Image {
 	return &c
 }
 
-// ConvertColor converts every frame from the image's profile (its embedded
-// one, else the default of the colour model) to dst and embeds dst in the
-// result. See [Pixmap.ConvertColor] for what changes.
-func (m *Image) ConvertColor(dst *Profile, opts ...ColorOption) (*Image, error) {
-	src, _ := m.Profile()
+// ConvertColor converts every frame from the colour space of src to that of
+// dst and embeds dst in the result: the same arguments as [Pixmap.ConvertColor].
+// A nil src means the image's own profile (its embedded one, else the default
+// of the colour model); a src of another colour model than a frame's is
+// replaced by that model's default. See [Pixmap.ConvertColor] for what
+// changes. [NewColorTransform] and [ColorTransform.Convert] are the same
+// conversion with the profiles resolved once, for many images.
+func (m *Image) ConvertColor(src, dst *Profile, opts ...ColorOption) (*Image, error) {
+	if src == nil {
+		src, _ = m.Profile()
+	}
 	c := *m
+	c.ctx = nil // the result does not carry the call's context
 	c.Frames = make([]Frame, len(m.Frames))
 	var t *ColorTransform
 	for i, f := range m.Frames {
@@ -371,7 +394,7 @@ func (m *Image) ConvertColor(dst *Profile, opts ...ColorOption) (*Image, error) 
 				return nil, err
 			}
 		}
-		q, err := t.Convert(pm)
+		q, err := t.convertCtx(m.ctx, pm)
 		if err != nil {
 			return nil, err
 		}
@@ -381,11 +404,19 @@ func (m *Image) ConvertColor(dst *Profile, opts ...ColorOption) (*Image, error) 
 	return &c, nil
 }
 
+// ConvertColorContext is [Image.ConvertColor] that stops when ctx is
+// cancelled, between blocks of rows and between frames, returning ctx.Err().
+func (m *Image) ConvertColorContext(ctx context.Context, src, dst *Profile, opts ...ColorOption) (*Image, error) {
+	cp := *m
+	cp.ctx = ctxOrNil(ctx)
+	return cp.ConvertColor(src, dst, opts...)
+}
+
 // ToSRGB converts the image to sRGB (relative colorimetric, black point
 // compensation on) and embeds the compact sRGB profile. It is the happy path
 // for getting predictable colours out of any input.
 func ToSRGB(m *Image) (*Image, error) {
-	r, err := m.ConvertColor(SRGB())
+	r, err := m.ConvertColor(nil, SRGB())
 	if err != nil {
 		return nil, err
 	}
@@ -419,7 +450,19 @@ func (m *Image) ConvertPixels(f PixelFormat) (*Image, error) {
 // colorParallelRows runs fn over the row range [0, h) split into bands on several
 // goroutines when the image has at least 65,536 pixels. Rows are independent,
 // so the result never depends on how the work was split.
-func colorParallelRows(par, h, pixels int, fn func(y0, y1 int)) {
+func colorParallelRows(ctx context.Context, par, h, pixels int, fn func(y0, y1 int)) {
+	if ctx != nil && ctx.Done() != nil {
+		// Cut each range into blocks and look at the context between them.
+		whole := fn
+		fn = func(y0, y1 int) {
+			for y := y0; y < y1; y += 32 {
+				if ctx.Err() != nil {
+					return
+				}
+				whole(y, min(y+32, y1))
+			}
+		}
+	}
 	workers := workersFor(par)
 	if workers > 8 {
 		workers = 8

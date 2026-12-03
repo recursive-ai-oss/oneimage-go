@@ -61,7 +61,7 @@ func (d decoder) Identify(data []byte, lim oneimage.Limits) (oneimage.Info, erro
 		return oneimage.Info{}, err
 	}
 	w, h := int(math.Round(info.Width())), int(math.Round(info.Height()))
-	return oneimage.Info{Format: d.name, Width: max(w, 1), Height: max(h, 1), Frames: 1, BitDepth: 8, HasAlpha: true}, nil
+	return oneimage.Info{Format: d.name, Width: max(w, 1), Height: max(h, 1), NumFrames: 1, BitDepth: 8, HasAlpha: true}, nil
 }
 
 func (d decoder) Decode(data []byte, req *oneimage.DecodeRequest) (*oneimage.Image, error) {

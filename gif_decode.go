@@ -57,7 +57,7 @@ func (gifDecoder) Identify(data []byte, lim Limits) (Info, error) {
 		Format:    gifName,
 		Width:     cw,
 		Height:    ch,
-		Frames:    len(f.frames),
+		NumFrames: len(f.frames),
 		LoopCount: f.loopCount(),
 		BitDepth:  8,
 		HasAlpha:  f.hasAlpha(cw, ch),

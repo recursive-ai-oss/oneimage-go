@@ -46,6 +46,7 @@ func init() {
 		Sniff:      func(head []byte) bool { return bytes.HasPrefix(head, pngSignature) },
 		Decoder:    pngDecoder{},
 		Encoder:    pngEncoder{},
+		NewOptions: func() any { return new(PNGOptions) },
 	})
 }
 

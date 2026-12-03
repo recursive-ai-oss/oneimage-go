@@ -111,7 +111,7 @@ func (d Decoder) Identify(data []byte, lim oneimage.Limits) (oneimage.Info, erro
 	}
 	alpha := p.alphaFirst && p.hdr.channels > baseChannels(p.hdr.mode) && p.hdr.mode != ModeBitmap
 	icc := iccOf(p.resources)
-	return oneimage.Info{Format: Name, Width: p.hdr.w, Height: p.hdr.h, Frames: 1, BitDepth: depth, HasAlpha: alpha,
+	return oneimage.Info{Format: Name, Width: p.hdr.w, Height: p.hdr.h, NumFrames: 1, BitDepth: depth, HasAlpha: alpha,
 		HasICC: len(icc) > 0, Metadata: oneimage.Metadata{ICC: icc},
 		Details: &Details{ColorMode: p.hdr.mode, SourceBitDepth: p.hdr.depth, Large: p.hdr.large, Channels: p.hdr.channels,
 			Profile: validProfile(p.hdr.mode, icc)}}, nil

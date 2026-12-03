@@ -1,6 +1,7 @@
 package oneimage
 
 import (
+	"context"
 	"fmt"
 	"image"
 	"math"
@@ -28,7 +29,7 @@ func newFiltPlane(w, h int, spec resizeSpec) *filtPlane {
 
 // filtLoad unpacks p into a plane; back packs a plane (of the same shape)
 // into a pixmap in p's format.
-func filtLoad(par int, p *Pixmap, linear bool) (pl *filtPlane, back func(*filtPlane) (*Pixmap, error), err error) {
+func filtLoad(ctx context.Context, par int, p *Pixmap, linear bool) (pl *filtPlane, back func(*filtPlane) (*Pixmap, error), err error) {
 	resizeInitLUTs()
 	q, converted, err := resizeStraight(p)
 	if err != nil {
@@ -37,14 +38,14 @@ func filtLoad(par int, p *Pixmap, linear bool) (pl *filtPlane, back func(*filtPl
 	spec := newResizeSpec(q.Format, linear)
 	w, h := q.Rect.Dx(), q.Rect.Dy()
 	pl = newFiltPlane(w, h, spec)
-	resizeParallel(h, resizeWorkers(par, h, int64(w)*int64(h)*4), func(lo, hi int) {
+	opRows(ctx, h, resizeWorkers(par, h, int64(w)*int64(h)*4), func(lo, hi int) {
 		for y := lo; y < hi; y++ {
 			resizeUnpackRow(q, y+q.Rect.Min.Y, spec, pl.row(y))
 		}
 	})
 	back = func(r *filtPlane) (*Pixmap, error) {
 		out := NewPixmap(image.Rect(0, 0, w, h), q.Format)
-		resizeParallel(h, resizeWorkers(par, h, int64(w)*int64(h)*4), func(lo, hi int) {
+		opRows(ctx, h, resizeWorkers(par, h, int64(w)*int64(h)*4), func(lo, hi int) {
 			for y := lo; y < hi; y++ {
 				resizePackRow(out, y, r.row(y), spec)
 			}
@@ -161,10 +162,10 @@ func filtGaussKernel(sigma float64) []float64 {
 }
 
 // filtPassX applies a horizontal pass.
-func filtPassX(par int, src *filtPlane, t *filtTable) *filtPlane {
+func filtPassX(ctx context.Context, par int, src *filtPlane, t *filtTable) *filtPlane {
 	dst := newFiltPlane(src.w, src.h, src.spec)
 	nc := src.spec.nc
-	resizeParallel(src.h, resizeWorkers(par, src.h, int64(src.w)*int64(src.h)*int64(len(t.w))/int64(max(src.w, 1))), func(lo, hi int) {
+	opRows(ctx, src.h, resizeWorkers(par, src.h, int64(src.w)*int64(src.h)*int64(len(t.w))/int64(max(src.w, 1))), func(lo, hi int) {
 		for y := lo; y < hi; y++ {
 			s, d := src.row(y), dst.row(y)
 			for x := 0; x < src.w; x++ {
@@ -206,9 +207,9 @@ func filtPassX(par int, src *filtPlane, t *filtTable) *filtPlane {
 }
 
 // filtPassY applies a vertical pass.
-func filtPassY(par int, src *filtPlane, t *filtTable) *filtPlane {
+func filtPassY(ctx context.Context, par int, src *filtPlane, t *filtTable) *filtPlane {
 	dst := newFiltPlane(src.w, src.h, src.spec)
-	resizeParallel(src.h, resizeWorkers(par, src.h, int64(src.w)*int64(src.h)*int64(len(t.w))/int64(max(src.h, 1))), func(lo, hi int) {
+	opRows(ctx, src.h, resizeWorkers(par, src.h, int64(src.w)*int64(src.h)*int64(len(t.w))/int64(max(src.h, 1))), func(lo, hi int) {
 		for y := lo; y < hi; y++ {
 			st, w := t.taps(y)
 			d := dst.row(y)
@@ -225,27 +226,27 @@ func filtPassY(par int, src *filtPlane, t *filtTable) *filtPlane {
 }
 
 // filtSeparable runs kx along x then ky along y; a nil kernel skips its axis.
-func filtSeparable(par int, pl *filtPlane, kx, ky []float64, e Edge) (*filtPlane, error) {
+func filtSeparable(ctx context.Context, par int, pl *filtPlane, kx, ky []float64, e Edge) (*filtPlane, error) {
 	if kx != nil {
 		t, err := filtBuildTable(pl.w, kx, e)
 		if err != nil {
 			return nil, err
 		}
-		pl = filtPassX(par, pl, t)
+		pl = filtPassX(ctx, par, pl, t)
 	}
 	if ky != nil {
 		t, err := filtBuildTable(pl.h, ky, e)
 		if err != nil {
 			return nil, err
 		}
-		pl = filtPassY(par, pl, t)
+		pl = filtPassY(ctx, par, pl, t)
 	}
 	return pl, nil
 }
 
 // filtCorrelate applies the kernel (rows of odd length, odd row count, not
 // flipped) to every channel of the plane; the result is not clamped.
-func filtCorrelate(par int, pl *filtPlane, kern [][]float64, e Edge) *filtPlane {
+func filtCorrelate(ctx context.Context, par int, pl *filtPlane, kern [][]float64, e Edge) *filtPlane {
 	kh, kw := len(kern), len(kern[0])
 	cy, cx := kh/2, kw/2
 	nc := pl.spec.nc
@@ -254,7 +255,7 @@ func filtCorrelate(par int, pl *filtPlane, kern [][]float64, e Edge) *filtPlane 
 	for i := range xi {
 		xi[i] = filtIndex(i-cx, pl.w, e)
 	}
-	resizeParallel(pl.h, resizeWorkers(par, pl.h, int64(pl.w)*int64(pl.h)*int64(kh*kw)), func(lo, hi int) {
+	opRows(ctx, pl.h, resizeWorkers(par, pl.h, int64(pl.w)*int64(pl.h)*int64(kh*kw)), func(lo, hi int) {
 		acc := make([]float32, nc)
 		for y := lo; y < hi; y++ {
 			d := dst.row(y)

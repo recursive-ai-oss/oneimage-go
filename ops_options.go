@@ -91,6 +91,7 @@ const (
 
 var channelNames = []string{"all", "red", "green", "blue"}
 
+// String returns the name of the Channel, spelled as its text form and Parse function read it.
 func (c Channel) String() string { return opEnumName(channelNames, int(c), "Channel") }
 
 // ParseChannel reads a channel name as String writes it.
@@ -112,6 +113,7 @@ const (
 
 var curveNames = []string{"monotone", "natural"}
 
+// String returns the name of the CurveInterpolation, spelled as its text form and Parse function read it.
 func (c CurveInterpolation) String() string {
 	return opEnumName(curveNames, int(c), "CurveInterpolation")
 }
@@ -139,6 +141,7 @@ const (
 
 var brightnessNames = []string{"linear", "photoshop-legacy", "photoshop-smooth"}
 
+// String returns the name of the BrightnessMode, spelled as its text form and Parse function read it.
 func (m BrightnessMode) String() string { return opEnumName(brightnessNames, int(m), "BrightnessMode") }
 
 // ParseBrightnessMode reads a mode name as String writes it.
@@ -160,6 +163,7 @@ const (
 
 var posterizeNames = []string{"nearest", "buckets"}
 
+// String returns the name of the PosterizeMode, spelled as its text form and Parse function read it.
 func (m PosterizeMode) String() string { return opEnumName(posterizeNames, int(m), "PosterizeMode") }
 
 // ParsePosterizeMode reads "nearest" or "buckets".
@@ -181,6 +185,7 @@ const (
 
 var quantAlphaNames = []string{"full", "binary"}
 
+// String returns the name of the QuantizeAlpha, spelled as its text form and Parse function read it.
 func (m QuantizeAlpha) String() string { return opEnumName(quantAlphaNames, int(m), "QuantizeAlpha") }
 
 // ParseQuantizeAlpha reads "full" or "binary".
@@ -216,6 +221,7 @@ const (
 
 var equalizeNames = []string{"global", "adaptive-tile-interpolation", "adaptive-sliding-window"}
 
+// String returns the name of the EqualizeMethod, spelled as its text form and Parse function read it.
 func (m EqualizeMethod) String() string { return opEnumName(equalizeNames, int(m), "EqualizeMethod") }
 
 // ParseEqualizeMethod reads a method name as String writes it.
@@ -226,114 +232,131 @@ func ParseEqualizeMethod(s string) (EqualizeMethod, error) {
 
 // WithChannel selects the colour channel of [Levels] and [Curves] (default
 // [ChannelAll]).
-func WithChannel(c Channel) OpOption { return opOptFunc(func(o *opConfig) { o.x.channel = c }) }
+func WithChannel(c Channel) OpOption {
+	return opOpt("WithChannel", func(o *opConfig) { o.x.channel = c })
+}
 
 // WithCurveInterpolation selects how [Curves] joins its points (default
 // [CurveMonotone]).
 func WithCurveInterpolation(i CurveInterpolation) OpOption {
-	return opOptFunc(func(o *opConfig) { o.x.curve = i })
+	return opOpt("WithCurveInterpolation", func(o *opConfig) { o.x.curve = i })
 }
 
 // WithBrightnessMode selects the formula of [BrightnessContrast] (default
 // [BrightnessLinear]).
 func WithBrightnessMode(m BrightnessMode) OpOption {
-	return opOptFunc(func(o *opConfig) { o.x.bcMode = m })
+	return opOpt("WithBrightnessMode", func(o *opConfig) { o.x.bcMode = m })
 }
 
 // WithPosterizeMode selects the levels of [Posterize] (default
 // [PosterizeNearest]).
 func WithPosterizeMode(m PosterizeMode) OpOption {
-	return opOptFunc(func(o *opConfig) { o.x.posterMode = m })
+	return opOpt("WithPosterizeMode", func(o *opConfig) { o.x.posterMode = m })
 }
 
 // WithPerChannel makes [Threshold] compare each colour channel on its own
 // instead of the luma (default false; ignored for gray images).
-func WithPerChannel(on bool) OpOption { return opOptFunc(func(o *opConfig) { o.x.perChannel = on }) }
+func WithPerChannel(on bool) OpOption {
+	return opOpt("WithPerChannel", func(o *opConfig) { o.x.perChannel = on })
+}
 
 // WithSigmaY gives [GaussianBlur] a different sigma along y; the default is
 // the x sigma. A sigma of 0 leaves that axis unblurred.
 func WithSigmaY(s float64) OpOption {
-	return opOptFunc(func(o *opConfig) { o.x.sigmaY, o.x.sigmaYSet = s, true })
+	return opOpt("WithSigmaY", func(o *opConfig) { o.x.sigmaY, o.x.sigmaYSet = s, true })
 }
 
 // WithColors sets the colours [AdaptiveThreshold] and [BinaryDither] give to
 // pixels above (upper, default white) and at or below (lower, default black)
 // their threshold. A nil colour keeps the default.
 func WithColors(upper, lower color.Color) OpOption {
-	return opOptFunc(func(o *opConfig) { o.x.upper, o.x.lower = upper, lower })
+	return opOpt("WithColors", func(o *opConfig) { o.x.upper, o.x.lower = upper, lower })
 }
 
 // WithSyncChannels chooses whether [AutoLevel] scales the three colour
 // channels by one common gain (true, the default, which keeps hue) or maps
 // each channel through the luminance curve.
-func WithSyncChannels(on bool) OpOption { return opOptFunc(func(o *opConfig) { o.x.noSync = !on }) }
+func WithSyncChannels(on bool) OpOption {
+	return opOpt("WithSyncChannels", func(o *opConfig) { o.x.noSync = !on })
+}
 
 // WithGrayFormat makes [Grayscale] return a gray-model image instead of an RGB
 // image holding equal channels (default false).
-func WithGrayFormat(on bool) OpOption { return opOptFunc(func(o *opConfig) { o.x.grayFormat = on }) }
+func WithGrayFormat(on bool) OpOption {
+	return opOpt("WithGrayFormat", func(o *opConfig) { o.x.grayFormat = on })
+}
 
 // WithQuantizer selects the palette method of [Quantize] (default
 // [QuantizerWu]).
-func WithQuantizer(q Quantizer) OpOption { return opOptFunc(func(o *opConfig) { o.x.quantizer = q }) }
+func WithQuantizer(q Quantizer) OpOption {
+	return opOpt("WithQuantizer", func(o *opConfig) { o.x.quantizer = q })
+}
 
 // WithQuantizeAlpha selects how [Quantize] treats alpha (default
 // [QuantizeAlphaFull]).
 func WithQuantizeAlpha(a QuantizeAlpha) OpOption {
-	return opOptFunc(func(o *opConfig) { o.x.qalpha = a })
+	return opOpt("WithQuantizeAlpha", func(o *opConfig) { o.x.qalpha = a })
 }
 
-// WithDither selects the dither of [Quantize], [Dither] and [BinaryDither]
-// (default [DitherNone] for Quantize, [DitherFloydSteinberg] for the others).
-func WithDither(d Dither) OpOption { return opOptFunc(func(o *opConfig) { o.x.dither = d }) }
+// WithDither selects the dither of [Quantize] (default [DitherNone]). It is
+// read only by Quantize and ignored by every other op: [DitherToPalette] and
+// [BinaryDither] take their dither as an argument, and GIF encoding takes it
+// from [GIFOptions].Dither.
+func WithDither(d Dither) OpOption { return opOpt("WithDither", func(o *opConfig) { o.x.dither = d }) }
 
-// WithDitherScale scales the strength of a dither (default 1): ordered
+// WithDitherScale scales the strength of the dither of [Quantize],
+// [DitherToPalette] and [BinaryDither] (default 1): ordered
 // dithers scale their threshold amplitude, error diffusion the diffused error.
 // At 0 every dither is a plain nearest-colour mapping.
 func WithDitherScale(s float64) OpOption {
-	return opOptFunc(func(o *opConfig) { o.x.scale, o.x.scaleSet = s, true })
+	return opOpt("WithDitherScale", func(o *opConfig) { o.x.scale, o.x.scaleSet = s, true })
 }
 
 // WithArea limits [Vignette] and [Glow] to a rectangle (default the whole
 // image). The effect centres on the rectangle and is zero outside it.
-func WithArea(r image.Rectangle) OpOption { return opOptFunc(func(o *opConfig) { o.x.area = r }) }
+func WithArea(r image.Rectangle) OpOption {
+	return opOpt("WithArea", func(o *opConfig) { o.x.area = r })
+}
 
 // WithOpacity scales the source alpha of [Composite] and [Fill] (default 1).
 func WithOpacity(a float64) OpOption {
-	return opOptFunc(func(o *opConfig) { o.x.opacity, o.x.opacitySet = a, true })
+	return opOpt("WithOpacity", func(o *opConfig) { o.x.opacity, o.x.opacitySet = a, true })
 }
 
 // WithBlend selects the blend mode of [Composite] and [Fill] (default
 // [BlendNormal]).
-func WithBlend(m BlendMode) OpOption { return opOptFunc(func(o *opConfig) { o.x.blend = m }) }
+func WithBlend(m BlendMode) OpOption { return opOpt("WithBlend", func(o *opConfig) { o.x.blend = m }) }
 
 // WithComposition selects the Porter–Duff operator of [Composite] and [Fill]
 // (default [CompSrcOver]).
 func WithComposition(a AlphaComposition) OpOption {
-	return opOptFunc(func(o *opConfig) { o.x.comp = a })
+	return opOpt("WithComposition", func(o *opConfig) { o.x.comp = a })
 }
 
 // WithMaskLuminance makes [ApplyMask] read the mask's luminance (weighted by
 // its alpha) instead of its alpha channel.
-func WithMaskLuminance(on bool) OpOption { return opOptFunc(func(o *opConfig) { o.x.maskLuma = on }) }
+func WithMaskLuminance(on bool) OpOption {
+	return opOpt("WithMaskLuminance", func(o *opConfig) { o.x.maskLuma = on })
+}
 
 // WithEqualization sets the options of [HistogramEqualization]: the number of
 // luminance levels (default 256) and the number of tiles per side for the
 // adaptive-tile method (default 8).
 func WithEqualization(levels, tiles int) OpOption {
-	return opOptFunc(func(o *opConfig) { o.x.eqLevels, o.x.eqTiles = levels, tiles })
+	return opOpt("WithEqualization", func(o *opConfig) { o.x.eqLevels, o.x.eqTiles = levels, tiles })
 }
 
 // WithClipLimit turns on histogram clipping for [HistogramEqualization] at
 // limit counts per bin (default 350 when clipping is on without a limit). The
 // excess is spread evenly over all bins.
 func WithClipLimit(limit float64) OpOption {
-	return opOptFunc(func(o *opConfig) { o.x.eqClip, o.x.eqLimit, o.x.eqLimitSet = true, limit, true })
+	return opOpt("WithClipLimit", func(o *opConfig) { o.x.eqClip, o.x.eqLimit, o.x.eqLimitSet = true, limit, true })
 }
 
 // WithEqualizeMethod selects the algorithm of [HistogramEqualization] (default
 // [EqualizeGlobal]).
 func WithEqualizeMethod(m EqualizeMethod) OpOption {
-	return opOptFunc(func(o *opConfig) { o.x.eqMethod = m })
+	return opOpt("WithEqualizeMethod", func(o *opConfig) { o.x.eqMethod = m })
 }
 
 func opColorParam(c color.Color, def [4]int) []int {

@@ -411,11 +411,11 @@ func (f *File) commonProps(l layers.Layer, rec *rawLayer, st *layerState) error 
 	st.ranges = rec.ranges
 	st.name = f.layerName(rec)
 	l.SetName(st.name)
-	_ = l.SetOpacity(float64(rec.opacity) / 255)
+	l.SetOpacity(float64(rec.opacity) / 255)
 	st.fill = 1
 	if b := rec.block("iOpa"); b != nil && len(b.Data) >= 1 {
 		st.fill = float64(b.Data[0]) / 255
-		_ = l.SetFillOpacity(st.fill)
+		l.SetFillOpacity(st.fill)
 	}
 	l.SetVisible(rec.flags&2 == 0)
 	l.SetClipToBelow(rec.clip == 1)

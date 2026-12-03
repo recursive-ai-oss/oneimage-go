@@ -86,12 +86,35 @@ type Decoder interface {
 	Decode(data []byte, req *DecodeRequest) (*Image, error)
 }
 
-// Encoder writes one format.
+// ReaderAtDecoder is implemented by decoders that can read a file lazily from
+// an [io.ReaderAt] instead of holding all of it in memory: a tiled format
+// fetching only the tiles a region needs, for example. [OpenReaderAt] uses it
+// when the format's decoder has it and keeps no copy of the file; for every
+// other decoder the core reads the whole input into memory first. The
+// contract of [Decoder] applies: hostile input, no panic, every allocation
+// within the limits.
+type ReaderAtDecoder interface {
+	Decoder
+	// IdentifyReaderAt is [Decoder.Identify] over a file of size bytes.
+	IdentifyReaderAt(r io.ReaderAt, size int64, lim Limits) (Info, error)
+	// DecodeReaderAt is [Decoder.Decode] over a file of size bytes.
+	DecodeReaderAt(r io.ReaderAt, size int64, req *DecodeRequest) (*Image, error)
+}
+
+// Encoder writes one format. An encoder that restricts its input (one frame,
+// some pixel formats) also implements [InfoEncoder].
+//
+// Every built-in encoder documents its options type on the format's entry
+// point ([PNGOptions], [JPEGOptions], [GIFOptions], [WebPOptions],
+// [TIFFOptions], [BMPOptions], [ICOOptions]); [Format.NewOptions] returns a
+// fresh zero value of it for generic callers.
 type Encoder interface {
-	// Encode writes img. opts is nil for defaults, or the format's options
-	// type (for PNG, *[PNGOptions]); any other type is an [ErrOperation]. The
-	// output depends only on img and opts.
-	Encode(w io.Writer, img *Image, opts any) error
+	// Encode writes img. opts is nil for defaults, or a pointer to the
+	// format's options type (for PNG, *[PNGOptions]); any other type is an
+	// [ErrOperation]. req carries the call's limits, parallelism and context;
+	// a nil req means the default limits, one goroutine per core and no
+	// cancellation. The output depends only on img and opts, never on req.
+	Encode(w io.Writer, img *Image, opts any, req *EncodeRequest) error
 }
 
 // Format describes a registered image format. Packages outside the core
@@ -109,7 +132,14 @@ type Format struct {
 	Sniff func(head []byte) bool
 	// Decoder and Encoder are optional: a format may only read or only write.
 	Decoder Decoder
+	// Encoder writes the format; nil for a format that is only read.
 	Encoder Encoder
+	// NewOptions, when set, returns a new zero options value for the encoder,
+	// the pointer type [Encoder.Encode] accepts (a *[PNGOptions] for "png"). It
+	// lets generic code, such as a command-line tool or a web handler, fill
+	// in a format's options by field name without knowing the type. Nil means
+	// the format takes no options.
+	NewOptions func() any
 }
 
 // SniffLength is how many leading bytes Sniff functions are given.
@@ -155,11 +185,13 @@ func FormatNames() []string {
 	return names
 }
 
-// LookupFormat finds a registered format by name, ignoring ASCII case.
+// LookupFormat finds a registered format by name, ignoring ASCII case. A name
+// that matches no format is tried as a file extension, so "jpg" and "tif"
+// find "jpeg" and "tiff" (see [FormatForExtension]); a format's own name wins.
 func LookupFormat(name string) (Format, bool) {
 	regMu.RLock()
 	defer regMu.RUnlock()
-	return lookupIn(formats, name)
+	return lookupFormatIn(formats, name)
 }
 
 // FormatForExtension finds a registered format by file extension, compared
@@ -208,6 +240,11 @@ type decodeConfig struct {
 	orient    int // 0 unset, 1 on, -1 off
 	check     func() error
 	ctx       context.Context
+
+	// ra and raSize, set by a Source whose decoder reads a ReaderAt, stand in
+	// for the data bytes in decodeBytes.
+	ra     io.ReaderAt
+	raSize int64
 }
 
 // WithKeepIndexed asks for palette images as *image.Paletted.
@@ -298,8 +335,13 @@ func (c *decodeConfig) pick(data []byte) (Format, error) {
 
 // Decode reads an image from r in any registered format, detected from its
 // first bytes. The whole input is read into memory first, up to
-// Limits.MaxInputBytes. Animated images give every frame. Pixels come as
-// stored; [WithAutoOrient] turns them upright (see also [Open]).
+// Limits.MaxInputBytes. Animated images give every frame.
+//
+// Pixels come upright, as from [Open] and [Thumbnail]: a stored Exif
+// orientation is applied and Metadata.Orientation reads 1 afterwards.
+// WithAutoOrient(false) returns the pixels as stored. A call that also asks
+// for a [WithRegion] or [WithScale] works in the stored frame, so it keeps
+// the stored orientation unless WithAutoOrient(true) is given.
 func Decode(r io.Reader, opts ...DecodeOption) (*Image, error) {
 	return DecodeContext(context.Background(), r, opts...)
 }
@@ -333,7 +375,13 @@ func DecodeBytesContext(ctx context.Context, data []byte, opts ...DecodeOption) 
 // [WithAutoOrient], turns the pixels upright.
 func decodeOriented(data []byte, c *decodeConfig) (*Image, error) {
 	img, err := decodeBytes(data, c)
-	if err != nil || c.orient <= 0 {
+	if err == nil && img.Metadata.Orientation == 0 {
+		img.Metadata.Orientation = exifOrientation(img.Metadata.Exif)
+	}
+	if err != nil || c.orient < 0 {
+		return img, err
+	}
+	if c.orient == 0 && (!c.req.Region.Empty() || c.req.ScaleDenominator > 1) {
 		return img, err
 	}
 	o := img.Metadata.Orientation
@@ -367,7 +415,7 @@ func decodeBytes(data []byte, c *decodeConfig) (*Image, error) {
 	req := c.req
 	req.Region = req.Region.Canon()
 	cropAfter := image.Rectangle{}
-	if rd, ok := f.Decoder.(RowDecoder); ok && !req.Region.Empty() && req.ScaleDenominator <= 1 && caps&(CapRegion|CapRandomAccess|CapRenderSize) == 0 {
+	if rd, ok := f.Decoder.(RowDecoder); ok && data != nil && !req.Region.Empty() && req.ScaleDenominator <= 1 && caps&(CapRegion|CapRandomAccess|CapRenderSize) == 0 {
 		// Only the region's rows are held, however large the frame is.
 		req.Limits = req.Limits.Resolved()
 		if img, handled, err := decodeRegionRows(f, rd, data, &req); handled {
@@ -391,7 +439,12 @@ func decodeBytes(data []byte, c *decodeConfig) (*Image, error) {
 	if caps&CapRenderSize == 0 {
 		req.RenderSize = image.Point{}
 	}
-	img, err := f.Decoder.Decode(data, &req)
+	var img *Image
+	if rad, ok := f.Decoder.(ReaderAtDecoder); ok && data == nil && c.ra != nil {
+		img, err = rad.DecodeReaderAt(c.ra, c.raSize, &req)
+	} else {
+		img, err = f.Decoder.Decode(data, &req)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -483,14 +536,15 @@ func identifyBytes(data []byte, c *decodeConfig) (Info, error) {
 	return normalizeInfo(info, c.req.Limits)
 }
 
-// Encode writes img in the named format. img may be any image.Image; an *Image
+// Encode writes img in the named format, given as a name or a registered
+// extension ("png", "jpg", ".tif"; see [LookupFormat]). img may be any image.Image; an *Image
 // brings its frames, metadata and format details along. opts is nil for the
 // defaults or the format's options type (*[PNGOptions] for "png").
 //
 // Before the encoder runs, the Exif block of an *Image is corrected for the
 // image's size and orientation (see [ExifForOutput]); a block that cannot be
 // parsed is dropped rather than written with stale tags. Encoders that list
-// the pixel formats they take (see [FormatEncoder]) get frames converted to the
+// the pixel formats they take (see [InfoEncoder]) get frames converted to the
 // best of them.
 func Encode(w io.Writer, img image.Image, format string, opts any, eopts ...EncodeOption) error {
 	return EncodeContext(context.Background(), w, img, format, opts, eopts...)
@@ -499,7 +553,7 @@ func Encode(w io.Writer, img image.Image, format string, opts any, eopts ...Enco
 // EncodeContext is [Encode] that stops when ctx is cancelled: the context is
 // checked before encoding starts and at every write to w, so an encoder that
 // writes as it goes is interrupted within one buffer, and it is passed to a
-// [LimitedEncoder] as [EncodeRequest.Context]. The error is ctx.Err().
+// encoder as [EncodeRequest.Context]. The error is ctx.Err().
 func EncodeContext(ctx context.Context, w io.Writer, img image.Image, format string, opts any, eopts ...EncodeOption) error {
 	var c encodeConfig
 	for _, o := range eopts {
@@ -532,10 +586,7 @@ func EncodeContext(ctx context.Context, w io.Writer, img image.Image, format str
 	if err != nil {
 		return err
 	}
-	if le, ok := f.Encoder.(LimitedEncoder); ok {
-		return le.EncodeLimited(w, prepared, opts, &EncodeRequest{Limits: c.resolvedLimits(), Parallelism: workersFor(c.par), Context: ctx})
-	}
-	return f.Encoder.Encode(w, prepared, opts)
+	return f.Encoder.Encode(w, prepared, opts, &EncodeRequest{Limits: c.resolvedLimits(), Parallelism: workersFor(c.par), Context: ctx})
 }
 
 // EncodeBytes is Encode into a new byte slice.

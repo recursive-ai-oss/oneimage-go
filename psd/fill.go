@@ -118,14 +118,14 @@ func parsePattern(d []byte) (string, *layers.EffectPattern) {
 	if len(planes) < want {
 		return "", nil
 	}
-	pat := &layers.EffectPattern{ID: id, Width: w, Height: h, RGBA: make([]uint8, w*h*4)}
+	pat := &layers.EffectPattern{ID: id, Width: w, Height: h, NRGBA: make([]uint8, w*h*4)}
 	for i := 0; i < w*h; i++ {
 		if want == 3 {
-			pat.RGBA[i*4], pat.RGBA[i*4+1], pat.RGBA[i*4+2] = planes[0][i], planes[1][i], planes[2][i]
+			pat.NRGBA[i*4], pat.NRGBA[i*4+1], pat.NRGBA[i*4+2] = planes[0][i], planes[1][i], planes[2][i]
 		} else {
-			pat.RGBA[i*4], pat.RGBA[i*4+1], pat.RGBA[i*4+2] = planes[0][i], planes[0][i], planes[0][i]
+			pat.NRGBA[i*4], pat.NRGBA[i*4+1], pat.NRGBA[i*4+2] = planes[0][i], planes[0][i], planes[0][i]
 		}
-		pat.RGBA[i*4+3] = 255
+		pat.NRGBA[i*4+3] = 255
 	}
 	return id, pat
 }
@@ -289,7 +289,7 @@ func patternID(p *layers.EffectPattern) string {
 	}
 	h := sha256.New()
 	_ = binary.Write(h, binary.BigEndian, [2]uint32{uint32(p.Width), uint32(p.Height)})
-	h.Write(p.RGBA)
+	h.Write(p.NRGBA)
 	s := h.Sum(nil)
 	return fmt.Sprintf("%x-%x-%x-%x-%x", s[0:4], s[4:6], s[6:8], s[8:10], s[10:16])
 }
@@ -305,7 +305,7 @@ func patternBlock(ids []string, pats map[string]*layers.EffectPattern) []byte {
 		for c := 0; c < 3; c++ {
 			data := make([]byte, w*h)
 			for i := range data {
-				data[i] = p.RGBA[i*4+c]
+				data[i] = p.NRGBA[i*4+c]
 			}
 			body := be.AppendUint32(nil, 8)
 			body = append(body, rectBytes(0, 0, h, w)...)
