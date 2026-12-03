@@ -315,9 +315,7 @@ type encodeConfig struct {
 
 // resolvedLimits is the call's limits with defaults filled in.
 func (c *encodeConfig) resolvedLimits() Limits {
-	l := c.limits.Resolved()
-	l.par = workersFor(c.par)
-	return l
+	return c.limits.Resolved()
 }
 
 // WithEncodeRegistry looks the format up in r instead of the process-wide
@@ -429,7 +427,7 @@ func prepareEncode(img *Image, enc Encoder, c *encodeConfig) (*Image, error) {
 		return nil, err
 	}
 	out := *img
-	out.par = lim.par
+	out.par = workersFor(c.par)
 	var info EncoderInfo
 	if ie, ok := enc.(InfoEncoder); ok {
 		info = ie.EncoderInfo()

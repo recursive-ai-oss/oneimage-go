@@ -13,10 +13,6 @@ type encodeOptFunc func(*encodeConfig)
 
 func (f encodeOptFunc) applyEncode(c *encodeConfig) { f(c) }
 
-type opOptFunc func(*opConfig)
-
-func (f opOptFunc) applyOp(c *opConfig) { f(c) }
-
 // namedOpOption is an operation option that records its name on the config,
 // so [Describe] can report the options an operation does not read.
 type namedOpOption struct {

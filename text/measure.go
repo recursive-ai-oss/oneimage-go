@@ -53,7 +53,8 @@ func (fc *face) glyphOutline(g onefont.GlyphID) *outline {
 
 // Measure lays out text and reports its size, ink bounds and lines. Text is
 // UTF-8 and offsets in the results are byte offsets. Measuring never depends
-// on Options.Hinting, ColorFonts or Path.
+// on Options.Hinting, ColorFonts or Path. o is read during the call and not
+// kept; a nil o or one without a Font is an error wrapping [oneimage.ErrOperation].
 func Measure(text string, o *Options) (Metrics, error) {
 	l, err := newLayout(text, o)
 	if err != nil {

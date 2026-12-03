@@ -346,17 +346,17 @@ func (l *layout) place() {
 		ta := o.Alignment
 		if ln.rtl {
 			switch ta {
-			case AlignStart:
-				ta = AlignEnd
-			case AlignEnd:
-				ta = AlignStart
+			case LineStart:
+				ta = LineEnd
+			case LineEnd:
+				ta = LineStart
 			}
 		}
 		ln.left = l.bx
 		switch ta {
-		case AlignLineCenter:
+		case LineCenter:
 			ln.left += slack / 2
-		case AlignEnd:
+		case LineEnd:
 			ln.left += slack
 		}
 		ln.baseline = ln.top + ln.asc
@@ -379,7 +379,7 @@ func (l *layout) blockGeometry() {
 		l.blockH += l.lines[i].pitch
 	}
 	l.blockW = l.widest
-	if o.WrappingLength > 0 && o.Alignment != AlignStart {
+	if o.WrappingLength > 0 && o.Alignment != LineStart {
 		l.blockW = o.WrappingLength
 	}
 	l.bx = o.Origin.X

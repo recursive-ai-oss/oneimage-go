@@ -30,8 +30,8 @@ func TestRenderOneZeroSideFollowsAspect(t *testing.T) {
 			t.Errorf("Render(%d,%d) = %v, want %dx%d", c.w, c.h, b, c.ew, c.eh)
 		}
 	}
-	if _, err := d.Render(-1, 10); !errors.Is(err, oneimage.ErrFormat) {
-		t.Errorf("negative side: %v", err)
+	if _, err := d.Render(-1, 10); !errors.Is(err, oneimage.ErrOperation) {
+		t.Errorf("negative side: %v, want ErrOperation (one rule for every renderer)", err)
 	}
 	// The region render sizes the same way.
 	pm, err := d.RenderRegion(100, 0, image.Rect(0, 0, 100, 50))
@@ -156,4 +156,23 @@ func textFontBytes(t testing.TB, name string) []byte {
 		t.Fatal(err)
 	}
 	return data
+}
+
+// The registered format applies the same zero-side rule as Render.
+func TestDecodeRenderSizeZeroSide(t *testing.T) {
+	for _, c := range []struct{ w, h, ew, eh int }{{100, 0, 100, 50}, {0, 10, 20, 10}, {0, 0, 40, 20}, {8, 6, 8, 6}} {
+		img, err := oneimage.DecodeBytes([]byte(apiDoc), oneimage.WithRenderSize(c.w, c.h))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if b := img.Bounds(); b.Dx() != c.ew || b.Dy() != c.eh {
+			t.Errorf("WithRenderSize(%d, %d) = %dx%d, want %dx%d", c.w, c.h, b.Dx(), b.Dy(), c.ew, c.eh)
+		}
+	}
+	if _, err := oneimage.DecodeBytes([]byte(apiDoc), oneimage.WithRenderSize(-1, 5)); !errors.Is(err, oneimage.ErrOperation) {
+		t.Errorf("negative side: %v, want ErrOperation", err)
+	}
+	if _, err := Render([]byte(apiDoc), -1, 5); !errors.Is(err, oneimage.ErrOperation) {
+		t.Errorf("Render negative side: %v, want ErrOperation", err)
+	}
 }

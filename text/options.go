@@ -38,18 +38,18 @@ const (
 	AlignBottom
 )
 
-// Alignment aligns each line inside the block. AlignStart and AlignEnd follow the
+// Alignment aligns each line inside the block. LineStart and LineEnd follow the
 // paragraph direction: the start of a right-to-left paragraph is its right
 // edge. Centre and End use the slack against the wrapping length, or against
 // the widest line when there is none.
 type Alignment uint8
 
-// Line alignments. AlignLineCenter is not AlignCenter, which places the whole
+// Line alignments. LineCenter is not AlignCenter, which places the whole
 // block ([HorizontalAlignment]).
 const (
-	AlignStart Alignment = iota
-	AlignLineCenter
-	AlignEnd
+	LineStart Alignment = iota
+	LineCenter
+	LineEnd
 )
 
 // Justification stretches lines to the wrapping length. Every line with
@@ -246,7 +246,7 @@ type Options struct {
 	HorizontalAlignment HorizontalAlignment
 	// VerticalAlignment places the block on Origin; the default is AlignTop.
 	VerticalAlignment VerticalAlignment
-	// Alignment aligns each line in the block; the default is AlignStart.
+	// Alignment aligns each line in the block; the default is LineStart.
 	Alignment Alignment
 	// Justification stretches lines to WrappingLength; the default is none.
 	Justification Justification

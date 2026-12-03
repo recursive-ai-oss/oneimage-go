@@ -197,7 +197,7 @@ func (l *layout) placeVertical() {
 		l.blockH += l.lines[i].pitch
 	}
 	length := l.widest
-	if wl > 0 && o.Alignment != AlignStart {
+	if wl > 0 && o.Alignment != LineStart {
 		length = wl
 	}
 	l.blockW = length
@@ -232,9 +232,9 @@ func (l *layout) placeVertical() {
 		slack := length - ln.adv
 		ln.left = l.by
 		switch o.Alignment {
-		case AlignLineCenter:
+		case LineCenter:
 			ln.left += slack / 2
-		case AlignEnd:
+		case LineEnd:
 			ln.left += slack
 		}
 		ln.baseline = ln.top + ln.pitch - ln.asc

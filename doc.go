@@ -126,11 +126,14 @@
 // # Streaming writers
 //
 // [NewPNGWriter], [NewJPEGWriter], [NewTIFFWriter] and [NewBMPWriter] take the
-// destination, the size and a [PixelFormat], then rows or bands in order.
+// destination, the size and a [PixelFormat], then rows or bands from the top
+// of the image down.
 // WriteBands does not close the writer; Close finishes the file, can be called
 // again (it returns its first result) and never closes the destination. None of
 // them is safe for concurrent use. The TIFF writer needs an io.WriteSeeker
-// because the format puts the first directory's offset in the header.
+// because the format puts the first directory's offset in the header. So does
+// the BMP writer for the default bottom-up file, which stores the last row
+// first; with BMPOptions.TopDown any io.Writer will do.
 //
 // # Errors and limits
 //

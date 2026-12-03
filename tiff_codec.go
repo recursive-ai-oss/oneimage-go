@@ -238,7 +238,8 @@ func (w *tiffWork) jpegChunk(p *tiffPage, data []byte, rawLen, cw, rows, nsc, ro
 		w.jbuf = append(append(w.jbuf[:0], t...), data[2:]...)
 		stream = w.jbuf
 	}
-	d := newJPEGDec(stream, p.lim, nil)
+	// The chunks of a TIFF are already decoded in parallel.
+	d := newJPEGDec(stream, p.lim, 1, nil)
 	d.tiffRGB = p.Photometric != 6
 	d.tiffMode = true
 	pm, err := d.decode()

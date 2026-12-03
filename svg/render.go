@@ -61,8 +61,13 @@ func (r *renderer) cancelled() error {
 	return ctxErr(r.ctx)
 }
 
-func newRenderer(d *Document, _ any) *renderer {
-	return &renderer{doc: d, cfg: d.cfg, lim: &d.cfg.limits, budget: &sharedBudget{segments: d.cfg.budget.segments}}
+// newRenderer starts a renderer for d that counts against b; a nil b is a
+// fresh budget holding what parsing already counted.
+func newRenderer(d *Document, b *sharedBudget) *renderer {
+	if b == nil {
+		b = newBudget(d.cfg.budget.segments.Load())
+	}
+	return &renderer{doc: d, cfg: d.cfg, lim: &d.cfg.limits, budget: b}
 }
 
 // rctx is the drawing context passed down the tree.
@@ -106,21 +111,9 @@ func checkOutput(w, h int, lim oneimage.Limits) error {
 	return lim.CheckFrame(formatName, w, h)
 }
 
-// renderSize resolves a requested output size: both zero is the natural size
-// rounded up, one zero side follows the document's aspect ratio (rounded up,
-// at least 1), and a negative side is an error.
+// renderSize resolves a requested output size by [oneimage.FitRenderSize].
 func (d *Document) renderSize(width, height int) (int, int, error) {
-	switch {
-	case width < 0 || height < 0:
-		return 0, 0, &oneimage.FormatError{Format: formatName, Msg: "the output size must not be negative"}
-	case width == 0 && height == 0:
-		width, height = d.PixelSize()
-	case width == 0:
-		width = ceilPx(float64(height) * d.w / d.h)
-	case height == 0:
-		height = ceilPx(float64(width) * d.h / d.w)
-	}
-	return width, height, nil
+	return oneimage.FitRenderSize(d.w, d.h, width, height)
 }
 
 // Render draws the document at width by height pixels. Both zero means the
@@ -155,9 +148,16 @@ func (d *Document) RenderRegion(width, height int, region image.Rectangle, opts 
 // RenderRegionContext is [Document.RenderRegion] that stops when ctx is done;
 // see [Document.RenderContext].
 func (d *Document) RenderRegionContext(ctx context.Context, width, height int, region image.Rectangle, opts ...RenderOption) (*oneimage.Pixmap, error) {
+	pm, _, err := d.renderRegion(ctx, width, height, region, opts)
+	return pm, err
+}
+
+// renderRegion is RenderRegionContext that also returns the budget the render
+// counted against, so tests can compare totals.
+func (d *Document) renderRegion(ctx context.Context, width, height int, region image.Rectangle, opts []RenderOption) (*oneimage.Pixmap, *sharedBudget, error) {
 	width, height, err := d.renderSize(width, height)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	rc := renderConfig{bg: d.cfg.bg}
 	for _, o := range opts {
@@ -166,36 +166,46 @@ func (d *Document) RenderRegionContext(ctx context.Context, width, height int, r
 		}
 	}
 	if err := checkOutput(width, height, d.cfg.imgLimits); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	region = region.Intersect(image.Rect(0, 0, width, height))
 	if region.Empty() {
-		return nil, &oneimage.FormatError{Format: formatName, Msg: "the region is outside the render"}
+		return nil, nil, &oneimage.FormatError{Format: formatName, Msg: "the region is outside the render"}
 	}
 	if err := d.cfg.imgLimits.CheckFrame(formatName, region.Dx(), region.Dy()); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	out := oneimage.NewPixmap(image.Rect(0, 0, region.Dx(), region.Dy()), oneimage.NRGBA8)
+	// The text, image and path-segment budgets are those of the render, not of
+	// a band: the first band is charged to the render's counters, and the
+	// bands after it draw the same elements again for their own rows without
+	// being charged twice, so the total does not depend on how many bands the
+	// size splits into. Each later band is still held to the limits alone.
+	rb := newBudget(d.cfg.budget.segments.Load())
 	// Offscreen work goes band by band so memory follows the region's width.
 	bandRows := max(1, min(region.Dy(), (4<<20)/region.Dx()))
 	for y := region.Min.Y; y < region.Max.Y; y += bandRows {
 		if err := ctxErr(ctx); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		band := image.Rect(region.Min.X, y, region.Max.X, min(y+bandRows, region.Max.Y))
-		l, err := d.renderBand(ctx, width, height, band)
+		b := rb
+		if y > region.Min.Y {
+			b = newBudget(d.cfg.budget.segments.Load())
+		}
+		l, err := d.renderBand(ctx, width, height, band, b)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		l.underlay(rc.bg)
 		off := (band.Min.Y - region.Min.Y) * out.Stride
 		l.toStraight8(out.Pix8[off:], out.Stride, band)
 	}
-	return out, nil
+	return out, rb, nil
 }
 
-func (d *Document) renderBand(ctx context.Context, width, height int, band image.Rectangle) (*layer, error) {
-	r := newRenderer(d, nil)
+func (d *Document) renderBand(ctx context.Context, width, height int, band image.Rectangle, b *sharedBudget) (*layer, error) {
+	r := newRenderer(d, b)
 	r.ctx = ctx
 	r.canvas = image.Rect(0, 0, width, height)
 	l := newLayer(band)

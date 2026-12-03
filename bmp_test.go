@@ -5,6 +5,7 @@ import (
 	"errors"
 	"image"
 	"image/color"
+	"io"
 	"testing"
 
 	"recursiveai.org/go/oneimage"
@@ -24,7 +25,15 @@ func equalRGBA(t *testing.T, a, b image.Image) {
 func TestBMPRoundTrip(t *testing.T) {
 	for _, alpha := range []bool{false, true} {
 		for _, size := range [][2]int{{1, 1}, {3, 5}, {17, 4}, {64, 33}} {
-			src := noisy(size[0], size[1], alpha, 7)
+			var src image.Image = noisy(size[0], size[1], alpha, 7)
+			if !alpha {
+				// A pixel format without alpha is written at 24 bits.
+				rgb, err := oneimage.FromImage(src).Convert(oneimage.RGB8)
+				if err != nil {
+					t.Fatal(err)
+				}
+				src = rgb
+			}
 			var buf bytes.Buffer
 			if err := oneimage.EncodeBMP(&buf, src, nil); err != nil {
 				t.Fatal(err)
@@ -262,4 +271,62 @@ func BenchmarkBMP(b *testing.B) {
 			oneimage.EncodeBMP(&bytes.Buffer{}, src, nil)
 		}
 	})
+}
+
+// BitsPerPixel 0 follows the pixel format, not the pixels: an NRGBA image
+// whose pixels are all opaque is still written at 32 bits, as the streaming
+// writer writes it.
+func TestBMPDepthFollowsFormat(t *testing.T) {
+	src := noisy(5, 4, false, 3)
+	var whole bytes.Buffer
+	if err := oneimage.EncodeBMP(&whole, src, nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := int(whole.Bytes()[28]); got != 32 {
+		t.Fatalf("opaque NRGBA written at %d bits, want 32", got)
+	}
+	streamed := &seekBuf{}
+	bw, err := oneimage.NewBMPWriter(streamed, 5, 4, oneimage.NRGBA8, nil, oneimage.Metadata{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Bands come top to bottom; the writer seeks to each one's place.
+	for y := 0; y < 4; y += 2 {
+		if err := bw.WriteRows(src.SubImage(image.Rect(0, y, 5, y+2))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := bw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(whole.Bytes(), streamed.b) {
+		t.Fatal("one *BMPOptions{} gives different bytes from EncodeBMP and the writer")
+	}
+}
+
+// seekBuf is an in-memory io.WriteSeeker.
+type seekBuf struct {
+	b   []byte
+	pos int
+}
+
+func (s *seekBuf) Write(p []byte) (int, error) {
+	if end := s.pos + len(p); end > len(s.b) {
+		s.b = append(s.b, make([]byte, end-len(s.b))...)
+	}
+	copy(s.b[s.pos:], p)
+	s.pos += len(p)
+	return len(p), nil
+}
+
+func (s *seekBuf) Seek(off int64, whence int) (int64, error) {
+	switch whence {
+	case io.SeekStart:
+		s.pos = int(off)
+	case io.SeekCurrent:
+		s.pos += int(off)
+	case io.SeekEnd:
+		s.pos = len(s.b) + int(off)
+	}
+	return int64(s.pos), nil
 }

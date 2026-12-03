@@ -9,24 +9,27 @@ import (
 
 // BMPOptions configures the BMP encoder. The zero value is the default.
 type BMPOptions struct {
-	// BitsPerPixel is 0 (24 for an opaque image, 32 when any pixel has
-	// alpha), 24 (alpha is dropped) or 32.
+	// BitsPerPixel is 0, 24 (alpha is dropped) or 32. Zero follows the pixel
+	// format, in [EncodeBMP] and [NewBMPWriter] alike: 32 for a format with
+	// an alpha channel, whether or not any pixel is transparent, and 24 for
+	// one without.
 	BitsPerPixel int
 	// StripMetadata leaves out the ICC profile that would otherwise be
 	// embedded.
 	StripMetadata bool
 	// TopDown stores the rows from the top and writes the height as a negative
-	// number (the form a streaming writer needs, see [BMPWriter]). The default
-	// is the usual bottom-up order. Every common reader handles both.
+	// number. The default is the usual bottom-up order. Every common reader
+	// handles both. [BMPWriter] honours it too: a top-down file can be
+	// streamed to any io.Writer, a bottom-up one needs an io.WriteSeeker.
 	TopDown bool
 }
 
 // bmpEncoder writes uncompressed BMP, bottom-up unless [BMPOptions.TopDown].
 //
-// Only the first frame is written. An opaque image is 24 bits per pixel with
-// a 40-byte header. An image with any alpha below 255 is 32 bits per pixel
+// Only the first frame is written. A pixel format without alpha is 24 bits per
+// pixel with a 40-byte header. One with an alpha channel is 32 bits per pixel
 // with a version 4 header and BI_BITFIELDS masks (straight, not premultiplied,
-// alpha). When the image carries an ICC profile the header is version 5 and the
+// alpha), even if every pixel is opaque; BitsPerPixel 24 drops the alpha. When the image carries an ICC profile the header is version 5 and the
 // profile follows the pixels. Pixel data, not the file size field, is trusted
 // by readers, but both are written correctly. Output depends only on the image
 // and options.
@@ -39,6 +42,19 @@ func EncodeBMP(w io.Writer, img image.Image, opts *BMPOptions) error {
 		return fmt.Errorf("%w: no image to encode", ErrOperation)
 	}
 	return Encode(w, img, bmpName, opts)
+}
+
+// bmpDepth is the bit depth a BMP is written at: the one asked for, or for 0
+// the one the pixel format calls for, 32 with alpha and 24 without, whatever
+// the pixels hold. It is the rule of both [EncodeBMP] and [NewBMPWriter].
+func bmpDepth(asked int, format PixelFormat) int {
+	switch {
+	case asked != 0:
+		return asked
+	case format.HasAlpha():
+		return 32
+	}
+	return 24
 }
 
 // bmpHeader builds the file header and DIB header of a BMP of width x height
@@ -127,20 +143,18 @@ func (bmpEncoder) Encode(w io.Writer, img *Image, opts any, _ *EncodeRequest) er
 	if len(img.Frames) == 0 || img.Frames[0].Image == nil {
 		return fmt.Errorf("%w: image has no frames", ErrOperation)
 	}
-	pix, width, height, err := straightRGBA(img.Frames[0].Image)
+	src := FromImage(img.Frames[0].Image)
+	if src == nil {
+		return errNoPixels()
+	}
+	pix, width, height, err := straightRGBA(src)
 	if err != nil {
 		return err
 	}
 	if width < 1 || height < 1 || width > 1<<31-1 || height > 1<<31-1 {
 		return fmt.Errorf("%w: BMP size %dx%d is out of range", ErrOperation, width, height)
 	}
-	bpp := o.BitsPerPixel
-	if bpp == 0 {
-		bpp = 24
-		if !opaqueRGBA(pix) {
-			bpp = 32
-		}
-	}
+	bpp := bmpDepth(o.BitsPerPixel, src.Format)
 	var icc []byte
 	if !o.StripMetadata {
 		icc = img.Metadata.ICC

@@ -35,31 +35,35 @@ type optionSet struct {
 }
 
 type renderConfig struct {
-	w, h    int
-	noAA    bool
-	bg      *color.NRGBA
-	fonts   fontSettings
-	hasSize bool
+	w, h  int
+	noAA  bool
+	bg    *color.NRGBA
+	fonts fontSettings
 }
 
-// WithRenderSize stretches the picture over w by h pixels. The default is the
-// natural size of the picture (see [Info.Width]).
+// WithRenderSize stretches the picture over w by h pixels. Both sides zero (the
+// default) is the natural size of the picture (see [Info.Width]); one zero
+// side follows the natural aspect ratio, rounded up; a negative side is an
+// error wrapping [oneimage.ErrOperation] ([oneimage.FitRenderSize] states the
+// rule). Read by Render and RenderContext, and by the registered format.
 func WithRenderSize(w, h int) Option {
-	return func(c *optionSet) { c.w, c.h, c.hasSize = w, h, true }
+	return func(c *optionSet) { c.w, c.h = w, h }
 }
 
 // WithAntialiasing chooses smooth edges (the default, true) or the hard edges
-// GDI draws (false).
+// GDI draws (false). Read by Render and the registered formats.
 func WithAntialiasing(on bool) Option { return func(c *optionSet) { c.noAA = !on } }
 
 // WithBackground paints the picture over a colour; the default is a
 // transparent background. Raster operations that read the destination treat a
-// transparent destination as white.
+// transparent destination as white. Read by Render and the registered
+// formats.
 func WithBackground(c color.NRGBA) Option { return func(r *optionSet) { r.bg = &c } }
 
 // WithFonts gives text the faces of a collection; text names a face and the
 // renderer looks for it here first (see [WithFontSubstitutions] and
-// [WithDefaultFamily] for the other places it looks). Read by Render. The
+// [WithDefaultFamily] for the other places it looks). Read by Render and the
+// registered formats. The
 // collection is used while a render runs, so it must not change during one.
 // The svg package's WithFonts means the same.
 func WithFonts(c *text.FontCollection) Option {
@@ -68,7 +72,7 @@ func WithFonts(c *text.FontCollection) Option {
 
 // WithFontSubstitutions maps a face name, compared ignoring ASCII case, to
 // alternatives tried in order when the collection lacks the requested face.
-// The map is copied. Read by Render.
+// The map is copied. Read by Render and the registered formats.
 func WithFontSubstitutions(m map[string][]string) Option {
 	return func(s *optionSet) {
 		s.fonts.Substitutions = make(map[string][]string, len(m))
@@ -80,7 +84,7 @@ func WithFontSubstitutions(m map[string][]string) Option {
 
 // WithDefaultFamily names the family used when no other face is found; the
 // default is none, and text for which no face is found draws nothing. Read by
-// Render.
+// Render and the registered formats.
 func WithDefaultFamily(name string) Option {
 	return func(s *optionSet) { s.fonts.DefaultFamily = name }
 }
@@ -105,8 +109,12 @@ func (d *Document) RenderContext(ctx context.Context, opts ...Option) (*oneimage
 	}
 	c := set.renderConfig
 	pr := d.info.PictureRectangle
-	if !c.hasSize {
-		c.w, c.h = int(math.Round(pr.Width())), int(math.Round(pr.Height()))
+	// The natural size is the rounded one Identify reports, so a zero side
+	// follows the aspect ratio of the pixels the picture would get.
+	var err error
+	c.w, c.h, err = oneimage.FitRenderSize(math.Round(pr.Width()), math.Round(pr.Height()), c.w, c.h)
+	if err != nil {
+		return nil, err
 	}
 	if c.w < 1 || c.h < 1 || c.w > maxRenderSide || c.h > maxRenderSide || int64(c.w)*int64(c.h) > 1<<27 {
 		return nil, &oneimage.LimitError{Format: "metafile", Limit: "render size", Value: int64(c.w) * int64(c.h), Max: 1 << 27}

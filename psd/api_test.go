@@ -133,3 +133,30 @@ func ExampleNewFormat() {
 	fmt.Println(img.Format, img.Bounds().Dx(), img.Bounds().Dy())
 	// Output: psd 2 2
 }
+
+// The format hands out a zero *EncodeOptions that encodes like nil options,
+// and a field set through it takes effect.
+func TestFormatNewOptions(t *testing.T) {
+	f := psd.NewFormat()
+	if f.NewOptions == nil {
+		t.Fatal("psd format has no NewOptions")
+	}
+	o, ok := f.NewOptions().(*psd.EncodeOptions)
+	if !ok || o == nil {
+		t.Fatalf("NewOptions returned %T", f.NewOptions())
+	}
+	img := apiImage()
+	a, err := oneimage.EncodeBytes(img, "psd", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := oneimage.EncodeBytes(img, "psd", o)
+	if err != nil || !bytes.Equal(a, b) {
+		t.Fatalf("zero options differ from nil: %v", err)
+	}
+	o.Compression = psd.Raw
+	c, err := oneimage.EncodeBytes(img, "psd", o)
+	if err != nil || bytes.Equal(a, c) {
+		t.Fatalf("Raw compression did not change the output: %v", err)
+	}
+}

@@ -332,6 +332,7 @@ func parseGIF(data []byte, lim Limits) (*gifFile, error) {
 
 func (gifDecoder) Decode(data []byte, req *DecodeRequest) (*Image, error) {
 	lim := req.Limits.Resolved()
+	par := workersFor(req.Parallelism)
 	f, err := parseGIF(data, lim)
 	if err != nil {
 		return nil, err
@@ -367,7 +368,7 @@ func (gifDecoder) Decode(data []byte, req *DecodeRequest) (*Image, error) {
 		lzwErr   error
 	}
 	// Batches bound how many decoded frames wait to be drawn.
-	batch := max(4, 4*lim.workers())
+	batch := max(4, 4*par)
 	for base := 0; base < nf; base += batch {
 		end := min(base+batch, nf)
 		fd := make([]gifFrameData, end-base)
@@ -403,7 +404,7 @@ func (gifDecoder) Decode(data []byte, req *DecodeRequest) (*Image, error) {
 			fd[i-base].pal = pal
 			pending += int64(pixels)
 		}
-		parallelRows(lim.workers(), end-base, pending, func(lo, hi int) {
+		parallelRows(par, end-base, pending, func(lo, hi int) {
 			var lz lzw.Decoder
 			var packed []byte
 			for i := lo; i < hi; i++ {

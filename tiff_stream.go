@@ -14,7 +14,7 @@ func (tiffDecoder) DecodeRows(data []byte, req *DecodeRequest, frame, rows int, 
 		return false, nil
 	}
 	lim := req.Limits.Resolved()
-	_, pages, err := tiffOpen(data, lim, false)
+	_, pages, err := tiffOpen(data, lim, workersFor(req.Parallelism), false)
 	if err != nil {
 		return true, err
 	}
