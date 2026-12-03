@@ -9,8 +9,9 @@ extracts them.
 bits (1 = black, rows padded to bytes) and which independent decoders produced
 the same bits when it was recorded: `poppler` (pdfimages 26.01), `gs`
 (Ghostscript 10.06) and `kit` (the kit's expected raster, which PDFium also
-reproduces). 152 of 153 streams match at least one; the extended-template case
-is refused as unsupported on purpose.
+reproduces). 151 of 153 streams match at least one; the extended-template case and
+the reserved-flag-bit case are refused as unsupported on purpose (the two
+independent decoders read the second one by ignoring the bit).
 
 Not committed (fetched or copied by the tools, licences unchecked): the T.88
 Annex H example file and four stream excerpts of public US government PDFs from

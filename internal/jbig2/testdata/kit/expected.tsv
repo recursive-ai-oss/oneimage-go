@@ -24,7 +24,7 @@ jbig2-generic-lossless-type	24x16	2b066388197b6c8ae04dff40d76e26a9e408786439cdc1
 jbig2-generic-mmr-no-eofb	44x24	979ec4f6f85c29016aa9e4c7f10eadebb3104bb51087363e0a21fcb159ccd872	poppler gs kit
 jbig2-generic-mmr	44x24	979ec4f6f85c29016aa9e4c7f10eadebb3104bb51087363e0a21fcb159ccd872	poppler gs kit
 jbig2-generic-region	24x16	c1b7641155e3bcee1144a368852b10b3f1d27b39000b7beced2cce60d3067cf1	poppler gs kit
-jbig2-generic-reserved-flag-bit-is-left-out	24x16	ddbc3129626c05d9b6948323d695e284c9269d5c16ab07c82a628cb3d55851c2	poppler gs
+jbig2-generic-reserved-flag-bit-is-left-out	unsupported	-	-
 jbig2-generic-template-0-moved-adaptive-pixels	40x20	bee6aef9ea09a56454df3dc3a8c6b341f4f360c501ea910ee86dd5fb277cd6e4	poppler gs kit
 jbig2-generic-template-0-typical-prediction	44x24	29e04bf78a329f416d9752825002a75ea632d2b01aa4227d43c266c4fb95e0dd	poppler gs kit
 jbig2-generic-template-0	40x20	9e4a0bd719ff8eb097ba81a9cd5877be35527ec624d5bb62815e7b07577fda57	poppler gs kit

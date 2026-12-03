@@ -182,3 +182,35 @@ func FuzzDecode(f *testing.F) {
 		DecodeFile(append(append(append([]byte{}, fileID...), 1, 0, 0, 0, 1), data...), 1, &small)
 	})
 }
+
+// T.88 7.4.6.2: bits 5 to 7 of the generic region flags are reserved; a region
+// that sets one is refused as unsupported, as is bit 4, the extended template.
+func TestGenericReservedFlagBits(t *testing.T) {
+	data, globals := readKit(t, "jbig2-generic-region")
+	if _, err := Decode(data, globals, nil); err != nil {
+		t.Fatal(err)
+	}
+	lim := DefaultLimits()
+	flagAt := -1
+	for pos := 0; pos < len(data); {
+		s, p, err := parseSegmentHeader(data, pos, &lim)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if s.typ == 36 || s.typ == 38 || s.typ == 39 {
+			flagAt = p + 17
+			break
+		}
+		pos = p + int(be32(data[p-4:]))
+	}
+	if flagAt < 0 {
+		t.Fatal("no generic region in the sample")
+	}
+	for bit, want := range map[uint]error{4: ErrUnsupported, 5: ErrUnsupported, 6: ErrUnsupported, 7: ErrUnsupported} {
+		bad := append([]byte(nil), data...)
+		bad[flagAt] |= 1 << bit
+		if _, err := Decode(bad, globals, nil); !errors.Is(err, want) {
+			t.Errorf("flag bit %d: got %v, want %v", bit, err, want)
+		}
+	}
+}

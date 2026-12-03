@@ -299,7 +299,12 @@ func TestErrors(t *testing.T) {
 }
 
 func TestPasswordNotNeeded(t *testing.T) {
-	// A password for a file that needs none does not stop it opening.
+	// A password for a file that needs none does not stop it opening. The
+	// file is encrypted with an empty user password, so without the retry
+	// that drops the password the reader refuses it.
+	if _, err := Render(encryptedDoc(), WithPassword("unneeded")); err != nil {
+		t.Error(err)
+	}
 	if _, err := Render(onePage("[0 0 8 8]", "", ""), WithPassword("unneeded")); err != nil {
 		t.Error(err)
 	}

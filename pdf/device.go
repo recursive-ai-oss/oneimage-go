@@ -24,10 +24,27 @@ func newSurface(w, h int) *surface { return &surface{w: w, h: h, pix: make([]uin
 
 // clipMask is the area the page's clips leave open: the pixels of box, each
 // with the coverage mask gives (0..255), or fully open when mask is nil.
+//
+// A clip that nothing has painted under yet is kept as its outline (lazy) and
+// only turned into a mask when the first paint asks for it, so content that
+// pushes clips it never draws through costs a bounding box each.
 type clipMask struct {
 	box  image.Rectangle
 	mask []uint8 // box.Dx() * box.Dy() bytes, or nil
+
+	owned   bool      // mask was allocated for this clip (and counts in maskBytes)
+	lazy    *lazyClip // the outline still to be applied to the clip below; box bounds the result
+	lazyOwn int64     // bytes of the outline counted in lazyBytes
 }
+
+// lazyClip is a clip outline not yet turned into a mask.
+type lazyClip struct {
+	fl   geom.Flat
+	rule raster.Rule
+}
+
+// maxLazyClipBytes bounds the outlines kept for clips that are not drawn through yet.
+const maxLazyClipBytes = 64 << 20
 
 // maxClipMaskBytes bounds the memory of all the clip masks alive at once.
 const maxClipMaskBytes = 1 << 30
@@ -58,6 +75,7 @@ type pageDevice struct {
 
 	clips     []clipMask
 	maskBytes int64
+	lazyBytes int64
 
 	err error // first fatal error (a limit); painting stops once set
 
@@ -139,8 +157,31 @@ func roundSide(v float64) int {
 	return int(math.Floor(v + 0.5))
 }
 
-// topClip is the clip in force.
-func (d *pageDevice) topClip() *clipMask { return &d.clips[len(d.clips)-1] }
+// topClip is the clip in force, with its mask made if it was still an outline.
+func (d *pageDevice) topClip() *clipMask {
+	if d.clips[len(d.clips)-1].lazy != nil {
+		d.materializeClips()
+	}
+	return &d.clips[len(d.clips)-1]
+}
+
+// materializeClips turns the outlines of the clips on top of the stack into
+// masks, from the lowest outline up, so a parent is always done before its child.
+func (d *pageDevice) materializeClips() {
+	b := len(d.clips) - 1
+	for b > 0 && d.clips[b].lazy != nil {
+		b--
+	}
+	for j := b + 1; j < len(d.clips); j++ {
+		c := d.clips[j]
+		if c.lazy == nil {
+			continue
+		}
+		d.lazyBytes -= c.lazyOwn
+		n := d.intersectNow(d.clips[j-1], &c.lazy.fl, c.lazy.rule)
+		d.clips[j] = n
+	}
+}
 
 // matrix is the transform from a call's user space to frame pixels.
 func (d *pageDevice) matrix(m device.Matrix) geom.Matrix {
@@ -204,10 +245,21 @@ func (d *pageDevice) forCoverage(fl *geom.Flat, rule raster.Rule, useClip bool, 
 	if d.err != nil || len(fl.Figs) == 0 {
 		return
 	}
+	var c *clipMask
+	if useClip {
+		c = d.topClip()
+	}
+	d.forCoverageIn(fl, rule, c, fn)
+}
+
+// forCoverageIn is forCoverage cut to the clip c (the whole page when nil).
+func (d *pageDevice) forCoverageIn(fl *geom.Flat, rule raster.Rule, c *clipMask, fn func(y, x0 int, cov []float32)) {
+	if d.err != nil || len(fl.Figs) == 0 {
+		return
+	}
 	box := image.Rect(0, 0, d.w, d.h)
 	var mask []uint8
-	if useClip {
-		c := d.topClip()
+	if c != nil {
 		box, mask = c.box, c.mask
 	}
 	if box.Empty() {
@@ -429,6 +481,10 @@ func (d *pageDevice) pushClip(c clipMask) {
 	if lim := d.cfg.limits.MaxClipDepth; lim > 0 && len(d.clips)-1 >= lim {
 		d.fail(limitErr("clip depth", int64(len(d.clips)), int64(lim)))
 	}
+	// A copy of the clip in force shares its mask; the original owns it.
+	if c.mask != nil && sameMask(c.mask, d.clips[len(d.clips)-1].mask) {
+		c.owned = false
+	}
 	d.clips = append(d.clips, c)
 }
 
@@ -436,21 +492,104 @@ func (d *pageDevice) pushClip(c clipMask) {
 func (d *pageDevice) PopClip() {
 	if len(d.clips) > 1 {
 		t := d.clips[len(d.clips)-1]
-		// A mask the parent shares is not the clip's own memory.
-		if t.mask != nil && (len(d.clips) < 2 || !sameMask(t.mask, d.clips[len(d.clips)-2].mask)) {
+		if t.owned {
 			d.maskBytes -= int64(len(t.mask))
 		}
+		d.lazyBytes -= t.lazyOwn
 		d.clips = d.clips[:len(d.clips)-1]
 	}
 }
 
 func sameMask(a, b []uint8) bool { return len(a) > 0 && len(b) > 0 && &a[0] == &b[0] }
 
-// intersectClip returns the top clip narrowed to the area of fl.
+// clipAlignedRect reports whether fl is one axis-aligned rectangle whose
+// edges lie on pixel boundaries, and the pixels it covers.
+func clipAlignedRect(fl *geom.Flat) (image.Rectangle, bool) {
+	if len(fl.Figs) != 1 {
+		return image.Rectangle{}, false
+	}
+	p := fl.Points(fl.Figs[0])
+	n := len(p) / 2
+	if n == 5 && p[0] == p[8] && p[1] == p[9] {
+		n = 4 // the figure repeats its first point
+	}
+	if n != 4 {
+		return image.Rectangle{}, false
+	}
+	var v [8]int
+	for i := 0; i < 8; i++ {
+		r := math.Round(p[i])
+		if math.Abs(p[i]-r) > 1e-6 || math.Abs(r) > 1<<20 {
+			return image.Rectangle{}, false
+		}
+		v[i] = int(r)
+	}
+	// Corners in order: each step moves along one axis only, alternating.
+	vertical := v[0] == v[2] && v[3] == v[5] && v[4] == v[6] && v[7] == v[1]
+	horizontal := v[1] == v[3] && v[2] == v[4] && v[5] == v[7] && v[6] == v[0]
+	if !vertical && !horizontal {
+		return image.Rectangle{}, false
+	}
+	return image.Rect(min(v[0], v[2], v[4], v[6]), min(v[1], v[3], v[5], v[7]),
+		max(v[0], v[2], v[4], v[6]), max(v[1], v[3], v[5], v[7])), true
+}
+
+// intersectClip returns the top clip narrowed to the area of fl. The mask is
+// made later, when something is painted under it, unless the outlines kept
+// for that have grown large.
 func (d *pageDevice) intersectClip(fl *geom.Flat, rule raster.Rule) clipMask {
-	parent := *d.topClip()
+	parent := d.clips[len(d.clips)-1]
+	if parent.box.Empty() {
+		return clipMask{}
+	}
+	size := int64(len(fl.Pts))*8 + int64(len(fl.Figs))*24 + 64
+	if d.lazyBytes+size > maxLazyClipBytes {
+		return d.intersectNow(*d.topClip(), fl, rule)
+	}
+	box := parent.box.Intersect(flatPixelBounds(fl))
+	if box.Empty() {
+		return clipMask{}
+	}
+	cp := geom.Flat{Pts: append([]float64(nil), fl.Pts...), Figs: append([]geom.Fig(nil), fl.Figs...)}
+	d.lazyBytes += size
+	return clipMask{box: box, lazy: &lazyClip{fl: cp, rule: rule}, lazyOwn: size}
+}
+
+// flatPixelBounds is the pixels a flattened path can touch.
+func flatPixelBounds(fl *geom.Flat) image.Rectangle {
+	if len(fl.Pts) < 2 {
+		return image.Rectangle{}
+	}
+	x0, y0, x1, y1 := fl.Pts[0], fl.Pts[1], fl.Pts[0], fl.Pts[1]
+	for i := 2; i+1 < len(fl.Pts); i += 2 {
+		x0, x1 = min(x0, fl.Pts[i]), max(x1, fl.Pts[i])
+		y0, y1 = min(y0, fl.Pts[i+1]), max(y1, fl.Pts[i+1])
+	}
+	const lim = 1 << 24
+	c := func(v float64) int { return int(math.Max(-lim, math.Min(lim, v))) }
+	return image.Rect(c(math.Floor(x0)), c(math.Floor(y0)), c(math.Ceil(x1)), c(math.Ceil(y1)))
+}
+
+// intersectNow is parent (a clip with its mask made) narrowed to the area of
+// fl, with the new mask made at once.
+func (d *pageDevice) intersectNow(parent clipMask, fl *geom.Flat, rule raster.Rule) clipMask {
+	parent.owned, parent.lazy, parent.lazyOwn = false, nil, 0
 	if parent.box.Empty() {
 		return parent
+	}
+	// A rectangle on whole pixels (the usual form BBox or W n on a pixel
+	// grid) is a box: no mask to rasterise, so a page that clips a million
+	// times costs a million small steps.
+	if rc, ok := clipAlignedRect(fl); ok {
+		box := parent.box.Intersect(rc)
+		switch {
+		case box.Empty():
+			return clipMask{}
+		case parent.mask == nil:
+			return clipMask{box: box}
+		case box == parent.box:
+			return parent
+		}
 	}
 	r, err := raster.New(fl, d.w, d.h, bandRows(d.w), rule, true)
 	if err != nil || r.Empty() {
@@ -471,7 +610,7 @@ func (d *pageDevice) intersectClip(fl *geom.Flat, rule raster.Rule) clipMask {
 	mask := make([]uint8, box.Dx()*box.Dy())
 	bw := box.Dx()
 	// forCoverage applies the parent clip, so the mask is the intersection.
-	d.forCoverage(fl, rule, true, func(y, x0 int, cov []float32) {
+	d.forCoverageIn(fl, rule, &parent, func(y, x0 int, cov []float32) {
 		m := mask[(y-box.Min.Y)*bw+(x0-box.Min.X):]
 		for i, c := range cov {
 			m[i] = uint8(c*255 + 0.5)
@@ -488,5 +627,5 @@ func (d *pageDevice) intersectClip(fl *geom.Flat, rule raster.Rule) clipMask {
 		return clipMask{box: box}
 	}
 	d.maskBytes += int64(len(mask))
-	return clipMask{box: box, mask: mask}
+	return clipMask{box: box, mask: mask, owned: true}
 }

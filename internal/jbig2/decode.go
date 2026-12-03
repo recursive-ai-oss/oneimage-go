@@ -16,11 +16,11 @@
 // unknown height. Colour extensions are not part of what PDF uses and are
 // skipped as extension segments.
 //
-// One thing is refused: a generic region that sets the extended-template bit
-// (the template with twelve adaptive pixels that Amendment 2 to T.88 added)
-// fails with [ErrUnsupported]. The specification text this decoder was written
-// from does not define that template, and a guess at its pixel layout would
-// paint wrong pages without notice.
+// One thing is refused: a generic region that sets one of the upper four bits
+// of its flags (bit 4 is the extended template with twelve adaptive pixels that
+// Amendment 2 to T.88 added; bits 5 to 7 are reserved) fails with
+// [ErrUnsupported]. The specification text this decoder was written from does
+// not define what they mean, and a guess would paint wrong pages without notice.
 //
 // Entry points for a PDF /JBIG2Decode filter: [PageSize] gives the page size
 // from the stream's page information segment for allocation and limit checks;
@@ -324,6 +324,12 @@ func (d *decoder) genericRegion(s *segment) error {
 	b = b[1:]
 	if flags&16 != 0 {
 		return unsupportedErr("extended generic region template")
+	}
+	// T.88 7.4.6.2: bits 5 to 7 are reserved and must be zero. A region that
+	// sets one comes from an edition this decoder does not know, so it is
+	// refused like the extended template rather than read by guesswork.
+	if flags&0xe0 != 0 {
+		return unsupportedErr("generic region sets a reserved flag bit")
 	}
 	if !mmr {
 		n := 2

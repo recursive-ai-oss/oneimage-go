@@ -1,6 +1,7 @@
 package pdf
 
 import (
+	"container/list"
 	"math"
 	"sync"
 
@@ -19,36 +20,68 @@ type picture struct {
 }
 
 // pictureCache keeps finished pictures of one document while its pages are
-// drawn, within a pixel budget; past it the cache starts over.
+// drawn, within a pixel budget (Limits.MaxCachedPixels). Past the budget the
+// picture used least recently is dropped; it is built again when needed.
 type pictureCache struct {
 	mu     sync.Mutex
-	m      map[*device.Image]*picture
+	m      map[*device.Image]*list.Element // elements hold *cacheItem, newest first
+	lru    list.List
 	pixels int64
 	budget int64 // 0: no bound
 }
 
+type cacheItem struct {
+	img *device.Image
+	pic *picture
+}
+
 func newPictureCache(budget int64) *pictureCache {
-	return &pictureCache{m: map[*device.Image]*picture{}, budget: budget}
+	return &pictureCache{m: map[*device.Image]*list.Element{}, budget: budget}
+}
+
+// maxPicturePixels is the most pixels one picture is built with: half the
+// cache budget, at least a megapixel. A larger image is averaged down to it
+// while it is converted, whatever the cache holds at the time, so a picture
+// never depends on the cache state. Zero means no bound.
+func (c *pictureCache) maxPicturePixels() int64 {
+	if c.budget <= 0 {
+		return 0
+	}
+	return max(c.budget/2, 1<<20)
 }
 
 func (c *pictureCache) get(img *device.Image) *picture {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.m[img]
+	if e, ok := c.m[img]; ok {
+		c.lru.MoveToFront(e)
+		return e.Value.(*cacheItem).pic
+	}
+	return nil
 }
 
 func (c *pictureCache) put(img *device.Image, p *picture) {
 	n := int64(p.w) * int64(p.h)
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.budget > 0 && n > c.budget/2 {
-		return // too big to keep: built again when needed
+	if e, ok := c.m[img]; ok {
+		c.pixels -= int64(e.Value.(*cacheItem).pic.w) * int64(e.Value.(*cacheItem).pic.h)
+		c.lru.Remove(e)
+		delete(c.m, img)
 	}
-	if c.budget > 0 && c.pixels+n > c.budget {
-		clear(c.m)
-		c.pixels = 0
+	if c.budget > 0 {
+		if n > c.budget {
+			return // too big to keep: built again when needed
+		}
+		for c.pixels+n > c.budget {
+			old := c.lru.Back()
+			it := old.Value.(*cacheItem)
+			c.pixels -= int64(it.pic.w) * int64(it.pic.h)
+			delete(c.m, it.img)
+			c.lru.Remove(old)
+		}
 	}
-	c.m[img] = p
+	c.m[img] = c.lru.PushFront(&cacheItem{img: img, pic: p})
 	c.pixels += n
 }
 
@@ -155,7 +188,9 @@ func (d *pageDevice) DrawImage(img *device.Image, st *device.State) {
 }
 
 // buildPicture converts the samples of a decoded image to sRGB and applies its
-// alpha plane. It is nil when the samples do not match the size.
+// alpha plane. It is nil when the samples do not match the size. An image of
+// more pixels than the cache allows one picture ([pictureCache.maxPicturePixels])
+// is averaged down in bands of rows, so the full-size picture never exists.
 func (d *pageDevice) buildPicture(img *device.Image) *picture {
 	n := img.Width * img.Height
 	nc := img.Space.NumComps()
@@ -163,7 +198,6 @@ func (d *pageDevice) buildPicture(img *device.Image) *picture {
 		return nil
 	}
 	w, h := img.Width, img.Height
-	rgb := d.colours.samplesToRGB(img.Space, img.Samples, w, h)
 	al := img.Alpha
 	if al != nil && (al.Width < 1 || al.Height < 1 || len(al.Pix) < al.Width*al.Height) {
 		al = nil
@@ -174,16 +208,42 @@ func (d *pageDevice) buildPicture(img *device.Image) *picture {
 	if al != nil {
 		pw, ph = max(w, al.Width), max(h, al.Height)
 	}
-	pic := &picture{w: pw, h: ph, pix: make([]uint8, 4*pw*ph)}
-	for y := 0; y < ph; y++ {
-		sy := y * h / ph
+	k := 1
+	if lim := d.pics.maxPicturePixels(); lim > 0 {
+		for int64((pw+k-1)/k)*int64((ph+k-1)/k) > lim {
+			k++
+		}
+	}
+	if k == 1 {
+		return d.pictureRows(img, al, pw, ph, 0, ph)
+	}
+	ow, oh := (pw+k-1)/k, (ph+k-1)/k
+	out := &picture{w: ow, h: oh, pix: make([]uint8, 4*ow*oh)}
+	for oy := 0; oy < oh; oy++ {
+		band := d.pictureRows(img, al, pw, ph, oy*k, min((oy+1)*k, ph))
+		copy(out.pix[4*oy*ow:], reducePicture(band, k, k).pix)
+	}
+	return out
+}
+
+// pictureRows builds rows y0 to y1 of the full-size picture of img, which is
+// pw by ph: colours in sRGB and the alpha plane, nearest sample each.
+func (d *pageDevice) pictureRows(img *device.Image, al *device.Plane, pw, ph, y0, y1 int) *picture {
+	w, h := img.Width, img.Height
+	nc := img.Space.NumComps()
+	// The rows of the image these rows read.
+	sy0, sy1 := y0*h/ph, (y1-1)*h/ph
+	rgb := d.colours.samplesToRGB(img.Space, img.Samples[sy0*w*nc:(sy1+1)*w*nc], w, sy1-sy0+1)
+	pic := &picture{w: pw, h: y1 - y0, pix: make([]uint8, 4*pw*(y1-y0))}
+	for y := y0; y < y1; y++ {
+		sy := y*h/ph - sy0
 		ay := 0
 		if al != nil {
 			ay = y * al.Height / ph
 		}
 		for x := 0; x < pw; x++ {
 			sx := x * w / pw
-			o := 4 * (y*pw + x)
+			o := 4 * ((y-y0)*pw + x)
 			s := 3 * (sy*w + sx)
 			pic.pix[o], pic.pix[o+1], pic.pix[o+2] = rgb[s], rgb[s+1], rgb[s+2]
 			pic.pix[o+3] = 255

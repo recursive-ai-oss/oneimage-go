@@ -27,6 +27,8 @@ func FuzzRender(f *testing.F) {
 	f.Add(rgbImageDoc("/Interpolate true", "11 3 -2 13 2 1"))
 	f.Add(rgbImageDoc("", "0.001 0 0 0.001 0 0"))
 	f.Add(onePage("[0 0 1e9 1e9]", "1e30 0 0 1e30 0 0 cm 0 0 1 1 re f", ""))
+	f.Add(onePage("[0 0 16 16]", "q 0.5 0.5 14 14 re W n q 2 2 12 12 re W n 1 0 0 rg 0 0 16 16 re f Q 0 0 1 rg 0 0 16 16 re f Q", ""))
+	f.Add(encryptedDoc())
 	f.Add([]byte("%PDF-1.4\n"))
 	f.Fuzz(func(t *testing.T, data []byte) {
 		img, err := Render(data, fuzzOptions()...)
