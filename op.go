@@ -561,3 +561,11 @@ func opFinite(vs ...float64) bool {
 	}
 	return true
 }
+
+// imgCtx is the context ApplyContext attached to img, or nil.
+func imgCtx(img *Image) context.Context {
+	if img == nil {
+		return nil
+	}
+	return img.ctx
+}

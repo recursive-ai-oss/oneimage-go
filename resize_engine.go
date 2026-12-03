@@ -420,6 +420,27 @@ func resizeWorkers(par int, units int, cost int64) int {
 	return n
 }
 
+// opRows is resizeParallel for the kernels of operations: when ctx can be
+// cancelled each worker's range is cut into blocks of a few rows and ctx is
+// checked between them, so a cancelled call stops within a block instead of
+// after the whole image. The caller sees ctx.Err() and drops the partial
+// result. A nil ctx, or one that never cancels, runs exactly as resizeParallel.
+func opRows(ctx context.Context, n, workers int, fn func(lo, hi int)) {
+	if ctx == nil || ctx.Done() == nil {
+		resizeParallel(n, workers, fn)
+		return
+	}
+	const block = 32
+	resizeParallel(n, workers, func(lo, hi int) {
+		for y := lo; y < hi; y += block {
+			if ctx.Err() != nil {
+				return
+			}
+			fn(y, min(y+block, hi))
+		}
+	})
+}
+
 func resizeParallel(n, workers int, fn func(lo, hi int)) {
 	if workers <= 1 {
 		fn(0, n)

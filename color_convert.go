@@ -2,6 +2,7 @@ package oneimage
 
 import (
 	"container/list"
+	"context"
 	"crypto/sha256"
 	"errors"
 	"fmt"
@@ -186,6 +187,12 @@ func (p *Pixmap) ConvertColor(src, dst *Profile, opts ...ColorOption) (*Pixmap, 
 // Convert converts p, whose colour model must be that of the transform's
 // source profile.
 func (t *ColorTransform) Convert(p *Pixmap) (*Pixmap, error) {
+	return t.convertCtx(nil, p)
+}
+
+// convertCtx is Convert that stops between blocks of rows once ctx (nil for
+// none) is cancelled and then returns ctx.Err().
+func (t *ColorTransform) convertCtx(ctx context.Context, p *Pixmap) (*Pixmap, error) {
 	if p == nil {
 		return nil, fmt.Errorf("%w: nil pixmap", ErrOperation)
 	}
@@ -201,11 +208,16 @@ func (t *ColorTransform) Convert(p *Pixmap) (*Pixmap, error) {
 		return nil, &UnsupportedError{Feature: "pixel format " + of.String()}
 	}
 	q := NewPixmap(p.Rect, of)
-	t.convertInto(p, q)
+	t.convertInto(ctx, p, q)
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+	}
 	return q, nil
 }
 
-func (t *ColorTransform) convertInto(p, q *Pixmap) {
+func (t *ColorTransform) convertInto(ctx context.Context, p, q *Pixmap) {
 	sf, df := p.Format, q.Format
 	sc, dc := sf.Channels(), df.Channels()
 	nin, nout := sf.Model.colorChannels(), df.Model.colorChannels()
@@ -214,7 +226,7 @@ func (t *ColorTransform) convertInto(p, q *Pixmap) {
 	direct := sf.Alpha != AlphaPremultiplied && sf.Sample == df.Sample && sf.Sample != Float16 && df.Model != Lab && sf.Model != Lab
 	if direct || (sf.Sample == Float32 && sf.Alpha != AlphaPremultiplied) {
 		grid := t.t.UseGrid(w * h)
-		colorParallelRows(t.par, h, w*h, func(y0, y1 int) {
+		colorParallelRows(ctx, t.par, h, w*h, func(y0, y1 int) {
 			for y := y0; y < y1; y++ {
 				so, do := y*p.Stride, y*q.Stride
 				switch sf.Sample {
@@ -364,6 +376,7 @@ func (m *Image) ConvertColor(src, dst *Profile, opts ...ColorOption) (*Image, er
 		src, _ = m.Profile()
 	}
 	c := *m
+	c.ctx = nil // the result does not carry the call's context
 	c.Frames = make([]Frame, len(m.Frames))
 	var t *ColorTransform
 	for i, f := range m.Frames {
@@ -381,7 +394,7 @@ func (m *Image) ConvertColor(src, dst *Profile, opts ...ColorOption) (*Image, er
 				return nil, err
 			}
 		}
-		q, err := t.Convert(pm)
+		q, err := t.convertCtx(m.ctx, pm)
 		if err != nil {
 			return nil, err
 		}
@@ -389,6 +402,14 @@ func (m *Image) ConvertColor(src, dst *Profile, opts ...ColorOption) (*Image, er
 	}
 	c.Metadata.ICC = dst.Bytes()
 	return &c, nil
+}
+
+// ConvertColorContext is [Image.ConvertColor] that stops when ctx is
+// cancelled, between blocks of rows and between frames, returning ctx.Err().
+func (m *Image) ConvertColorContext(ctx context.Context, src, dst *Profile, opts ...ColorOption) (*Image, error) {
+	cp := *m
+	cp.ctx = ctxOrNil(ctx)
+	return cp.ConvertColor(src, dst, opts...)
 }
 
 // ToSRGB converts the image to sRGB (relative colorimetric, black point
@@ -429,7 +450,19 @@ func (m *Image) ConvertPixels(f PixelFormat) (*Image, error) {
 // colorParallelRows runs fn over the row range [0, h) split into bands on several
 // goroutines when the image has at least 65,536 pixels. Rows are independent,
 // so the result never depends on how the work was split.
-func colorParallelRows(par, h, pixels int, fn func(y0, y1 int)) {
+func colorParallelRows(ctx context.Context, par, h, pixels int, fn func(y0, y1 int)) {
+	if ctx != nil && ctx.Done() != nil {
+		// Cut each range into blocks and look at the context between them.
+		whole := fn
+		fn = func(y0, y1 int) {
+			for y := y0; y < y1; y += 32 {
+				if ctx.Err() != nil {
+					return
+				}
+				whole(y, min(y+32, y1))
+			}
+		}
+	}
 	workers := workersFor(par)
 	if workers > 8 {
 		workers = 8

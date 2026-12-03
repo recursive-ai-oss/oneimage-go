@@ -9,6 +9,7 @@ import (
 	"io"
 	"iter"
 	"strings"
+	"sync/atomic"
 	"testing"
 )
 
@@ -452,5 +453,92 @@ func TestStreamingWritersShareOneShape(t *testing.T) {
 	e1, e2 := w.Close(), w.Close()
 	if !errors.Is(e1, ErrOperation) || e1 != e2 {
 		t.Errorf("early Close: %v then %v", e1, e2)
+	}
+}
+
+// errAfterCtx is a context that reports cancellation from its n-th Err call
+// on, so a test can cancel in the middle of a kernel.
+type errAfterCtx struct {
+	context.Context
+	done  chan struct{}
+	left  atomic.Int64
+	calls atomic.Int64
+}
+
+func newErrAfter(n int64) *errAfterCtx {
+	c := &errAfterCtx{Context: context.Background(), done: make(chan struct{})}
+	c.left.Store(n)
+	return c
+}
+func (c *errAfterCtx) Done() <-chan struct{} { return c.done }
+func (c *errAfterCtx) Err() error {
+	c.calls.Add(1)
+	if c.left.Add(-1) < 0 {
+		return context.Canceled
+	}
+	return nil
+}
+
+// Long kernels look at the context between blocks of rows, so a call cancelled
+// part-way stops early with the context's error, and a context that never
+// cancels changes nothing about the result.
+func TestKernelsStopBetweenRowBlocks(t *testing.T) {
+	const w, h = 300, 3200
+	src := NewPixmap(image.Rect(0, 0, w, h), NRGBA8)
+	for i := range src.Pix8 {
+		src.Pix8[i] = byte(i*131 + i>>9)
+	}
+	img := NewImage(src)
+	over := NewPixmap(image.Rect(0, 0, w, h), NRGBA8)
+	for i := range over.Pix8 {
+		over.Pix8[i] = byte(i * 7)
+	}
+	ops := map[string]Op{
+		"gaussian_blur": GaussianBlur(2, WithParallelism(1)),
+		"box_blur":      BoxBlur(3, WithParallelism(1)),
+		"sharpen":       Sharpen(1, 1, 0, WithParallelism(1)),
+		"median":        Median(1, WithParallelism(1)),
+		"composite":     Composite(NewImage(over), 0, 0, WithParallelism(1)),
+		"levels":        Levels(0.1, 0.9, 1.1, 0, 1, WithParallelism(1)),
+		"rotate":        Rotate(10, WithParallelism(1)),
+		"sobel":         Sobel(1, WithParallelism(1)),
+		"vignette":      Vignette(color.NRGBA{A: 255}, 0.5, 0.5, WithParallelism(1)),
+	}
+	for name, op := range ops {
+		want, err := Apply(img, op)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		ctx := newErrAfter(1 << 40)
+		got, err := ApplyContext(ctx, img, op)
+		if err != nil {
+			t.Fatalf("%s with a live context: %v", name, err)
+		}
+		if !bytes.Equal(FromImage(got.Frames[0].Image).Pix8, FromImage(want.Frames[0].Image).Pix8) {
+			t.Errorf("%s: a cancellable context changed the pixels", name)
+		}
+		full := ctx.calls.Load()
+		if full < 8 {
+			t.Errorf("%s: the context was looked at only %d times; the kernel does not check between row blocks", name, full)
+		}
+		cut := newErrAfter(4)
+		if _, err := ApplyContext(cut, img, op); !errors.Is(err, context.Canceled) {
+			t.Errorf("%s: cancelled part-way gave %v", name, err)
+		}
+		if n := cut.calls.Load(); n > full*3/4 {
+			t.Errorf("%s: %d context checks after the cancellation point, of %d in a full run", name, n, full)
+		}
+	}
+	// Colour conversion.
+	pm := NewPixmap(image.Rect(0, 0, w, h), RGB8)
+	for i := range pm.Pix8 {
+		pm.Pix8[i] = byte(i * 3)
+	}
+	cut := newErrAfter(2)
+	if _, err := NewImage(pm).ConvertColorContext(cut, SRGB(), DisplayP3(), WithParallelism(1)); !errors.Is(err, context.Canceled) {
+		t.Errorf("ConvertColorContext cancelled part-way: %v", err)
+	}
+	if r, err := NewImage(pm).ConvertColorContext(newErrAfter(1<<40), SRGB(), DisplayP3()); err != nil || r.Width() != w {
+		t.Errorf("ConvertColorContext live: %v", err)
 	}
 }
