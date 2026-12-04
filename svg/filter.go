@@ -624,6 +624,9 @@ func (fc *fctx) userRegion(k *node, def image.Rectangle) rect {
 		}
 		return lengthPx(l, axis, fc.c.vp)
 	}
+	if fc.obbPrim && fc.hasBBox && !obbBoxPrimitive(k.name) {
+		return fc.userRegionScaled(k, ur)
+	}
 	x := get("x", 'x', ur.x0, fc.bbox.w(), fc.bbox.x0)
 	y := get("y", 'y', ur.y0, fc.bbox.h(), fc.bbox.y0)
 	w := get("width", 'x', ur.w(), fc.bbox.w(), 0)
@@ -753,4 +756,46 @@ func (r *renderer) filterElementReach(fe *node, c *rctx, bb func() (rect, bool))
 		}
 	}
 	return total, true
+}
+
+// obbBoxPrimitive reports whether a primitive measures the fractions of its
+// subregion in the object's box under primitiveUnits=objectBoundingBox. The
+// others follow userRegionScaled.
+func obbBoxPrimitive(name string) bool {
+	return name == "feFlood" || name == "feOffset" || name == "feImage"
+}
+
+// userRegionScaled places a subregion given as fractions the way the
+// reference renderings do for primitives other than feFlood, feOffset and
+// feImage: the filter region is scaled by the width and height fractions
+// (x and y default to 0, width and height to 1), so width="0.5" on a filter
+// region 4..196 ends at 98 rather than at half of the box. An x or y that is
+// given is a fraction of the box and replaces the scaled origin. This is not
+// the box-relative reading of Filter Effects 1 section 15.
+func (fc *fctx) userRegionScaled(k *node, ur rect) rect {
+	frac := func(name string, def float64) (float64, bool) {
+		v, ok := k.get(name)
+		if !ok {
+			return def, false
+		}
+		l, ok := parseLength(v)
+		if !ok {
+			return def, false
+		}
+		if l.unit == unitPct {
+			return l.v / 100, true
+		}
+		return l.v, true
+	}
+	axis := func(lo, size float64, name, sname string, origin, boxSize float64) (float64, float64) {
+		sf, _ := frac(sname, 1)
+		left := lo * sf
+		if xf, ok := frac(name, 0); ok {
+			left = origin + xf*boxSize
+		}
+		return left, left + size*sf
+	}
+	x0, x1 := axis(ur.x0, ur.w(), "x", "width", fc.bbox.x0, fc.bbox.w())
+	y0, y1 := axis(ur.y0, ur.h(), "y", "height", fc.bbox.y0, fc.bbox.h())
+	return rect{x0, y0, x1, y1}
 }

@@ -726,8 +726,9 @@ func (r *renderer) gradientPainter(g *node, opacity float64, c *rctx, bb rect) (
 
 type patternPainter struct {
 	tile    *layer
-	inv     mat // device -> tile space (units of the pattern tile)
-	w, h    float64
+	inv     mat     // device -> tile space (units of the pattern tile)
+	w, h    float64 // the period in tile pixels: the tile's size rounded up
+	cx, cy  float64 // tile pixels per unit of tile space
 	tw, th  int
 	opacity float32
 	nearest bool // axis-aligned: texels are sampled without blurring
@@ -736,18 +737,19 @@ type patternPainter struct {
 func (p *patternPainter) paintRow(x, y, n int, out []float32) {
 	for i := 0; i < n; i++ {
 		u, v := p.inv.apply(float64(x+i)+0.5, float64(y)+0.5)
+		u, v = u*p.cx, v*p.cy
 		u -= math.Floor(u/p.w) * p.w
 		v -= math.Floor(v/p.h) * p.h
 		if p.nearest {
-			sx := min(p.tw-1, int(u*float64(p.tw)/p.w))
-			sy := min(p.th-1, int(v*float64(p.th)/p.h))
+			sx := min(p.tw-1, int(u))
+			sy := min(p.th-1, int(v))
 			px := p.tile.pix[4*(sy*p.tw+sx):]
 			o := out[4*i : 4*i+4]
 			o[0], o[1], o[2], o[3] = px[0]*p.opacity, px[1]*p.opacity, px[2]*p.opacity, px[3]*p.opacity
 			continue
 		}
-		fx := u*float64(p.tw)/p.w - 0.5
-		fy := v*float64(p.th)/p.h - 0.5
+		fx := u - 0.5
+		fy := v - 0.5
 		x0, y0 := math.Floor(fx), math.Floor(fy)
 		ax, ay := float32(fx-x0), float32(fy-y0)
 		ix, iy := int(x0), int(y0)
@@ -878,7 +880,10 @@ func (r *renderer) patternPainter(pn *node, opacity float64, c *rctx, bb rect) (
 	r.inUse++
 	defer func() { r.layerDepth--; r.patDepth--; r.inUse-- }()
 	tile := newLayer(image.Rect(0, 0, itw, ith))
-	cm := scaleM(float64(itw)/w, float64(ith)/h)
+	// The content keeps the scale the tile is seen at; the tile repeats with
+	// its pixel size as the period, so it is not stretched to the exact period
+	// (the reference renderings round the period up to whole pixels).
+	cm := scaleM(tw/w, th/h)
 	vp := c.vp
 	if v, _, ok := firstAttr(chain, "viewBox"); ok {
 		if vb, ok := parseViewBox(v); ok {
@@ -897,7 +902,7 @@ func (r *renderer) patternPainter(pn *node, opacity float64, c *rctx, bb rect) (
 	if err := r.drawChildren(content, tc); err != nil {
 		return nil, false, err
 	}
-	return &patternPainter{tile: tile, inv: inv, w: w, h: h, tw: itw, th: ith, opacity: float32(opacity),
+	return &patternPainter{tile: tile, inv: inv, w: float64(itw), h: float64(ith), cx: tw / w, cy: th / h, tw: itw, th: ith, opacity: float32(opacity),
 		nearest: math.Abs(P[1]) < 1e-9 && math.Abs(P[2]) < 1e-9}, true, nil
 }
 

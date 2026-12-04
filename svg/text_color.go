@@ -488,12 +488,42 @@ func (r *renderer) drawBitmapGlyph(c *rctx, g *colourGlyph) error {
 	// The pixel (0, 0) is the bitmap's top-left corner. CBDT gives the corner's
 	// offset from the pen origin (bearing X right, bearing Y up); sbix gives the
 	// offset of the bottom-left corner.
-	top := -bg.top
+	left, top := bg.left*s, -bg.top*s
 	if sbix {
-		top = -(bg.top + float64(buf.h))
+		// The offsets of an sbix record place the bitmap's lower-left corner
+		// relative to the lower-left corner of the glyph's outline box (the
+		// reference renderings do the same: a bitmap with offset 0 sits on
+		// the outline's lowest point, not on the baseline).
+		xMin, yMax := glyphControlBox(g.font, g.str)
+		left += xMin
+		top = yMax - bg.top*s - float64(buf.h)*s
 	}
-	place := g.frame.mul(translate(bg.left*s, top*s)).mul(scaleM(s, s))
+	place := g.frame.mul(translate(left, top)).mul(scaleM(s, s))
 	return r.paintGlyphBuf(c, buf, place)
+}
+
+// glyphControlBox is the left edge and the bottom of the box around all the
+// points of the outline of the first character of str, control points
+// included (as a font's own glyph box is kept), in pixels at the font's size
+// with y down. It is 0, 0 for a glyph without outline.
+func glyphControlBox(f *text.Font, str string) (xMin, yMax float64) {
+	r, n := utf8.DecodeRuneInString(str)
+	if n == 0 {
+		return 0, 0
+	}
+	op, err := f.GlyphOutline(r)
+	if err != nil {
+		return 0, 0
+	}
+	p, _ := parsePathData(op.SVG())
+	if len(p.Pts) < 2 {
+		return 0, 0
+	}
+	xMin, yMax = p.Pts[0], p.Pts[1]
+	for i := 0; i+1 < len(p.Pts); i += 2 {
+		xMin, yMax = math.Min(xMin, p.Pts[i]), math.Max(yMax, p.Pts[i+1])
+	}
+	return xMin, yMax
 }
 
 // paintGlyphBuf draws a picture whose pixel grid maps to user space by place.
@@ -501,13 +531,7 @@ func (r *renderer) paintGlyphBuf(c *rctx, buf *imgBuf, place mat) error {
 	iw, ih := float64(buf.w), float64(buf.h)
 	m := c.ctm.mul(place)
 	sx, sy := math.Hypot(m[0], m[1]), math.Hypot(m[2], m[3])
-	k := 1
-	if s := math.Min(sx, sy); s > 0 && s < 0.5 {
-		k = int(math.Floor(1 / s))
-	}
-	if k > 1 {
-		buf = buf.reduce(k)
-	}
+	_, _ = sx, sy
 	full := m.mul(scaleM(iw/float64(buf.w), ih/float64(buf.h)))
 	inv, ok := full.invert()
 	if !ok {

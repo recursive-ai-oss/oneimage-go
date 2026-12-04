@@ -611,6 +611,7 @@ type placed struct {
 	upX, upY float64 // origin of an upright glyph in its column
 	gids     []uint32
 	str      string // the cluster's characters
+	rtl      bool   // set in a right-to-left run
 }
 
 // sameFont reports whether two fonts are the same face at the same size, so
@@ -639,6 +640,35 @@ func sameShaping(a, b *textStyle) bool {
 // uprightChar reports whether a character of vertical text stands upright.
 func uprightChar(c *tchar) bool {
 	return c.st.textProps.upright || text.IsUpright(c.r)
+}
+
+// textSpacing is the letter-spacing after a cluster. A letter of a cursive
+// script takes none (CSS Text 3, 4.2, cursive tracking: spacing would pull the
+// joined letters apart); the space between two words still does.
+func textSpacing(it *placed, cs []tchar, vp [2]float64) float64 {
+	c := &cs[it.ch]
+	ls := c.st.textProps.letterSpacing(vp)
+	if ls == 0 {
+		return 0
+	}
+	if isCursiveRune(c.r) {
+		return 0
+	}
+	return ls
+}
+
+// isCursiveRune reports whether r belongs to a script whose letters join:
+// Arabic, Syriac, N'Ko, Mandaic and Mongolian. Combining marks and joiners
+// of the blocks count.
+func isCursiveRune(r rune) bool {
+	switch {
+	case r >= 0x0600 && r <= 0x06FF, r >= 0x0700 && r <= 0x074F, r >= 0x0750 && r <= 0x077F,
+		r >= 0x07C0 && r <= 0x07FF, r >= 0x0840 && r <= 0x085F, r >= 0x0860 && r <= 0x086F,
+		r >= 0x08A0 && r <= 0x08FF, r >= 0x1800 && r <= 0x18AF, r >= 0xFB50 && r <= 0xFDFF,
+		r >= 0xFE70 && r <= 0xFEFF, r == 0x200D:
+		return true
+	}
+	return false
 }
 
 func isSpaceRune(r rune) bool { return r == ' ' || r == 0xA0 }
@@ -687,32 +717,57 @@ func (r *renderer) layoutText(n *node, st *style, vp [2]float64) (*textLayout, e
 		if vert {
 			o0 = cy
 		}
+		// dx and dy move a character and every later one in logical order
+		// (SVG 2, text layout algorithm, adjust positions), so each cluster
+		// sits at its own place in the run plus the sum of the offsets up to
+		// its first character; in a right-to-left run that is not the order
+		// the clusters are drawn in.
+		cumX, cumY := make([]float64, len(cs)), make([]float64, len(cs))
+		sx, sy := 0.0, 0.0
+		for i := range cs {
+			sx += cs[i].dx
+			sy += cs[i].dy
+			cumX[i], cumY[i] = sx, sy
+		}
+		nx, ny := curX, curY
 		lo, hi := math.Inf(1), math.Inf(-1)
 		for i := range items {
 			it := &items[i]
 			c := &cs[it.ch]
 			ts := &c.st.textProps
-			if it.ch != 0 {
-				cx += c.dx
-				cy += c.dy
-			}
-			it.x, it.y = cx, cy
-			it.rot = c.rot
-			a := it.adv + ts.letterSpacing(vp) + it.extra
+			space := textSpacing(it, cs, vp)
 			if isSpaceRune(c.r) {
-				a += ts.wordSpacing(vp)
+				space += ts.wordSpacing(vp)
 			}
-			p := cx
-			if vert {
-				p = cy
+			// Spacing added to a right-to-left run lies on the left of each
+			// letter, so the letter moves right by it.
+			pre := 0.0
+			if it.rtl {
+				pre = space + it.extra
 			}
-			lo, hi = math.Min(lo, p), math.Max(hi, p+it.adv+it.extra)
 			if vert {
-				cy += a
+				it.x, it.y = nx+cumX[it.ch], ny+pre+cumY[it.ch]
 			} else {
-				cx += a
+				it.x, it.y = nx+pre+cumX[it.ch], ny+cumY[it.ch]
+			}
+			it.rot = c.rot
+			a := it.adv + space + it.extra
+			p := it.x
+			if vert {
+				p = it.y
+			}
+			end := p + it.adv + it.extra
+			if it.rtl {
+				end = p + it.adv
+			}
+			lo, hi = math.Min(lo, p), math.Max(hi, end)
+			if vert {
+				ny += a
+			} else {
+				nx += a
 			}
 		}
+		cx, cy = nx+sx, ny+sy
 		// text-anchor moves the chunk by its extent: from the leftmost glyph
 		// start to the rightmost glyph end, the spacing after the last
 		// cluster not counted. So a chunk whose later characters reach back
@@ -773,10 +828,9 @@ func (r *renderer) shapeChunk(cs []tchar) ([]placed, error) {
 		dir = text.DirectionRTL
 	}
 	vert := cs[0].st.textProps.vertical
-	var levels []uint8
-	if !vert {
-		levels, _ = text.BidiLevels(whole, dir)
-	}
+	// Bidirectional order applies in a column too (CSS Writing Modes 3, 2.4):
+	// an Arabic or Hebrew run lies sideways and reads from the bottom up.
+	levels, _ := text.BidiLevels(whole, dir)
 	charLevel := func(i int) uint8 {
 		if levels == nil {
 			return 0
@@ -859,14 +913,30 @@ func (r *renderer) shapeChunk(cs []tchar) ([]placed, error) {
 			for ci < rn.b && offs[ci+1] <= byteOff {
 				ci++
 			}
-			p := placed{ch: ci, adv: c.Advance, vertical: vert, font: rn.font, gids: c.GlyphIDs(), str: sub[c.Start : c.Start+c.Length]}
+			p := placed{ch: ci, adv: c.Advance, vertical: vert, font: rn.font, gids: c.GlyphIDs(), str: sub[c.Start : c.Start+c.Length], rtl: rn.level%2 == 1}
 			if vert {
 				p.adv = c.Advance
 				if rn.upright {
 					p.adv = c.VerticalAdvance
+					if m := rn.font.Metrics(); len(rn.font.Table("vmtx")) == 0 && m.UnitsPerEm > 0 {
+						// Without vertical metrics a column steps by the height of the
+						// line box, ascender to descender; the font's line gap is the
+						// space between lines, not between the characters of a column.
+						p.adv = c.VerticalAdvance - float64(m.LineGap)*rn.font.Size()/float64(m.UnitsPerEm)*float64(len(p.gids))
+					}
 					p.upX, p.upY = c.UprightOrigin()
+					// The pen sits where the em square, centred in the
+					// ascender-to-descender box, has its top, whatever vmtx,
+					// VORG or the default say (as the reference places it).
+					dy := 0.0
+					if m := rn.font.Metrics(); m.UnitsPerEm > 0 {
+						u := float64(m.UnitsPerEm)
+						dy = float64(m.Ascender+m.Descender)/2*rn.font.Size()/u + rn.font.Size()/2 - p.upY
+						p.upY += dy
+					}
 					if o, err := c.UprightOutline(); err == nil {
 						p.outline, p.hasOut = glyphPath(o)
+						p.outline = p.outline.Transform(geom.Matrix(translate(0, dy)))
 					}
 				} else if o, err := c.Outline(); err == nil {
 					p.outline, p.hasOut = glyphPath(o)
@@ -1027,7 +1097,13 @@ func (r *renderer) emitGlyph(lay *textLayout, it *placed, cs []tchar, m geom.Mat
 	plain := mat(m)
 	mm := plain
 	if it.xs != 0 && it.xs != 1 {
-		mm = mm.mul(scaleM(it.xs, 1))
+		// The glyphs stretch along the text direction: across the page on a
+		// line, down it in a column.
+		if vert {
+			mm = mm.mul(scaleM(1, it.xs))
+		} else {
+			mm = mm.mul(scaleM(it.xs, 1))
+		}
 	}
 	shiftY := r.baselineShift(c, f)
 	if vert {
@@ -1479,8 +1555,7 @@ func (r *renderer) adjustTextLength(items []placed, cs []tchar, vert bool, vp [2
 		}
 		natural := 0.0
 		for _, i := range idx {
-			ts := &cs[items[i].ch].st.textProps
-			natural += items[i].adv + ts.letterSpacing(vp)
+			natural += items[i].adv + textSpacing(&items[i], cs, vp)
 		}
 		if !(natural > 0) {
 			continue
@@ -1496,8 +1571,17 @@ func (r *renderer) adjustTextLength(items []placed, cs []tchar, vert bool, vp [2
 		}
 		if len(idx) > 1 {
 			d := (target - natural) / float64(len(idx)-1)
-			for _, i := range idx[:len(idx)-1] {
-				items[i].extra = d
+			if items[idx[0]].rtl {
+				// The spacing of a right-to-left run lies on the left of
+				// each letter, so the leftmost one, the last in reading
+				// order, has none.
+				for _, i := range idx[1:] {
+					items[i].extra = d
+				}
+			} else {
+				for _, i := range idx[:len(idx)-1] {
+					items[i].extra = d
+				}
 			}
 		}
 	}
