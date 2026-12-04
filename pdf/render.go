@@ -183,13 +183,13 @@ func (d *Document) NumPages() int {
 	if d.closed.Load() {
 		return 0
 	}
-	return d.doc.NumPages()
+	return d.doc.PageCount()
 }
 
 // selected returns the file indices of the pages the options select, as the
 // range [first, end).
 func (d *Document) selected() (first, end int) {
-	n := d.doc.NumPages()
+	n := d.doc.PageCount()
 	first = min(d.cfg.first, n)
 	end = n
 	if d.cfg.count > 0 {
@@ -214,7 +214,7 @@ func (d *Document) pageSize(i int) (page *onepdf.Page, natW, natH float64, w, h 
 	if d.closed.Load() {
 		return nil, 0, 0, 0, 0, errClosed()
 	}
-	if n := d.doc.NumPages(); i < 0 || i >= n {
+	if n := d.doc.PageCount(); i < 0 || i >= n {
 		return nil, 0, 0, 0, 0, fmt.Errorf("%w: page index %d of a document with %d pages", oneimage.ErrOperation, i, n)
 	}
 	page, err = d.doc.Page(i)
