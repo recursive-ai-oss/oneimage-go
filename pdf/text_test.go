@@ -179,7 +179,7 @@ func FuzzRenderText(f *testing.F) {
 	f.Add(type3Doc("BT /F1 1e9 Tf 2 Tr 1e30 0 Td [(a) -1e9 (a)] TJ ET"))
 	f.Add(onePage("[0 0 40 20]", "BT /F1 12 Tf 6 Tr 4 4 Td (Hi) Tj ET 0 0 1 rg 0 0 40 20 re f", "/Font << /F1 << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> >>"))
 	f.Fuzz(func(t *testing.T, data []byte) {
-		img, err := Render(data, fuzzOptions()...)
+		img, err := renderBytes(data, fuzzOptions()...)
 		if err != nil {
 			var le *oneimage.LimitError
 			var fe *oneimage.FormatError
@@ -189,7 +189,7 @@ func FuzzRenderText(f *testing.F) {
 			}
 			t.Fatalf("unexpected error type %T: %v", err, err)
 		}
-		img2, err := Render(data, fuzzOptions()...)
+		img2, err := renderBytes(data, fuzzOptions()...)
 		if err != nil || len(img.Frames) != len(img2.Frames) {
 			t.Fatalf("second render: %v", err)
 		}

@@ -41,7 +41,7 @@ func main() {
 		log.Fatal(err)
 	}
 	defer report.Close()
-	page, err := pdf.RenderPage(report, 0, 150) // page 1 at 150 dpi
+	page, err := pdf.RenderPage(report, 0, pdf.WithDPI(150)) // page 1 at 150 dpi
 	if err != nil {
 		log.Fatal(err)
 	}

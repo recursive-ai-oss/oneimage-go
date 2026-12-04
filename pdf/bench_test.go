@@ -21,12 +21,12 @@ func pageWithShapes() []byte {
 // BenchmarkRenderPage draws one page of 600 shapes at 150 dpi.
 func BenchmarkRenderPage(b *testing.B) {
 	doc := pageWithShapes()
-	if _, err := Render(doc); err != nil {
+	if _, err := renderBytes(doc); err != nil {
 		b.Fatal(err)
 	}
 	b.ReportAllocs()
 	for b.Loop() {
-		if _, err := Render(doc); err != nil {
+		if _, err := renderBytes(doc); err != nil {
 			b.Fatal(err)
 		}
 	}
@@ -45,7 +45,7 @@ func BenchmarkRenderImage(b *testing.B) {
 	doc := db.bytes()
 	b.ReportAllocs()
 	for b.Loop() {
-		if _, err := Render(doc); err != nil {
+		if _, err := renderBytes(doc); err != nil {
 			b.Fatal(err)
 		}
 	}

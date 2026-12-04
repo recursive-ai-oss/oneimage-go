@@ -109,7 +109,7 @@ func TestPatternWithHugeBoxIsBounded(t *testing.T) {
 		[]byte("1 0 0 rg 0 0 1 1 re f"))
 	b.page("[0 0 16 16]", "/Pattern cs /P scn 0 0 16 16 re f", fmt.Sprintf("/Pattern << /P %d 0 R >>", pat), "")
 	start := time.Now()
-	pm := render1(t, b.bytes(), WithLimits(UnrestrictedLimits()))
+	pm := render1(t, b.bytes(), WithRenderLimits(UnrestrictedLimits()))
 	if d := time.Since(start); d > 20*time.Second {
 		t.Errorf("took %v", d)
 	}
@@ -127,7 +127,7 @@ func TestGroupNestingLimit(t *testing.T) {
 		prev = b.stream(fmt.Sprintf("/Type /XObject /Subtype /Form /BBox [0 0 16 16] /Group << /S /Transparency /I true >> /Resources << /XObject << /N %d 0 R >> >>", prev), []byte("/N Do"))
 	}
 	b.page("[0 0 16 16]", "/N Do", fmt.Sprintf("/XObject << /N %d 0 R >>", prev), "")
-	if _, err := Render(b.bytes(), WithDPI(72), WithLimits(Limits{MaxNesting: 8})); err == nil {
+	if _, err := renderBytes(b.bytes(), WithDPI(72), WithRenderLimits(Limits{MaxNesting: 8})); err == nil {
 		t.Error("40 nested groups drew under a nesting limit of 8")
 	}
 }
@@ -139,11 +139,11 @@ func FuzzRenderTransparency(f *testing.F) {
 		f.Add(doc)
 	}
 	f.Fuzz(func(t *testing.T, data []byte) {
-		img, err := Render(data, fuzzOptions()...)
+		img, err := renderBytes(data, fuzzOptions()...)
 		if err != nil {
 			return
 		}
-		img2, err := Render(data, fuzzOptions()...)
+		img2, err := renderBytes(data, fuzzOptions()...)
 		if err != nil || len(img.Frames) != len(img2.Frames) {
 			t.Fatalf("second render: %v", err)
 		}
@@ -181,12 +181,12 @@ func transparencySeeds() [][]byte {
 }
 
 func benchDoc(b *testing.B, doc []byte) {
-	if _, err := Render(doc); err != nil {
+	if _, err := renderBytes(doc); err != nil {
 		b.Fatal(err)
 	}
 	b.ReportAllocs()
 	for b.Loop() {
-		if _, err := Render(doc); err != nil {
+		if _, err := renderBytes(doc); err != nil {
 			b.Fatal(err)
 		}
 	}

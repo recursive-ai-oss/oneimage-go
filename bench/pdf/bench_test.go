@@ -50,7 +50,7 @@ func pages(tb testing.TB) []page {
 
 // ours renders page 1 at 150 dpi on white and returns RGBA bytes.
 func ours(data []byte) (w, h int, pix []byte, err error) {
-	pm, err := pdf.RenderPage(bytes.NewReader(data), 0, dpi)
+	pm, err := pdf.RenderPage(bytes.NewReader(data), 0, pdf.WithDPI(dpi))
 	if err != nil {
 		return 0, 0, nil, err
 	}

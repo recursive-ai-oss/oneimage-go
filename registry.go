@@ -65,6 +65,9 @@ type DecodeRequest struct {
 	// Parallelism is the most goroutines this decode may use (the call's
 	// [WithParallelism], resolved: at least 1). It changes speed only.
 	Parallelism int
+	// FormatOptions holds the values given with [FormatOption], in call order.
+	// A decoder takes the ones it knows and ignores the rest.
+	FormatOptions []any
 	// Context is cancelled when the caller gives up ([DecodeContext],
 	// [OpenContext], [ThumbnailContext]). The core sets it on every request it
 	// builds; a decoder that can take long (rasterising a vector format, a
@@ -291,6 +294,25 @@ func newDecodeConfig(opts []DecodeOption) *decodeConfig {
 	c.req.Limits = c.req.Limits.Resolved()
 	c.req.Parallelism = workersFor(c.par)
 	return c
+}
+
+// FormatOption wraps a value that only one format's decoder understands, so a
+// format package can offer options of its own that work wherever options are
+// taken: its option type embeds the result, which makes it a [CommonOption],
+// and the decoder finds v again in [DecodeRequest.FormatOptions]. A call that
+// is not decoding ignores it.
+func FormatOption(v any) CommonOption {
+	return commonOption{dec: func(c *decodeConfig) { c.req.FormatOptions = append(c.req.FormatOptions, v) }}
+}
+
+// DecodeRequestOf returns the request the options describe, as the core would
+// hand it to a decoder: limits resolved against their defaults, parallelism
+// resolved to at least 1 (the call's [WithParallelism], else the process-wide
+// setting), and no context. It lets a format package that takes options of
+// its own beside the common ones ([WithLimits], [WithParallelism]) read the
+// common ones.
+func DecodeRequestOf(opts ...DecodeOption) DecodeRequest {
+	return newDecodeConfig(opts).req
 }
 
 // readAll drains r up to max bytes and fails with a LimitError beyond that.

@@ -2,7 +2,6 @@ package pdf
 
 import (
 	"bytes"
-	"context"
 	"crypto/md5"
 	"crypto/rc4"
 	"errors"
@@ -32,15 +31,21 @@ func rc4Bytes(key, data []byte) []byte {
 // encryptedDoc builds a one-page file encrypted with the standard security
 // handler, 40-bit RC4 (V 1, R 2), user and owner password both empty
 // (ISO 32000-2 7.6.3 and 7.6.4): the page paints a red square.
-func encryptedDoc() []byte {
+func encryptedDoc() []byte { return encryptedDocFor("", "") }
+
+// pdfPadded is a password padded or cut to 32 bytes (7.6.4.3).
+func pdfPadded(pw string) []byte { return append([]byte(pw), pdfPad...)[:32] }
+
+// encryptedDocFor is encryptedDoc with the given user and owner passwords.
+func encryptedDocFor(user, owner string) []byte {
 	id := []byte("0123456789abcdef")
 	const perms = -4
-	// Algorithm 3: the owner entry, from the (empty) owner password.
-	ownerKey := md5.Sum(pdfPad)
-	o := rc4Bytes(ownerKey[:5], pdfPad)
+	// Algorithm 3: the owner entry, from the owner password.
+	ownerKey := md5.Sum(pdfPadded(owner))
+	o := rc4Bytes(ownerKey[:5], pdfPadded(user))
 	// Algorithm 2: the file key, from the padded user password.
 	h := md5.New()
-	h.Write(pdfPad)
+	h.Write(pdfPadded(user))
 	h.Write(o)
 	h.Write([]byte{byte(perms & 0xff), byte(perms >> 8 & 0xff), byte(perms >> 16 & 0xff), byte(perms >> 24 & 0xff)})
 	h.Write(id)
@@ -93,7 +98,7 @@ func TestEncryptedEmptyPassword(t *testing.T) {
 func TestEncryptedNeedsPassword(t *testing.T) {
 	// Replace the user entry so no password opens the file.
 	doc := bytes.Replace(encryptedDoc(), []byte("/U <"), []byte("/U <ff"), 1)
-	_, err := Render(doc)
+	_, err := renderBytes(doc)
 	if !errors.Is(err, oneimage.ErrFormat) {
 		t.Errorf("got %v, want a format error", err)
 	}
@@ -119,12 +124,12 @@ func grayImages(n, side int) []byte {
 func TestPictureCacheEvictsLeastRecentlyUsed(t *testing.T) {
 	l := DefaultLimits()
 	l.MaxCachedPixels = 800_000
-	d, err := Open(grayImages(3, 600), WithLimits(l), WithDPI(72))
+	d, err := Open(grayImages(3, 600), WithRenderLimits(l), WithDPI(72))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer d.Close()
-	pm, err := d.RenderPage(context.Background(), 0)
+	pm, err := d.RenderPage(0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -154,12 +159,12 @@ func TestPictureCacheEvictsLeastRecentlyUsed(t *testing.T) {
 func TestPictureCacheCapsOnePicture(t *testing.T) {
 	l := DefaultLimits()
 	l.MaxCachedPixels = 2_000_000
-	d, err := Open(grayImages(1, 1500), WithLimits(l), WithDPI(72))
+	d, err := Open(grayImages(1, 1500), WithRenderLimits(l), WithDPI(72))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer d.Close()
-	pm, err := d.RenderPage(context.Background(), 0)
+	pm, err := d.RenderPage(0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -208,8 +213,27 @@ func TestNestedClipsMadeWhenPainted(t *testing.T) {
 	}
 	l := DefaultLimits()
 	l.MaxClipDepth = 4000
-	pm = render1(t, onePage("[0 0 16 16]", sb.String(), ""), WithLimits(l))
+	pm = render1(t, onePage("[0 0 16 16]", sb.String(), ""), WithRenderLimits(l))
 	if got := px(pm, 5, 10); got != green {
 		t.Errorf("deep clips: %v, want green", got)
+	}
+}
+
+// A password protects the file: without it, and with a wrong one, the error
+// matches ErrPassword and the format category; the user and the owner password
+// both open it.
+func TestPasswordProtected(t *testing.T) {
+	doc := encryptedDocFor("secret", "boss")
+	for _, opts := range [][]Option{nil, {WithPassword("wrong")}} {
+		_, err := renderBytes(doc, opts...)
+		if !errors.Is(err, ErrPassword) || !errors.Is(err, oneimage.ErrFormat) {
+			t.Errorf("options %d: got %v, want ErrPassword and ErrFormat", len(opts), err)
+		}
+	}
+	for _, pw := range []string{"secret", "boss"} {
+		pm := render1(t, doc, WithPassword(pw))
+		if got := px(pm, 4, 4); got != red {
+			t.Errorf("password %q: pixel = %v, want red", pw, got)
+		}
 	}
 }

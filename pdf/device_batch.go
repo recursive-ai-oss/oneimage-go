@@ -2,7 +2,6 @@ package pdf
 
 import (
 	"errors"
-	"runtime"
 	"sync"
 	"sync/atomic"
 
@@ -94,7 +93,9 @@ func (d *pageDevice) queueShape(j shapeJob, p *paint) {
 	}
 }
 
-func batchWorkerCount() int { return max(1, min(runtime.GOMAXPROCS(0), batchMaxWorkers)) }
+// workerCount is the goroutines this page paints with: the call's parallelism
+// ([oneimage.WithParallelism]), at most batchMaxWorkers.
+func (d *pageDevice) workerCount() int { return max(1, min(d.cfg.parallel, batchMaxWorkers)) }
 
 // startShapes hands the queued shapes to goroutines that paint them while the
 // interpreter goes on, after the previous batch is done (the shapes of one
@@ -145,7 +146,7 @@ func (d *pageDevice) paintQueued(jobs []shapeJob) error {
 // batchWave prepares and paints a first part of jobs, and returns how many it
 // took (at least one).
 func (d *pageDevice) batchWave(jobs []shapeJob) (int, error) {
-	nw := min(batchWorkerCount(), len(jobs))
+	nw := min(d.workerCount(), len(jobs))
 	for len(d.workers) < nw {
 		d.workers = append(d.workers, &batchWorker{})
 	}

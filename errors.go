@@ -73,6 +73,10 @@ type LimitError struct {
 	Limit string
 	// Value is the amount asked for (0 when unknown) and Max the bound.
 	Value, Max int64
+	// Err is the underlying error, such as a limit error of a reader this
+	// library sits on; nil when there is none. [errors.Is] and [errors.As]
+	// look through it.
+	Err error
 }
 
 // Error names the limit and the amount that exceeded it.
@@ -80,6 +84,9 @@ func (e *LimitError) Error() string {
 	s := "oneimage: "
 	if e.Format != "" {
 		s += e.Format + ": "
+	}
+	if e.Err != nil && e.Value == 0 && e.Max == 0 {
+		return s + e.Limit + " exceeded: " + e.Err.Error()
 	}
 	if e.Value > 0 {
 		return s + fmt.Sprintf("%s %d exceeds the limit of %d", e.Limit, e.Value, e.Max)
@@ -90,6 +97,9 @@ func (e *LimitError) Error() string {
 // Is reports a match with ErrLimit.
 func (e *LimitError) Is(target error) bool { return target == ErrLimit }
 
+// Unwrap returns the underlying error, if any.
+func (e *LimitError) Unwrap() error { return e.Err }
+
 // UnsupportedError describes a valid but unsupported feature. It matches
 // [ErrUnsupported].
 type UnsupportedError struct {
@@ -98,18 +108,29 @@ type UnsupportedError struct {
 	// Feature names what is not supported, in plain words: "scaled decoding",
 	// "encoding xyz".
 	Feature string
+	// Err is the underlying error, such as an unsupported-feature error of a
+	// reader this library sits on; nil when there is none. [errors.Is] and
+	// [errors.As] look through it.
+	Err error
 }
 
 // Error describes the unsupported feature.
 func (e *UnsupportedError) Error() string {
+	msg := "oneimage: unsupported " + e.Feature
 	if e.Format != "" {
-		return "oneimage: " + e.Format + ": unsupported " + e.Feature
+		msg = "oneimage: " + e.Format + ": unsupported " + e.Feature
 	}
-	return "oneimage: unsupported " + e.Feature
+	if e.Err != nil {
+		msg += ": " + e.Err.Error()
+	}
+	return msg
 }
 
 // Is reports a match with ErrUnsupported.
 func (e *UnsupportedError) Is(target error) bool { return target == ErrUnsupported }
+
+// Unwrap returns the underlying error, if any.
+func (e *UnsupportedError) Unwrap() error { return e.Err }
 
 func formatErr(format, msg string, args ...any) error {
 	return &FormatError{Format: format, Msg: fmt.Sprintf(msg, args...)}

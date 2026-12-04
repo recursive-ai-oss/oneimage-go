@@ -3,6 +3,8 @@ package pdf
 import (
 	"bytes"
 	"context"
+	"image"
+	"io"
 
 	"recursiveai.org/go/oneimage"
 )
@@ -36,11 +38,13 @@ func Format(opts ...Option) oneimage.Format {
 
 type decoder struct{ opts []Option }
 
-func (decoder) Capabilities() oneimage.Capabilities { return oneimage.CapRenderSize }
+func (decoder) Capabilities() oneimage.Capabilities {
+	return oneimage.CapRenderSize | oneimage.CapRegion
+}
 
 // open applies the format's options under the request's limits: a decode's
 // own limits can only lower the file and frame limits.
-func (d decoder) open(data []byte, lim oneimage.Limits, extra ...Option) (*Document, error) {
+func (d decoder) open(ctx context.Context, data []byte, lim oneimage.Limits, extra ...Option) (*Document, error) {
 	opts := append(append([]Option(nil), d.opts...), extra...)
 	cfg := newConfig(opts)
 	lr := lim.Resolved()
@@ -60,17 +64,21 @@ func (d decoder) open(data []byte, lim oneimage.Limits, extra ...Option) (*Docum
 	if lr.MaxFrameBytes > 0 && (fl.MaxFrameBytes <= 0 || lr.MaxFrameBytes < fl.MaxFrameBytes) {
 		fl.MaxFrameBytes = lr.MaxFrameBytes
 	}
-	opts = append(opts, WithFrameLimits(fl))
+	opts = append(opts, opt(func(c *config) { c.frameLim = fl }))
 	if lr.MaxInputBytes > 0 && lr.MaxInputBytes < cfg.limits.MaxFileBytes || (cfg.limits.MaxFileBytes == 0 && lr.MaxInputBytes > 0) {
 		l := cfg.limits
 		l.MaxFileBytes = lr.MaxInputBytes
-		opts = append(opts, WithLimits(l))
+		opts = append(opts, WithRenderLimits(l))
 	}
-	return Open(data, opts...)
+	return OpenContext(ctx, data, opts...)
 }
 
 func (d decoder) Identify(data []byte, lim oneimage.Limits) (oneimage.Info, error) {
-	doc, err := d.open(data, lim)
+	return d.identify(context.Background(), data, lim)
+}
+
+func (d decoder) identify(ctx context.Context, data []byte, lim oneimage.Limits) (oneimage.Info, error) {
+	doc, err := d.open(ctx, data, lim)
 	if err != nil {
 		return oneimage.Info{}, err
 	}
@@ -98,32 +106,82 @@ func (d decoder) Decode(data []byte, req *oneimage.DecodeRequest) (*oneimage.Ima
 	var extra []Option
 	lim := oneimage.Limits{}
 	ctx := context.Background()
+	var region image.Rectangle
 	if req != nil {
 		lim = req.Limits
 		if req.Context != nil {
 			ctx = req.Context
 		}
+		for _, v := range req.FormatOptions {
+			if o, ok := v.(*pdfOption); ok {
+				extra = append(extra, o)
+			}
+		}
+		if req.Parallelism > 0 {
+			n := req.Parallelism
+			extra = append(extra, opt(func(c *config) { c.parallel = n }))
+		}
 		if req.RenderSize.X != 0 || req.RenderSize.Y != 0 {
 			extra = append(extra, WithRenderSize(req.RenderSize.X, req.RenderSize.Y))
 		}
 		if req.FrameLimit > 0 {
-			extra = append(extra, func(c *config) {
+			extra = append(extra, opt(func(c *config) {
 				if c.count == 0 || c.count > req.FrameLimit {
 					c.count = req.FrameLimit
 				}
-			})
+			}))
 		}
+		region = req.Region
 	}
-	doc, err := d.open(data, lim, extra...)
+	doc, err := d.open(ctx, data, lim, extra...)
 	if err != nil {
 		return nil, err
 	}
 	defer doc.Close()
-	return doc.Render(ctx)
+	if region.Empty() {
+		return doc.RenderContext(ctx)
+	}
+	return doc.renderRegions(ctx, region)
 }
 
-// Identify reads the sizes of the selected pages in pixels, without drawing
-// them.
-func Identify(data []byte, opts ...Option) (oneimage.Info, error) {
-	return decoder{opts: opts}.Identify(data, oneimage.Limits{})
+// renderRegions draws region of every selected page: the frames of a decode
+// that asked for a region. The region is in pixels of each page, so a page
+// that does not contain it is an error matching [oneimage.ErrOperation].
+func (d *Document) renderRegions(ctx context.Context, region image.Rectangle) (*oneimage.Image, error) {
+	if d.closed.Load() {
+		return nil, errClosed()
+	}
+	first, end := d.selected()
+	out := &oneimage.Image{Format: formatName}
+	for i := first; i < end; i++ {
+		if err := d.cfg.frameLim.CheckTotal("pdf", i-first+1, region.Dx(), region.Dy()); err != nil {
+			return nil, err
+		}
+		pm, err := d.RenderRegionContext(ctx, i, region)
+		if err != nil {
+			return nil, err
+		}
+		out.Frames = append(out.Frames, oneimage.Frame{Image: pm})
+	}
+	if len(out.Frames) == 0 {
+		return nil, &oneimage.FormatError{Format: formatName, Msg: "the document has no page in the selection"}
+	}
+	return out, nil
+}
+
+// Identify reads the sizes of the selected pages in pixels from the PDF file
+// in r, without drawing them. The options are those of [Open].
+func Identify(r io.Reader, opts ...Option) (oneimage.Info, error) {
+	return IdentifyContext(context.Background(), r, opts...)
+}
+
+// IdentifyContext is [Identify] that stops reading when ctx is done and returns
+// its error.
+func IdentifyContext(ctx context.Context, r io.Reader, opts ...Option) (oneimage.Info, error) {
+	cfg := newConfig(opts)
+	data, err := readAllLimited(ctx, r, cfg.limits.MaxFileBytes)
+	if err != nil {
+		return oneimage.Info{}, err
+	}
+	return decoder{opts: opts}.identify(ctx, data, oneimage.Limits{})
 }

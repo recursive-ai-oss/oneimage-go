@@ -2,8 +2,8 @@ package pdf
 
 // Limits bound what one file may cost to draw, each checked against the value
 // the file states before the memory is allocated. They apply together with
-// the frame limits ([WithFrameLimits]) and the reader's own ([WithDocumentLimits]).
-// A zero field takes its default; a negative field removes that bound.
+// the frame limits ([oneimage.WithLimits]) and the reader's own ([WithDocumentLimits]).
+// They are set with [WithRenderLimits]. A zero field takes its default; a negative field removes that bound.
 type Limits struct {
 	// MaxFileBytes is the most bytes of file read. Default 1 GiB.
 	MaxFileBytes int64

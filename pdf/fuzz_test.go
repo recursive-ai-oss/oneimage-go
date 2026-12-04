@@ -2,6 +2,7 @@ package pdf
 
 import (
 	"errors"
+	"image"
 	"testing"
 
 	"recursiveai.org/go/onepdf"
@@ -13,8 +14,8 @@ import (
 func fuzzOptions() []Option {
 	return []Option{
 		WithDPI(24),
-		WithFrameLimits(oneimage.Limits{MaxPixels: 1 << 18, MaxDimension: 1 << 12, MaxFrames: 4, MaxTotalPixels: 1 << 20, MaxFrameBytes: 1 << 20}),
-		WithLimits(Limits{MaxFileBytes: 1 << 20, MaxImagePixels: 1 << 18, MaxClipDepth: 64, MaxNesting: 8, MaxDecodedImagePixels: 1 << 20}),
+		oneimage.WithLimits(oneimage.Limits{MaxPixels: 1 << 18, MaxDimension: 1 << 12, MaxFrames: 4, MaxTotalPixels: 1 << 20, MaxFrameBytes: 1 << 20}),
+		WithRenderLimits(Limits{MaxFileBytes: 1 << 20, MaxImagePixels: 1 << 18, MaxClipDepth: 64, MaxNesting: 8, MaxDecodedImagePixels: 1 << 20}),
 		WithDocumentLimits(onepdf.Limits{MaxOperators: 1 << 14, MaxDecodedStream: 1 << 20, MaxObjects: 1 << 14, MaxImagePixels: 1 << 18, MaxFunctionOps: 1 << 12}),
 	}
 }
@@ -31,7 +32,7 @@ func FuzzRender(f *testing.F) {
 	f.Add(encryptedDoc())
 	f.Add([]byte("%PDF-1.4\n"))
 	f.Fuzz(func(t *testing.T, data []byte) {
-		img, err := Render(data, fuzzOptions()...)
+		img, err := renderBytes(data, fuzzOptions()...)
 		if err != nil {
 			var le *oneimage.LimitError
 			var fe *oneimage.FormatError
@@ -42,7 +43,7 @@ func FuzzRender(f *testing.F) {
 			t.Fatalf("unexpected error type %T: %v", err, err)
 		}
 		// The same bytes give the same pixels.
-		img2, err := Render(data, fuzzOptions()...)
+		img2, err := renderBytes(data, fuzzOptions()...)
 		if err != nil || len(img.Frames) != len(img2.Frames) {
 			t.Fatalf("second render: %v", err)
 		}
@@ -51,6 +52,17 @@ func FuzzRender(f *testing.F) {
 			b, _ := img2.Frames[i].Pixmap()
 			if string(a.Pix8) != string(b.Pix8) {
 				t.Fatalf("frame %d differs between two renders", i)
+			}
+		}
+		// A region of the first page is its crop of the page, to within a level.
+		first, _ := img.Frames[0].Pixmap()
+		r := image.Rect(first.Rect.Dx()/4, first.Rect.Dy()/4, first.Rect.Dx()/4+first.Rect.Dx()/2+1, first.Rect.Dy()/4+first.Rect.Dy()/2+1).Intersect(first.Rect)
+		if d, err := Open(data, fuzzOptions()...); err == nil {
+			defer d.Close()
+			if reg, err := d.RenderRegion(0, r); err == nil && !r.Empty() {
+				if _, worst := diffSamples(cropOf(first, r), cropOf(reg, reg.Rect)); worst > 1 && d.NumFrames() > 0 {
+					t.Fatalf("region %v differs from the crop by %d levels", r, worst)
+				}
 			}
 		}
 	})

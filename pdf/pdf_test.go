@@ -22,7 +22,7 @@ func px(pm *oneimage.Pixmap, x, y int) [4]uint8 {
 
 func render1(t *testing.T, data []byte, opts ...Option) *oneimage.Pixmap {
 	t.Helper()
-	img, err := Render(data, append([]Option{WithDPI(72)}, opts...)...)
+	img, err := renderBytes(data, append([]Option{WithDPI(72)}, opts...)...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -209,7 +209,7 @@ func TestPagesSizesAndSelection(t *testing.T) {
 	b.page("[0 0 20 10]", "", "", "/Rotate 90")
 	b.page("[0 0 8 8]", "", "", "/UserUnit 2")
 	doc := b.bytes()
-	info, err := Identify(doc, WithDPI(72))
+	info, err := Identify(bytes.NewReader(doc), WithDPI(72))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -222,27 +222,27 @@ func TestPagesSizesAndSelection(t *testing.T) {
 			t.Errorf("page %d size = %v, want %v", i, info.FrameInfo[i], w)
 		}
 	}
-	img, err := Render(doc, WithDPI(144), WithPages(1, 5))
+	img, err := renderBytes(doc, WithDPI(144), WithPages(1, 5))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(img.Frames) != 2 || img.Frames[0].Image.Bounds().Dx() != 20 || img.Frames[1].Image.Bounds().Dx() != 32 {
 		t.Errorf("selected frames: %d", len(img.Frames))
 	}
-	if _, err := Render(doc, WithPages(7, 1)); !errors.Is(err, oneimage.ErrFormat) {
+	if _, err := renderBytes(doc, WithPages(7, 1)); !errors.Is(err, oneimage.ErrFormat) {
 		t.Errorf("past the last page: %v", err)
 	}
 }
 
 func TestRenderPageOneLiner(t *testing.T) {
-	pm, err := RenderPage(bytes.NewReader(onePage("[0 0 16 8]", "1 0 0 rg 0 0 8 8 re f", "")), 0, 36)
+	pm, err := RenderPage(bytes.NewReader(onePage("[0 0 16 8]", "1 0 0 rg 0 0 8 8 re f", "")), 0, WithDPI(36))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if pm.Rect.Dx() != 8 || pm.Rect.Dy() != 4 || px(pm, 1, 2) != red {
 		t.Errorf("page = %v %v", pm.Rect, px(pm, 1, 2))
 	}
-	if _, err := RenderPage(bytes.NewReader(onePage("[0 0 16 8]", "", "")), 3, 36); !errors.Is(err, oneimage.ErrOperation) {
+	if _, err := RenderPage(bytes.NewReader(onePage("[0 0 16 8]", "", "")), 3, WithDPI(36)); !errors.Is(err, oneimage.ErrOperation) {
 		t.Errorf("page out of range: %v", err)
 	}
 }
@@ -270,30 +270,30 @@ func TestRegisteredFormat(t *testing.T) {
 }
 
 func TestErrors(t *testing.T) {
-	if _, err := Render([]byte("not a pdf at all")); !errors.Is(err, oneimage.ErrFormat) {
+	if _, err := renderBytes([]byte("not a pdf at all")); !errors.Is(err, oneimage.ErrFormat) {
 		t.Errorf("garbage: %v", err)
 	}
 	doc := onePage("[0 0 16 16]", "", "")
-	if _, err := Render(doc, WithLimits(Limits{MaxFileBytes: 100})); !errors.Is(err, oneimage.ErrLimit) {
+	if _, err := renderBytes(doc, WithRenderLimits(Limits{MaxFileBytes: 100})); !errors.Is(err, oneimage.ErrLimit) {
 		t.Errorf("file limit: %v", err)
 	}
 	// A page past the frame limits is refused before it is drawn.
 	big := onePage("[0 0 100000 100000]", "", "")
-	if _, err := Render(big, WithDPI(72)); !errors.Is(err, oneimage.ErrLimit) {
+	if _, err := renderBytes(big, WithDPI(72)); !errors.Is(err, oneimage.ErrLimit) {
 		t.Errorf("frame limit: %v", err)
 	}
 	var le *oneimage.LimitError
-	if _, err := Render(doc, WithFrameLimits(oneimage.Limits{MaxPixels: 10})); !errors.As(err, &le) {
+	if _, err := renderBytes(doc, oneimage.WithLimits(oneimage.Limits{MaxPixels: 10})); !errors.As(err, &le) {
 		t.Errorf("pixel limit: %v", err)
 	}
 	// Clips nested past the limit are an error, not a hang or a crash.
 	clips := strings.Repeat("q 0 0 16 16 re W n ", 20) + "0 0 1 rg 0 0 4 4 re f"
-	if _, err := Render(onePage("[0 0 16 16]", clips, ""), WithLimits(Limits{MaxClipDepth: 10})); !errors.Is(err, oneimage.ErrLimit) {
+	if _, err := renderBytes(onePage("[0 0 16 16]", clips, ""), WithRenderLimits(Limits{MaxClipDepth: 10})); !errors.Is(err, oneimage.ErrLimit) {
 		t.Errorf("clip depth: %v", err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if _, err := RenderContext(ctx, doc); !errors.Is(err, context.Canceled) {
+	if _, err := RenderContext(ctx, bytes.NewReader(doc)); !errors.Is(err, context.Canceled) {
 		t.Errorf("cancelled: %v", err)
 	}
 }
@@ -302,10 +302,10 @@ func TestPasswordNotNeeded(t *testing.T) {
 	// A password for a file that needs none does not stop it opening. The
 	// file is encrypted with an empty user password, so without the retry
 	// that drops the password the reader refuses it.
-	if _, err := Render(encryptedDoc(), WithPassword("unneeded")); err != nil {
+	if _, err := renderBytes(encryptedDoc(), WithPassword("unneeded")); err != nil {
 		t.Error(err)
 	}
-	if _, err := Render(onePage("[0 0 8 8]", "", ""), WithPassword("unneeded")); err != nil {
+	if _, err := renderBytes(onePage("[0 0 8 8]", "", ""), WithPassword("unneeded")); err != nil {
 		t.Error(err)
 	}
 }
@@ -313,7 +313,7 @@ func TestPasswordNotNeeded(t *testing.T) {
 func TestDocumentLimitsPassThrough(t *testing.T) {
 	// Ten operators on a page limited to three: the reader stops the page.
 	doc := onePage("[0 0 8 8]", strings.Repeat("0 0 1 1 re f ", 10), "")
-	_, err := Render(doc, WithDocumentLimits(onepdf.Limits{MaxOperators: 3}))
+	_, err := renderBytes(doc, WithDocumentLimits(onepdf.Limits{MaxOperators: 3}))
 	if !errors.Is(err, oneimage.ErrLimit) {
 		t.Errorf("operator limit: %v", err)
 	}
@@ -337,4 +337,9 @@ func TestDeterministic(t *testing.T) {
 	if !bytes.Equal(a.Pix8, b.Pix8) {
 		t.Error("two renders differ")
 	}
+}
+
+// renderBytes is Render over a file held in memory.
+func renderBytes(data []byte, opts ...Option) (*oneimage.Image, error) {
+	return Render(bytes.NewReader(data), opts...)
 }

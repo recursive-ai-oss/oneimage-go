@@ -6,11 +6,19 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+
+	"recursiveai.org/go/oneimage"
 )
 
 // batchPage draws more shapes than one queue holds, overlapping, clipped,
 // dashed and translucent, so the order they are painted in shows in the pixels.
 func batchPage() []byte {
+	content, res := batchContent()
+	return onePage("[0 0 200 200]", content, res)
+}
+
+// batchContent is the content stream of batchPage and its resources.
+func batchContent() (content, res string) {
 	var s strings.Builder
 	for i := 0; i < 300; i++ {
 		x, y := float64(i*7%180), float64(i*13%180)
@@ -34,7 +42,7 @@ func batchPage() []byte {
 	}
 	// Half-transparent shapes go the slow way and must land between the others.
 	s.WriteString("/G gs 0 0 1 rg 10 10 150 150 re f 1 0 0 rg 0 0 1 RG 60 60 m 120 120 l 5 w S\n")
-	return onePage("[0 0 200 200]", s.String(), "/ExtGState << /G << /ca 0.5 >> >>")
+	return s.String(), "/ExtGState << /G << /ca 0.5 >> >>"
 }
 
 // The pixels of a page do not depend on how many goroutines paint it.
@@ -43,7 +51,7 @@ func TestBatchedShapesDeterministic(t *testing.T) {
 	var first []byte
 	for _, procs := range []int{1, 2, 8} {
 		old := runtime.GOMAXPROCS(procs)
-		pm := render1(t, data)
+		pm := render1(t, data, oneimage.WithParallelism(procs))
 		runtime.GOMAXPROCS(old)
 		if first == nil {
 			first = pm.Pix8

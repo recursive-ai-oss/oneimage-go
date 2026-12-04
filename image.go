@@ -35,10 +35,11 @@ func (f Frame) Pixmap() (*Pixmap, error) {
 	return pm, nil
 }
 
-// Image is a decoded (or to-be-encoded) picture: one or more frames of one
-// size, metadata, and the facts of the source format.
+// Image is a decoded (or to-be-encoded) picture: one or more frames, metadata,
+// and the facts of the source format.
 //
-// *Image implements [image.Image] by delegating to its first frame, so a still
+// *Image implements [image.Image] by delegating to its first frame (its size
+// is the first frame's even when later frames differ), so a still
 // image can be passed straight to code that takes an image.Image.
 //
 // The fields are plain values: a caller may build an Image from them and edit
@@ -50,8 +51,10 @@ type Image struct {
 	// Format is the name of the format the image came from ("png", ...), or
 	// empty for an image built in memory.
 	Format string
-	// Frames holds at least one frame in display order. All frames have the
-	// same bounds.
+	// Frames holds at least one frame in display order. Frames may differ in
+	// size: the pages of a PDF or a multi-page TIFF are frames of their own
+	// sizes, while the frames of an animation share the canvas. [Image.Bounds],
+	// [Image.At] and [Image.ColorModel] describe the first frame only.
 	Frames []Frame
 	// LoopCount is the number of times an animation plays; 0 means forever.
 	// A still image has 0.
