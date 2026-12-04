@@ -83,3 +83,33 @@ func TestEveryWidthRasterises(t *testing.T) {
 		}
 	}
 }
+
+// An edge that runs left across the whole canvas crosses the right border
+// before the left one. Cutting at the left border first left a piece that
+// spanned the canvas with the wrong slope, and the coverage of rows below the
+// first depended on how tall the canvas was.
+func TestLeftwardEdgeAcrossCanvas(t *testing.T) {
+	fl := flatPoly(0.16796875, 0.52734375, 3, 1.52734375, 3, 2.58984375, -0.16796875, 1.47265625)
+	rows := func(h int) []float32 {
+		r, err := New(fl, 2, h, 256, NonZero, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		buf := make([]float32, 256*2)
+		y0, y1 := r.Rows(0, buf)
+		if y0 != 0 || y1 != h {
+			t.Fatalf("rows %d..%d of %d", y0, y1, h)
+		}
+		return buf[:2*h]
+	}
+	// Exact areas of the four-sided strip in each pixel, by supersampling.
+	want := []float32{0.3107, 0.0453, 0.7082, 0.9381, 0, 0.0798}
+	for _, h := range []int{2, 3} {
+		got := rows(h)
+		for i := 0; i < 2*h; i++ {
+			if math.Abs(float64(got[i]-want[i])) > 0.002 {
+				t.Errorf("height %d pixel %d: coverage %.4f, want %.4f", h, i, got[i], want[i])
+			}
+		}
+	}
+}

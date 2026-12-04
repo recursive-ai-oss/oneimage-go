@@ -6,6 +6,7 @@ import (
 	"crypto/rc4"
 	"errors"
 	"fmt"
+	"image"
 	"strings"
 	"testing"
 
@@ -234,6 +235,34 @@ func TestPasswordProtected(t *testing.T) {
 		pm := render1(t, doc, WithPassword(pw))
 		if got := px(pm, 4, 4); got != red {
 			t.Errorf("password %q: pixel = %v, want red", pw, got)
+		}
+	}
+}
+
+// A hairline that leaves the page to the right: a region at the top left is
+// the crop of the whole page. The rasteriser used to cut an edge running left
+// at the wrong border, so the coverage below the region's own height depended
+// on the canvas it was drawn on.
+func TestRegionOfHairlineLeavingPage(t *testing.T) {
+	data := []byte("1 0 obj<<stream 000 7 m 17 01 l Bendstream2 0 obj<</MediaBox[0 0 07 10]/Contents 1 0 R/Type/Catalog/Pages 2 0 R")
+	opts := fuzzOptions()
+	img, err := renderBytes(data, opts...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	full, _ := img.Frames[0].Pixmap()
+	d, err := Open(data, opts...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	for _, r := range []image.Rectangle{image.Rect(0, 0, 2, 2), image.Rect(0, 1, 2, 3), image.Rect(1, 0, 2, 3)} {
+		reg, err := d.RenderRegion(0, r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, worst := diffSamples(cropOf(full, r), cropOf(reg, reg.Rect)); worst > 1 {
+			t.Errorf("region %v differs from the crop by %d levels", r, worst)
 		}
 	}
 }

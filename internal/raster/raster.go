@@ -163,7 +163,13 @@ func (r *Rasterizer) add(x0, y0, x1, y1 float64, total *int) error {
 	type piece struct{ x0, y0, x1, y1 float64 }
 	var buf [3]piece
 	ps := buf[:0]
+	// The cuts are taken in the order the edge meets them: an edge running
+	// left has to meet the right border first, or its first piece would
+	// span the whole canvas and keep a slope it does not have.
 	cuts := [2]float64{0, fw}
+	if x1 < x0 {
+		cuts = [2]float64{fw, 0}
+	}
 	cx0, cy0 := x0, y0
 	for _, c := range cuts {
 		if (cx0 < c && x1 > c) || (cx0 > c && x1 < c) {
