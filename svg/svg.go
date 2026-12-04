@@ -40,9 +40,8 @@
 //     few levels on the pixels they touch). With anti-aliasing off a pixel
 //     is drawn when its centre is inside the shape, an edge exactly through
 //     the centre counting as outside.
-//   - A pattern tile keeps its exact period; the tile is not rounded up to
-//     whole pixels, and a tile whose transforms cancel is snapped to the
-//     pixel grid.
+//   - A pattern tile whose transforms cancel is sampled on the pixel grid
+//     without smoothing; the reference smooths it.
 //   - Under a rotation or skew a filter runs on the element's own axes and
 //     is drawn back through the transform, as browsers do. The region of a
 //     filter on an axis-aligned element takes its origin rounded down and its

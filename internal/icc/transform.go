@@ -191,10 +191,17 @@ func blackPoint(p *Profile, intent Intent) [3]float64 {
 	if p.Class == ClassOutput && p.Space == SpaceCMYK && intent == RelativeColorimetric && bi >= 0 {
 		// An output profile's total ink limit keeps the darkest printable colour
 		// away from all inks at 100%: take what the profile itself prints for
-		// the darkest PCS colour (L* 0), by a round trip through its perceptual
-		// tables.
+		// the darkest colour its perceptual table is defined for, by a round
+		// trip through its perceptual tables. In a v4 profile that colour is the
+		// reference medium's black (ICC.1 clause 6.3.2); a PCS value of zero
+		// lies below it, outside what the table describes, and would print
+		// darker than the profile's own black.
 		var dev, pin [4]float64
-		p.encodePCS(p.b2a[bi], [3]float64{}, &pin)
+		start := [3]float64{}
+		if p.Major >= 4 {
+			start = perceptualBlack
+		}
+		p.encodePCS(p.b2a[bi], start, &pin)
 		p.b2a[bi].Eval(&pin, &dev)
 		for i := range dev {
 			dev[i] = clamp01(dev[i])
