@@ -2,5 +2,5 @@ recursiveai.org/go/onefont v1.2.0 h1:gLL791QPRIfgG5lL8nVl5TC0HrqK9NJ8vIDZKshbU6o
 recursiveai.org/go/onefont v1.2.0/go.mod h1:wZYaBEHiQR8+YyhPFNdcMePJvGd0xUxeKpv5bu4ExT0=
 recursiveai.org/go/onepdf v1.0.0 h1:+8wtIykFq0pbwx6p3gGU4aYaoq+/lO9ewHC7oiDy+Y8=
 recursiveai.org/go/onepdf v1.0.0/go.mod h1:SK/ZnfTl1bQ3RgrNmQ8i1IR04Ck5XRqUdtLpBXf3RK8=
-recursiveai.org/go/onepdf/fonts v1.0.0 h1:ztdSwtB6oT/reiJ14GNc+3oODUt8c2nuXYKfgboDRGY=
-recursiveai.org/go/onepdf/fonts v1.0.0/go.mod h1:Y8GimUfNJQvdeuRKjql34FNON16k5NU8j4J5hQMnOwM=
+recursiveai.org/go/onepdf/fonts v1.0.1 h1:nG1wV0vO+N76aGuPQiMMct2lv6vBJzFmNa4dBMBRcRg=
+recursiveai.org/go/onepdf/fonts v1.0.1/go.mod h1:iToDUhROhW0S1MfZlUKQobOjHTXUWAVnE/ezEXTSfjs=
