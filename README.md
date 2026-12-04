@@ -106,29 +106,28 @@ decoders are bit-exact; lossy decoders and float operations stay within one leve
 ## Conformance
 
 The library is judged by the oneimage conformance kit (`recursive-ai-oss/oneimage-kit`), a language-neutral set of
-test cases with pixel tolerances, run against adapters for each implementation. The table counts the cases per
-suite for this library and for the reference C# library, RecursiveAI.OneImage 1.11.2, which the cases were written
-against. A *recorded deviation* is a case where an implementation differs from the kit's expectation and the kit
-records why (a bug, or behaviour the implementation documents). The counts are those of oneimage-go at commit
-e8a7be1 against kit commit c5ffbc0d.
+test cases with pixel tolerances, run against adapters for each implementation. oneimage-go passes every case the
+C# library (RecursiveAI.OneImage 1.11.2) passes. A *recorded deviation* is a case where oneimage-go differs from the
+kit's expectation and the kit records why (a bug, or behaviour the library documents). The counts are those of
+oneimage-go at commit 9bb9cc4 against kit commit 7d6eea54.
 
-| Suite | Cases | oneimage-go passes | oneimage-go recorded deviations | C# passes | C# recorded deviations |
-|---|---:|---:|---:|---:|---:|
-| core | 363 | 362 | 1 | 353 | 10 |
-| decode | 1015 | 1014 | 1 | 1003 | 12 |
-| drawing | 268 | 268 | 0 | 268 | 0 |
-| encode | 337 | 337 | 0 | 336 | 1 |
-| icc | 420 | 418 | 2 | 400 | 20 |
-| layers | 164 | 164 | 0 | 164 | 0 |
-| metafile | 464 | 464 | 0 | 452 | 12 |
-| ops | 605 | 605 | 0 | 600 | 5 |
-| pdf | 557 | 556 | 1 | 548 | 9 |
-| psd | 324 | 324 | 0 | 322 | 2 |
-| safety | 398 | 398 | 0 | 397 | 1 |
-| svg | 1856 | 1713 | 143 | 1666 | 190 |
-| text | 470 | 470 | 0 | 469 | 1 |
-| web | 140 | 140 | 0 | 139 | 1 |
-| **Total** | **7381** | **7233** | **148** | **7117** | **264** |
+| Suite | Cases | Passes | Recorded deviations |
+|---|---:|---:|---:|
+| core | 363 | 362 | 1 |
+| decode | 1015 | 1014 | 1 |
+| drawing | 268 | 268 | 0 |
+| encode | 337 | 337 | 0 |
+| icc | 420 | 420 | 0 |
+| layers | 164 | 164 | 0 |
+| metafile | 464 | 464 | 0 |
+| ops | 605 | 605 | 0 |
+| pdf | 557 | 556 | 1 |
+| psd | 324 | 324 | 0 |
+| safety | 398 | 398 | 0 |
+| svg | 1857 | 1729 | 128 |
+| text | 470 | 470 | 0 |
+| web | 140 | 140 | 0 |
+| **Total** | **7382** | **7251** | **131** |
 
 ## Speed
 
