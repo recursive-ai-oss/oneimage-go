@@ -765,13 +765,22 @@ func obbBoxPrimitive(name string) bool {
 	return name == "feFlood" || name == "feOffset" || name == "feImage"
 }
 
-// userRegionScaled places a subregion given as fractions the way the
-// reference renderings do for primitives other than feFlood, feOffset and
-// feImage: the filter region is scaled by the width and height fractions
-// (x and y default to 0, width and height to 1), so width="0.5" on a filter
-// region 4..196 ends at 98 rather than at half of the box. An x or y that is
-// given is a fraction of the box and replaces the scaled origin. This is not
-// the box-relative reading of Filter Effects 1 section 15.
+// userRegionScaled places a subregion given as fractions under
+// primitiveUnits=objectBoundingBox for primitives other than feFlood,
+// feOffset and feImage.
+//
+// Filter Effects 1, "Filter primitive subregion": a specified x, y, width or
+// height is a fraction (or percentage) of the element's bounding box, so
+// x="25%" width="50%" on a 160 unit box starts 40 units into it and is 80
+// wide. That is what an axis does whenever its x (or y) is given.
+//
+// When an axis names no x (or y) but a width (or height), the spec leaves the
+// origin at the filter region's and the size at the fraction of the box. The
+// reference renderings for that case (subregion-and-primitiveUnits=
+// objectBoundingBox-1 and -2) instead scale the whole filter region by the
+// fraction, so width 0.5 on the region 4..196 ends at 98. We keep that
+// reading for the unspecified-origin case only, as it is the one the
+// references pin down and the spec does not reproduce.
 func (fc *fctx) userRegionScaled(k *node, ur rect) rect {
 	frac := func(name string, def float64) (float64, bool) {
 		v, ok := k.get(name)
@@ -788,11 +797,15 @@ func (fc *fctx) userRegionScaled(k *node, ur rect) rect {
 		return l.v, true
 	}
 	axis := func(lo, size float64, name, sname string, origin, boxSize float64) (float64, float64) {
-		sf, _ := frac(sname, 1)
-		left := lo * sf
+		sf, hasSize := frac(sname, 1)
 		if xf, ok := frac(name, 0); ok {
-			left = origin + xf*boxSize
+			left := origin + xf*boxSize
+			if hasSize {
+				return left, left + sf*boxSize
+			}
+			return left, left + size
 		}
+		left := lo * sf
 		return left, left + size*sf
 	}
 	x0, x1 := axis(ur.x0, ur.w(), "x", "width", fc.bbox.x0, fc.bbox.w())
