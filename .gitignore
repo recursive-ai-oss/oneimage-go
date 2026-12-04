@@ -24,3 +24,4 @@
 *.test
 *.out
 *.prof
+!/go.sum

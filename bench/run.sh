@@ -5,11 +5,10 @@
 set -e
 cd "$(dirname "$0")"
 export GOTOOLCHAIN=${GOTOOLCHAIN:-local}
-# The library requires onefont and onepdf, which are not published yet, so the
-# run needs a workspace that holds them: GOWORK names one, or ONEFONT_GO and
+# The library builds from the published onefont and onepdf modules. To measure
+# unreleased changes of them instead, GOWORK names a workspace, or ONEFONT_GO and
 # ONEPDF_GO (checkouts of the two modules) let this script write one.
-if [ -z "${GOWORK:-}" ]; then
-  : "${ONEFONT_GO:?set GOWORK, or ONEFONT_GO and ONEPDF_GO}" "${ONEPDF_GO:?set GOWORK, or ONEFONT_GO and ONEPDF_GO}"
+if [ -z "${GOWORK:-}" ] && [ -n "${ONEFONT_GO:-}" ] && [ -n "${ONEPDF_GO:-}" ]; then
   root=$(cd .. && pwd)
   mkdir -p "$root/.cache"
   printf 'go 1.24\n\nuse (\n\t%s\n\t%s\n\t%s\n\t%s\n\t%s\n)\n' "$root" "$root/bench" "$ONEFONT_GO" "$ONEPDF_GO" "$ONEPDF_GO/fonts" > "$root/.cache/go.work"

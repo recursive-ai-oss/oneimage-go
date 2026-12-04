@@ -1,10 +1,12 @@
 # oneimage-go
 
+Zero third-party dependencies: oneimage-go depends only on the Go standard library and Recursive AI's own pure-Go
+modules (onefont and onepdf), with no cgo and no `unsafe`.
+
 A pure-Go image library: decode and encode PNG, JPEG, GIF, WebP, BMP, ICO and TIFF; colour management with ICC
 profiles; resize, filters, drawing and compositing; SVG, rich text, Photoshop files, Windows metafiles and PDF pages
-rendered to pixels. No cgo, no `unsafe`, no dependencies outside our own modules: every codec and the compression
-underneath it is written here, and only the standard library's `image`, `image/color`, `image/draw` and `io` types
-are used for interop.
+rendered to pixels. Every codec and the compression underneath it is written here, and only the standard library's
+`image`, `image/color`, `image/draw` and `io` types are used for interop.
 
 ```go
 package main
@@ -62,7 +64,9 @@ That program is run by the tests (`Example_readme` in `readme_test.go`), and a t
 go get recursiveai.org/go/oneimage
 ```
 
-Go 1.24 or newer. Licence: MIT OR Apache-2.0, © Recursive AI, LLC.
+Go 1.24 or newer. It builds from the module proxy alone, with no workspace or replace directives; the only
+modules it requires are our own: `recursiveai.org/go/onefont` v1.2.0 and `recursiveai.org/go/onepdf` v1.0.0 (with its
+`fonts` module). Licence: MIT OR Apache-2.0, © Recursive AI, LLC.
 
 ## What is in it
 

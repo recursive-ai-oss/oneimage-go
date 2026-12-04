@@ -5,7 +5,9 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [1.0.0] - Unreleased
 
-The first release.
+The first release. Zero third-party dependencies: it depends only on the Go standard library and Recursive AI's own
+pure-Go modules (`onefont` v1.2.0, `onepdf` v1.0.0 and `onepdf/fonts` v1.0.0), with no cgo, and builds from the
+module proxy with no workspace.
 
 ### Added
 

@@ -52,8 +52,8 @@ defaults to four threads; the floors are measured at degrees 4, 8 and 16 and
 compared with oneimage at the same `GOMAXPROCS`. The layer row lives in the
 library module: `go test -bench LayerFlatten10 ./layers`.
 
-The library requires the onefont and onepdf modules, which are not published
-yet, so every run goes through a Go workspace that holds both next to this
-repository and the bench module: `run.sh` writes one from `ONEFONT_GO` and
-`ONEPDF_GO` (or uses the `GOWORK` you set), and `floors/nodeenv.sh` sets the Go
-environment for a remote run that has both checked out beside this repository.
+The library builds from the published onefont and onepdf modules. These scripts
+additionally accept a Go workspace that holds checkouts of them, to measure
+unreleased changes: `run.sh` writes one from `ONEFONT_GO` and `ONEPDF_GO` (or
+uses the `GOWORK` you set), and `floors/nodeenv.sh` sets the Go environment for
+a remote run that has both checked out beside this repository.
