@@ -65,7 +65,7 @@ go get recursiveai.org/go/oneimage
 ```
 
 Go 1.24 or newer. It builds from the module proxy alone, with no workspace or replace directives; the only
-modules it requires are our own: `recursiveai.org/go/onefont` v1.2.0 and `recursiveai.org/go/onepdf` v1.0.0 (with its
+modules it requires are our own: `recursiveai.org/go/onefont` v1.2.0 and `recursiveai.org/go/onepdf` v1.0.1 (with its
 `fonts` module). Licence: MIT OR Apache-2.0, © Recursive AI, LLC.
 
 ## What is in it
