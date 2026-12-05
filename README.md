@@ -105,7 +105,7 @@ decoders are bit-exact; lossy decoders and float operations stay within one leve
 
 ## Conformance
 
-The library is judged by the oneimage conformance kit (`recursive-ai-oss/oneimage-kit`), a language-neutral set of
+The library is judged by the oneimage conformance kit, a language-neutral set of
 test cases with pixel tolerances, run against adapters for each implementation. oneimage-go passes every case the
 C# library (RecursiveAI.OneImage 1.11.2) passes. A *recorded deviation* is a case where oneimage-go differs from the
 kit's expectation and the kit records why (a bug, or behaviour the library documents). The counts are those of
