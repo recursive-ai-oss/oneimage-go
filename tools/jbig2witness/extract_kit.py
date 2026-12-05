@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Extract the JBIG2 streams of the conformance kit's PDF cases and the
+"""Extract the JBIG2 streams of our conformance suite's PDF cases and the
 expected bits, with two independent decoders (poppler's pdfimages and
 Ghostscript).
 
@@ -47,7 +47,7 @@ def crop_pbm(src, dst, x0, y0, w, h):
 
 
 def crop_kit_png(src, dst, x0, y0, w, h):
-    """The kit's expected raster of the page (needs Pillow): dark pixels are 1."""
+    """The conformance suite's expected raster of the page (needs Pillow): dark pixels are 1."""
     try:
         from PIL import Image
     except ImportError:

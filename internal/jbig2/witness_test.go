@@ -72,7 +72,7 @@ func witnessEqual(pg *Page, wit []byte, invert bool) bool {
 // TestWitnessCorpus decodes every stream of a directory written by
 // tools/jbig2witness/extract_kit.py and compares the page bit for bit with
 // three independent references: poppler's pdfimages, Ghostscript, and the
-// expected raster the conformance kit holds (which PDFium also reproduces).
+// expected raster our conformance suite holds (which PDFium also reproduces).
 // A stream must equal at least one of them; the counts are logged.
 func TestWitnessCorpus(t *testing.T) {
 	dir := os.Getenv("ONEIMAGE_JBIG2_CORPUS")

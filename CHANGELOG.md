@@ -3,9 +3,9 @@
 All notable changes are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 versions follow [Semantic Versioning](https://semver.org/).
 
-## [1.0.0] - Unreleased
+## [1.0.0] - 2026-12-05
 
-The first release. Zero third-party dependencies: it depends only on the Go standard library and Recursive AI's own
+The first release. No cgo and no third-party dependencies: it depends only on the Go standard library and Recursive AI's own
 pure-Go modules (`onefont` v1.2.0, `onepdf` v1.0.1 and `onepdf/fonts` v1.0.1), with no cgo, and builds from the
 module proxy with no workspace.
 
@@ -56,6 +56,6 @@ module proxy with no workspace.
   allocating and settable per call; explicit stacks instead of recursion; no `unsafe`, no `net` or `os/exec`
   outside `oneimage/web`, no file access. Fuzz targets for every decoder and parser.
 - **Determinism.** Identical input and options give identical pixels and encoded bytes at any parallelism.
-- **Conformance and benchmarks.** The library passes the oneimage conformance kit as recorded in the README, and
+- **Conformance and benchmarks.** The library passes an internal conformance suite as recorded in the README, and
   `bench/` holds the speed rows against the standard library, golang.org/x/image, disintegration/imaging and the
   other Go libraries, with the C# library as the floor where no Go library does the task.

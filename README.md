@@ -1,7 +1,7 @@
 # oneimage-go
 
-Zero third-party dependencies: oneimage-go depends only on the Go standard library and Recursive AI's own pure-Go
-modules (onefont and onepdf), with no cgo and no `unsafe`.
+No cgo and no third-party dependencies: oneimage-go depends only on the Go standard library and Recursive AI's own
+pure-Go modules (onefont and onepdf), with no `unsafe`.
 
 A pure-Go image library: decode and encode PNG, JPEG, GIF, WebP, BMP, ICO and TIFF; colour management with ICC
 profiles; resize, filters, drawing and compositing; SVG, rich text, Photoshop files, Windows metafiles and PDF pages
@@ -62,7 +62,11 @@ That program is run by the tests (`Example_readme` in `readme_test.go`), and a t
 
 ```
 go get recursiveai.org/go/oneimage
+go mod tidy
 ```
+
+Run `go mod tidy` after `go get` so that `go.sum` also lists the modules the PDF support needs; without it the build
+stops with "missing go.sum entry".
 
 Go 1.24 or newer. It builds from the module proxy alone, with no workspace or replace directives; the only
 modules it requires are our own: `recursiveai.org/go/onefont` v1.2.0 and `recursiveai.org/go/onepdf` v1.0.1 (with its
@@ -105,11 +109,11 @@ decoders are bit-exact; lossy decoders and float operations stay within one leve
 
 ## Conformance
 
-The library is judged by the oneimage conformance kit, a language-neutral set of
+The library is judged by an internal conformance suite, a language-neutral set of
 test cases with pixel tolerances, run against adapters for each implementation. oneimage-go passes every case the
 C# library (RecursiveAI.OneImage 1.11.2) passes. A *recorded deviation* is a case where oneimage-go differs from the
-kit's expectation and the kit records why (a bug, or behaviour the library documents). The counts are those of
-oneimage-go at commit 9bb9cc4 against kit commit 7d6eea54.
+suite's expectation and the suite records why (a bug, or behaviour the library documents). The counts are those of
+oneimage-go at commit 9bb9cc4.
 
 | Suite | Cases | Passes | Recorded deviations |
 |---|---:|---:|---:|
