@@ -3,6 +3,31 @@
 All notable changes are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 versions follow [Semantic Versioning](https://semver.org/).
 
+## [1.1.0] - 2026-12-09
+
+### Added
+
+- **SVG: CSS geometry properties.** `x`, `y`, `rx`, `ry`, `r`, `cx`, `cy`, and `width`/`height` on rect, image
+  and the outermost svg, set from `style` or a style sheet. They override the attributes (SVG 2 chapter 7, CSS Cascade).
+- **SVG: `clip-path` with CSS shapes and boxes.** `inset()`, `circle()`, `ellipse()`, `polygon()`, `path()`, `rect()`
+  and `xywh()` work on shapes and containers, alone or with a reference box (`fill-box`, `stroke-box`, `view-box` and
+  the CSS boxes). The default box is the stroke box (CSS Masking 1 section 5.1).
+
+### Fixed
+
+- **SVG: filters on elements that are not rendered.** A filter on a rect, circle or ellipse with a zero size, a path
+  with no segments, an empty polygon or polyline, or an image with a zero side now draws nothing (SVG 2 section 11.2,
+  Filter Effects 1 section 4.1).
+
+### Changed
+
+- **Documentation.** The install steps run `go mod tidy` after `go get`, and the README describes the conformance
+  suite and the dependencies plainly (as in 1.0.1, which changed only documentation).
+
+## [1.0.1] - 2026-12-06
+
+Documentation only: install steps and wording in the README and changelog.
+
 ## [1.0.0] - 2026-12-05
 
 The first release. No cgo and no third-party dependencies: it depends only on the Go standard library and Recursive AI's own
