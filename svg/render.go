@@ -52,6 +52,8 @@ type renderer struct {
 	layerPool   [][]float32     // zeroed buffers of finished layers
 	filterOwner *node           // the element whose filter is running
 	canvas      image.Rectangle // the whole render, for work that must not depend on the band
+	// bboxStroke makes bounding boxes include strokes (the stroke-box).
+	bboxStroke bool
 }
 
 // cancelled reports the render context's error, wrapped, once it is done.
@@ -523,6 +525,12 @@ func (r *renderer) drawEffects(n *node, c *rctx, draw func(*rctx) error) error {
 			}
 		}
 	}
+	var clipShape *clipRef
+	if v, ok := n.get("clip-path"); ok && clipNode == nil {
+		if ref, ok := parseClipShape(v); ok {
+			clipShape = &ref
+		}
+	}
 	if v, ok := n.get("mask"); ok {
 		if id, _, ok := parseURLRef(strings.TrimSpace(v)); ok && id != "" {
 			if t := r.doc.ids[id]; t != nil && t.name == "mask" && t.ns == nsSVG {
@@ -537,7 +545,10 @@ func (r *renderer) drawEffects(n *node, c *rctx, draw func(*rctx) error) error {
 	if fok && fspec.invalid {
 		return nil // the element is not rendered (an unusable filter)
 	}
-	if opacity >= 1 && mode == blend.ModeNormal && comp == blend.CompSrcOver && !isolate && clipNode == nil && maskNode == nil && !fok {
+	if fok && r.geometryDisablesRendering(n, c) {
+		return nil // nothing is rendered, so there is nothing to filter (SVG 2 section 11.2; Filter Effects 1 section 4.1)
+	}
+	if opacity >= 1 && mode == blend.ModeNormal && comp == blend.CompSrcOver && !isolate && clipNode == nil && clipShape == nil && maskNode == nil && !fok {
 		return draw(c)
 	}
 	if opacity <= 0 && !fok {
@@ -624,6 +635,15 @@ func (r *renderer) drawEffects(n *node, c *rctx, draw func(*rctx) error) error {
 			return nil
 		}
 		l.multiplyMask(m)
+	}
+	if clipShape != nil {
+		m, apply, err := r.shapeClipMask(*clipShape, n, c, getBBox, l.r)
+		if err != nil {
+			return err
+		}
+		if apply {
+			l.multiplyMask(m)
+		}
 	}
 	if maskNode != nil {
 		bbox, ok := getBBox()
@@ -875,3 +895,25 @@ const (
 	svgBands         = 8
 	svgBandMinRows   = 16
 )
+
+// geometryDisablesRendering reports whether n is a shape or image whose
+// geometry means it is not rendered at all: a rect, circle or ellipse with a
+// computed size of zero (SVG 2 chapter 7 and section 11.2), a path with no
+// segments or a polyline or polygon with no points (section 8.5.2), or an
+// image with a zero width or height (section 11.3). A filter has no element
+// to work on then. A path of a lone moveto and a polyline of one point do
+// have segments and points, so a filter still applies to them.
+func (r *renderer) geometryDisablesRendering(n *node, c *rctx) bool {
+	switch n.name {
+	case "path", "polygon", "polyline":
+		return n.segs == 0
+	case "rect", "circle", "ellipse":
+		_, ok := r.shapeGeometry(n, c)
+		return !ok
+	case "image":
+		w := r.attrLen(n, "width", 'x', c.st, c.vp, math.NaN())
+		h := r.attrLen(n, "height", 'y', c.st, c.vp, math.NaN())
+		return (!math.IsNaN(w) && !(w > 0)) || (!math.IsNaN(h) && !(h > 0))
+	}
+	return false
+}

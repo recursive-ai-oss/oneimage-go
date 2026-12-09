@@ -736,6 +736,10 @@ writing-mode text-orientation line-height background-color`) {
 // applyDecl sets one declaration on an element. The marker shorthand expands
 // to its three longhands.
 func applyDecl(n *node, d cssDecl) {
+	if cssGeometryProp(n, d.name) {
+		applyGeometryDecl(n, d)
+		return
+	}
 	if !cssProps[d.name] {
 		return
 	}
@@ -877,4 +881,67 @@ func ruleLess(a, b *cssRule) bool {
 		}
 	}
 	return a.order < b.order
+}
+
+// cssGeometryProps lists, per property, the elements it applies to as a
+// property (SVG 2 chapter 7, Geometry Properties). width and height are CSS
+// properties of rect, image and the outermost svg only; nested svg, use and
+// symbol take them as attributes alone.
+var cssGeometryProps = map[string]string{
+	"width": "rect image", "height": "rect image", "x": "rect image svg", "y": "rect image svg",
+	"rx": "rect ellipse", "ry": "rect ellipse", "r": "circle", "cx": "circle ellipse", "cy": "circle ellipse",
+}
+
+// cssGeometryProp reports whether name is a geometry property of element n.
+func cssGeometryProp(n *node, name string) bool {
+	applies, ok := cssGeometryProps[name]
+	if !ok {
+		return false
+	}
+	if n.name == "svg" && (name == "width" || name == "height") {
+		return n.parent == nil
+	}
+	for _, e := range strings.Fields(applies) {
+		if e == n.name {
+			return true
+		}
+	}
+	return false
+}
+
+// applyGeometryDecl sets a geometry property from CSS. The value is a CSS
+// <length-percentage> (a unitless number is only valid as 0) or auto, which
+// removes the attribute so the element's own default applies: a rect's width
+// and height are 0, an image keeps its natural size, the outermost svg fills
+// its container. An author declaration replaces the presentation attribute of
+// the same name (CSS Cascade 4 section 6: a presentation attribute is an
+// author-level hint of specificity 0). A value that does not parse, or a
+// negative width, height, r, rx or ry, is an invalid declaration: it is
+// dropped and the attribute stays.
+func applyGeometryDecl(n *node, d cssDecl) {
+	v := strings.TrimSpace(d.value)
+	if asciiLower(v) == "auto" {
+		n.del(d.name)
+		return
+	}
+	l, ok := parseLength(v)
+	if !ok {
+		return
+	}
+	if l.unit == unitNone && l.v != 0 && !endsWithUnit(v) {
+		return
+	}
+	if l.v < 0 && d.name != "x" && d.name != "y" && d.name != "cx" && d.name != "cy" {
+		return
+	}
+	n.set(d.name, v)
+}
+
+// endsWithUnit reports whether a length value ends in a unit rather than a digit.
+func endsWithUnit(v string) bool {
+	if v == "" {
+		return false
+	}
+	c := v[len(v)-1]
+	return !(c >= '0' && c <= '9') && c != '.'
 }

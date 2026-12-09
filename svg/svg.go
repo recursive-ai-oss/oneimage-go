@@ -25,10 +25,12 @@
 //
 // Static SVG 1.1 and the parts of SVG 2 and CSS that documents use are
 // drawn: shapes, paths, strokes with dashes and markers, gradients and
-// patterns, clip paths and masks, groups with opacity, blend modes and
+// patterns, clip paths (a clipPath element, or the clip-path property as a
+// basic shape or geometry box) and masks, groups with opacity, blend modes and
 // isolation, use, symbol, nested svg, switch, data: images, the full SVG 1.1
-// filter primitive set with the CSS filter functions, and style sheets.
-// Animation, scripting and foreignObject are ignored.
+// filter primitive set with the CSS filter functions, and style sheets that
+// may also set the geometry properties (x, y, width, height, rx, ry, cx, cy
+// and r). Animation, scripting and foreignObject are ignored.
 //
 // # Deliberate behaviour
 //
@@ -50,6 +52,19 @@
 //     (Filter Effects 1), and feConvolveMatrix cases the specification leaves
 //     undefined (a bias other than 0 on premultiplied input, edgeMode wrap
 //     with a kernel larger than the region) follow the formulas literally.
+//   - clip-path accepts inset(), circle(), ellipse(), polygon(), path(),
+//     rect() and xywh() with a geometry box, or a box alone (CSS Masking 1
+//     section 5.1). Without a box the reference box is the stroke bounding
+//     box; view-box sits at the origin of the user coordinate system with the
+//     size of the nearest viewBox or viewport; a value that does not parse
+//     clips nothing. mix-blend-mode and isolation are CSS properties only,
+//     not presentation attributes.
+//   - CSS width and height size a rect, an image and the outermost svg only
+//     (a nested svg, use and symbol keep their attributes); x and y also
+//     place a nested svg. A filter on a rect, circle or ellipse of zero
+//     size, a path with no segments, an empty polygon or polyline, or an
+//     image of zero width or height draws nothing, as the element is not
+//     rendered.
 //   - Text: font-weight is any number from 1 to 1000 (CSS Fonts 4), and a
 //     weight of 600 or more takes the bold face when no face lies between.
 //

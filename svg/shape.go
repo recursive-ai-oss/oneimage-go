@@ -21,7 +21,7 @@ func (c *config) readShape(n *node) error {
 		if err := c.countSegments(segs); err != nil {
 			return err
 		}
-		n.geo = &p
+		n.geo, n.segs = &p, segs
 	case "polyline", "polygon":
 		v, ok := n.get("points")
 		if !ok {
@@ -32,6 +32,7 @@ func (c *config) readShape(n *node) error {
 		if err := c.countSegments(npt); err != nil {
 			return err
 		}
+		n.segs = npt
 		if npt < 2 {
 			return nil
 		}

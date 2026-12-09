@@ -112,6 +112,13 @@ func (r *renderer) bboxAcc(n *node, st *style, vp [2]float64, m mat, acc *rect, 
 		if b, ok := pathRect(p.Transform(geom.Matrix(m))); ok {
 			r.bboxAdd(acc, has, b)
 		}
+		if r.bboxStroke {
+			if o, ok := r.strokeOutlineOf(p, st, vp); ok {
+				if b, ok := pathRect(o.Transform(geom.Matrix(m))); ok {
+					r.bboxAdd(acc, has, b)
+				}
+			}
+		}
 	}
 }
 

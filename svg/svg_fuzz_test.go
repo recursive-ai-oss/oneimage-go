@@ -82,6 +82,8 @@ func FuzzDocument(f *testing.F) {
 	f.Add([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><rect width="8" height="8" fill="red"/></svg>`))
 	f.Add([]byte(`<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="8" height="8"><defs><linearGradient id="g"><stop offset="0"/><stop offset="1" stop-color="#fff"/></linearGradient><filter id="f"><feGaussianBlur stdDeviation="1"/><feOffset dx="2"/></filter><marker id="m" markerWidth="2" markerHeight="2"><path d="M0 0L2 1L0 2z"/></marker></defs><path d="M1 1 C 4 0 6 6 7 7 A 2 2 0 1 1 1 7z" fill="url(#g)" stroke="#000" filter="url(#f)" marker-end="url(#m)"/><use xlink:href="#m"/></svg>`))
 	f.Add([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><mask id="a"><rect width="8" height="8" mask="url(#b)"/></mask><mask id="b"><rect width="8" height="8" mask="url(#a)"/></mask><rect width="8" height="8" mask="url(#a)"/></svg>`))
+	// Basic-shape clip paths, geometry boxes, calc(), CSS geometry properties and a filter on empty geometry.
+	f.Add([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8" viewBox="2 2 4 4"><g style="clip-path:path('M0 1h4v2h-4z') stroke-box"><rect style="width:calc(50% - 1px);height:6px;rx:1px;clip-path:inset(1px 2px round 1px / 2px) view-box" stroke="#000" stroke-width="2"/><circle style="cx:2px;cy:2px;r:3px;clip-path:circle(calc(10% + 1px) at right 1px bottom 20%)"/><ellipse rx="0" ry="2" filter="url(#f)"/><path d="" filter="url(#f)" style="clip-path:polygon(evenodd, 0 0, 100% 0, 50% 100%)"/></g><filter id="f"><feFlood/></filter></svg>`))
 	f.Fuzz(func(t *testing.T, data []byte) {
 		lim := fuzzLimits()
 		d, err := Parse(data, WithLimits(lim))

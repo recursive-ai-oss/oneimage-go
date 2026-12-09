@@ -35,6 +35,7 @@ type node struct {
 	text   string
 	parent *node
 	geo    *geom.Path // path, polyline and polygon geometry, read once at parse time
+	segs   int        // path segments, or polyline and polygon points, read at parse time
 }
 
 func (n *node) isText() bool { return n.name == "" }
