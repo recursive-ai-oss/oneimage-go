@@ -1,8 +1,14 @@
-// Package oneimage is a pure-Go image library: decoding and encoding of image
-// formats, colour management, image operations, and the registry other
-// packages (SVG, text, PSD, metafiles) plug into. It uses only the standard
-// library's image, image/color, image/draw and io types for interop; every
-// codec and the compression underneath it are the library's own.
+// Package oneimage is a pure-Go image library: it decodes and encodes PNG,
+// JPEG, GIF, WebP, BMP, ICO and TIFF, manages colour with ICC profiles,
+// resizes, draws and composites, and renders SVG, rich text, Photoshop files,
+// Windows metafiles and PDF pages to pixels, with no cgo. Every codec and the
+// compression underneath it is the library's own, so it replaces the standard
+// library's partial format support and the extra dependencies SVG and PDF
+// rendering usually bring, and on the measured tasks it is faster than the
+// standard library, golang.org/x/image and the other pure-Go libraries it was
+// compared with. Files are treated as hostile and output is deterministic. Only
+// the standard library's image, image/color, image/draw and io types are used
+// for interop.
 //
 // # Two layers
 //
