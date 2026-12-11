@@ -727,7 +727,8 @@ isolation kerning letter-spacing lighting-color marker marker-end marker-mid mar
 overflow paint-order pointer-events shape-rendering stop-color stop-opacity stroke stroke-dasharray stroke-dashoffset
 stroke-linecap stroke-linejoin stroke-miterlimit stroke-opacity stroke-width text-anchor text-decoration text-overflow
 text-rendering transform transform-box transform-origin unicode-bidi vector-effect visibility white-space word-spacing
-writing-mode text-orientation line-height background-color`) {
+writing-mode text-orientation line-height background-color
+mask-image mask-mode mask-composite mask-size mask-position mask-repeat mask-origin mask-clip`) {
 		m[p] = true
 	}
 	return m
@@ -738,6 +739,13 @@ writing-mode text-orientation line-height background-color`) {
 func applyDecl(n *node, d cssDecl) {
 	if cssGeometryProp(n, d.name) {
 		applyGeometryDecl(n, d)
+		return
+	}
+	switch d.name {
+	case "translate", "rotate", "scale":
+		// Stored apart from the attributes of the same name: rotate is also a
+		// text attribute, and these three are CSS properties only.
+		n.set("css-"+d.name, d.value)
 		return
 	}
 	if !cssProps[d.name] {
@@ -795,6 +803,10 @@ func applyStyles(root *node, lim *Limits) error {
 		// section 3.2) and are dropped before the cascade adds the real ones.
 		n.del("isolation")
 		n.del("mix-blend-mode")
+		// The mask layer properties are CSS properties only too.
+		for _, p := range []string{"mask-image", "mask-mode", "mask-composite", "mask-size", "mask-position", "mask-repeat", "mask-origin", "mask-clip"} {
+			n.del(p)
+		}
 		// font-kerning is a CSS property only, not a presentation attribute.
 		n.del("font-kerning")
 		var cands []*cssRule

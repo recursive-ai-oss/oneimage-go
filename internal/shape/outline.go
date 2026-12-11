@@ -11,6 +11,7 @@ import (
 type Scratch struct {
 	path, out geom.Flat
 	stroke    geom.Path
+	xf        geom.Path // the transformed copy of a filled path
 	// Build is the storage a caller may build its input path in (see
 	// geom.Builder.Use); the shape functions never touch it.
 	Build geom.Path
@@ -28,6 +29,9 @@ func (s *Scratch) Trim(limit int) {
 	if cap(s.stroke.Pts) > limit {
 		s.stroke = geom.Path{}
 	}
+	if cap(s.xf.Pts) > limit {
+		s.xf = geom.Path{}
+	}
 	if cap(s.Build.Pts) > limit {
 		s.Build = geom.Path{}
 	}
@@ -38,7 +42,12 @@ func (s *Scratch) Trim(limit int) {
 // Scratch the result is kept in it.
 func FillFlat(g geom.Path, m geom.Matrix, tol float64, w, h int, sc *Scratch) (geom.Flat, error) {
 	if m != (geom.Matrix{1, 0, 0, 1, 0, 0}) {
-		g = g.Transform(m)
+		if sc != nil {
+			g.TransformInto(&sc.xf, m)
+			g = sc.xf
+		} else {
+			g = g.Transform(m)
+		}
 	}
 	cull := [4]float64{-1, -1, float64(w) + 1, float64(h) + 1}
 	if sc == nil {

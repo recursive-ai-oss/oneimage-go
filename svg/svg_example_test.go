@@ -80,3 +80,28 @@ func ExampleRead() {
 	fmt.Println(w, h)
 	// Output: 8 6
 }
+
+// Run a filter that lives in an SVG document over a picture from somewhere
+// else, as the filter property's url() form does for HTML content.
+func ExampleDocument_ApplyFilter() {
+	d, err := svg.Parse([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1">
+  <filter id="right" filterUnits="userSpaceOnUse" x="0" y="0" width="8" height="4">
+    <feOffset dx="4" dy="0"/>
+  </filter>
+</svg>`))
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	src := image.NewNRGBA(image.Rect(0, 0, 8, 4))
+	for y := 0; y < 4; y++ {
+		src.SetNRGBA(1, y, color.NRGBA{R: 255, A: 255})
+	}
+	out, err := d.ApplyFilter("right", src)
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	fmt.Println(out.Pix8[1*out.Stride+5*4 : 1*out.Stride+5*4+4])
+	// Output: [255 0 0 255]
+}

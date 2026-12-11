@@ -381,22 +381,29 @@ func (r *renderer) elemTransform(n *node, c *rctx, st *style, bb *rect) (mat, bo
 // name (gradientTransform, patternTransform); the node's transform-origin
 // applies to it as well.
 func (r *renderer) attrTransform(n *node, attrName string, c *rctx, st *style, bb *rect) (mat, bool) {
-	v, ok := n.get(attrName)
-	if !ok {
+	t := ident
+	have := false
+	if v, ok := n.get(attrName); ok {
+		if m, ok := parseTransform(v); ok {
+			t, have = m, true
+		}
+	}
+	// The individual transform properties come before transform: the matrix
+	// is translate, rotate, scale, then transform (CSS Transforms 2 section 3).
+	var indiv [3]string
+	hasIndiv := false
+	if attrName == "transform" {
+		for i, name := range [3]string{"css-translate", "css-rotate", "css-scale"} {
+			if v, ok := n.get(name); ok && keyword(v) != "none" {
+				indiv[i], hasIndiv = v, true
+			}
+		}
+	}
+	if !have && !hasIndiv {
 		return ident, false
 	}
-	t, ok := parseTransform(v)
-	if !ok {
-		return ident, false
-	}
-	ov, ok := n.get("transform-origin")
-	if !ok {
-		return t, true
-	}
-	f := strings.Fields(keyword(ov))
-	if len(f) == 0 || len(f) > 3 {
-		return t, true
-	}
+	// box is the transform-box: the nearest viewport by default
+	// (CSS Transforms 1 section 6: view-box).
 	box := rect{0, 0, c.vp[0], c.vp[1]}
 	if tb, ok := n.get("transform-box"); ok {
 		switch keyword(tb) {
@@ -409,6 +416,21 @@ func (r *renderer) attrTransform(n *node, attrName string, c *rctx, st *style, b
 				box = *bb
 			}
 		}
+	}
+	if hasIndiv {
+		t = individualTransform(indiv, box, st.fontSize).mul(t)
+		if !t.finite() {
+			t = ident
+		}
+		have = true
+	}
+	ov, ok := n.get("transform-origin")
+	if !ok {
+		return t, have
+	}
+	f := strings.Fields(keyword(ov))
+	if len(f) == 0 || len(f) > 3 {
+		return t, true
 	}
 	axis := func(s string, horiz bool, size float64, lo float64) (float64, bool) {
 		switch s {
@@ -450,6 +472,125 @@ func (r *renderer) attrTransform(n *node, attrName string, c *rctx, st *style, b
 		return t, true
 	}
 	return translate(ox, oy).mul(t).mul(translate(-ox, -oy)), true
+}
+
+// individualTransform builds the matrix of the translate, rotate and scale
+// properties (CSS Transforms 2 sections 4-6). Percentages in translate are
+// relative to the reference box. A value that does not parse is ignored, as
+// an invalid declaration is. Rotations about an axis other than z, and the
+// z components, have no effect in a flat drawing.
+func individualTransform(v [3]string, box rect, fontSize float64) mat {
+	m := ident
+	if v[0] != "" {
+		f := strings.Fields(keyword(v[0]))
+		if len(f) >= 1 && len(f) <= 3 {
+			var d [3]float64
+			ok := true
+			for i, s := range f {
+				l, lok := parseLength(s)
+				if !lok || (l.unit == unitNone && l.v != 0 && !endsWithUnit(s)) {
+					ok = false
+					break
+				}
+				size := box.w()
+				if i == 1 {
+					size = box.h()
+				}
+				switch l.unit {
+				case unitPct:
+					d[i] = size * l.v / 100
+				case unitEm:
+					d[i] = l.v * fontSize
+				case unitEx:
+					d[i] = l.v * fontSize / 2
+				default:
+					d[i] = l.v
+				}
+			}
+			if ok {
+				m = m.mul(translate(d[0], d[1]))
+			}
+		}
+	}
+	if v[1] != "" {
+		if a, ok := parseRotateProperty(keyword(v[1])); ok {
+			sn, cs := math.Sincos(a)
+			m = m.mul(mat{cs, sn, -sn, cs, 0, 0})
+		}
+	}
+	if v[2] != "" {
+		f := strings.Fields(keyword(v[2]))
+		if len(f) >= 1 && len(f) <= 3 {
+			var d [3]float64
+			ok := true
+			for i, s := range f {
+				if strings.HasSuffix(s, "%") {
+					n, nok := parseNumber(strings.TrimSuffix(s, "%"))
+					d[i], ok = n/100, ok && nok
+				} else {
+					n, nok := parseNumber(s)
+					d[i], ok = n, ok && nok
+				}
+			}
+			if ok {
+				if len(f) == 1 {
+					d[1] = d[0]
+				}
+				m = m.mul(scaleM(d[0], d[1]))
+			}
+		}
+	}
+	return m
+}
+
+// parseRotateProperty reads the rotate property's value as a rotation in
+// radians about the z axis: an angle alone, or with the axis z or 0 0 1.
+func parseRotateProperty(s string) (float64, bool) {
+	f := strings.Fields(s)
+	var ang string
+	switch {
+	case len(f) == 1:
+		ang = f[0]
+	case len(f) == 2 && f[0] == "z":
+		ang = f[1]
+	case len(f) == 2 && f[1] == "z":
+		ang = f[0]
+	case len(f) == 4 && f[0] == "0" && f[1] == "0":
+		if z, ok := parseNumber(f[2]); ok && z > 0 {
+			ang = f[3]
+		} else {
+			return 0, false
+		}
+	default:
+		return 0, false
+	}
+	return parseCSSAngle(ang)
+}
+
+// parseCSSAngle reads <angle> (deg, grad, rad, turn); a bare zero is allowed.
+func parseCSSAngle(s string) (float64, bool) {
+	s = asciiLower(strings.TrimSpace(s))
+	scale := math.Pi / 180
+	switch {
+	case strings.HasSuffix(s, "deg"):
+		s = s[:len(s)-3]
+	case strings.HasSuffix(s, "grad"):
+		s, scale = s[:len(s)-4], math.Pi/200
+	case strings.HasSuffix(s, "rad"):
+		s, scale = s[:len(s)-3], 1
+	case strings.HasSuffix(s, "turn"):
+		s, scale = s[:len(s)-4], 2*math.Pi
+	default:
+		if n, ok := parseNumber(s); ok && n == 0 {
+			return 0, true
+		}
+		return 0, false
+	}
+	n, ok := parseNumber(s)
+	if !ok {
+		return 0, false
+	}
+	return n * scale, true
 }
 
 func (r *renderer) drawContent(n *node, c *rctx) error {
@@ -538,6 +679,7 @@ func (r *renderer) drawEffects(n *node, c *rctx, draw func(*rctx) error) error {
 			}
 		}
 	}
+	maskLayers := maskLayerSpecs(n)
 	fspec, fok, ferr := r.filterSpec(n, c)
 	if ferr != nil {
 		return ferr
@@ -548,7 +690,7 @@ func (r *renderer) drawEffects(n *node, c *rctx, draw func(*rctx) error) error {
 	if fok && r.geometryDisablesRendering(n, c) {
 		return nil // nothing is rendered, so there is nothing to filter (SVG 2 section 11.2; Filter Effects 1 section 4.1)
 	}
-	if opacity >= 1 && mode == blend.ModeNormal && comp == blend.CompSrcOver && !isolate && clipNode == nil && clipShape == nil && maskNode == nil && !fok {
+	if opacity >= 1 && mode == blend.ModeNormal && comp == blend.CompSrcOver && !isolate && clipNode == nil && clipShape == nil && maskNode == nil && maskLayers == nil && !fok {
 		return draw(c)
 	}
 	if opacity <= 0 && !fok {
@@ -653,6 +795,13 @@ func (r *renderer) drawEffects(n *node, c *rctx, draw func(*rctx) error) error {
 		}
 		if m == nil {
 			return nil
+		}
+		l.multiplyMask(m)
+	}
+	if maskLayers != nil {
+		m, err := r.maskImageCoverage(maskLayers, n, c, getBBox, l.r)
+		if err != nil {
+			return err
 		}
 		l.multiplyMask(m)
 	}

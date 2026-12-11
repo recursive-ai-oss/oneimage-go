@@ -363,6 +363,15 @@ func (p Path) Transform(m Matrix) Path {
 	return q
 }
 
+// TransformInto is Transform into dst, reusing its storage.
+func (p Path) TransformInto(dst *Path, m Matrix) {
+	dst.Verbs = append(dst.Verbs[:0], p.Verbs...)
+	dst.Pts = slices.Grow(dst.Pts[:0], len(p.Pts))[:len(p.Pts)]
+	for i := 0; i+1 < len(p.Pts); i += 2 {
+		dst.Pts[i], dst.Pts[i+1] = m.Apply(p.Pts[i], p.Pts[i+1])
+	}
+}
+
 // TransformInPlace maps every point of p, which must not be shared with
 // another path (the result of a stroke is not).
 func (p *Path) TransformInPlace(m Matrix) {

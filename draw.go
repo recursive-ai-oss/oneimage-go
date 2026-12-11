@@ -103,19 +103,26 @@ func WithFlatness(tolerance float64) DrawOption {
 }
 
 func newDrawOpts(opts []DrawOption) (drawOpts, error) {
-	o := drawOpts{opacity: 1, m: IdentityMatrix, aa: true, tol: DefaultFlatnessTolerance}
+	var o drawOpts
+	err := initDrawOpts(&o, opts)
+	return o, err
+}
+
+// initDrawOpts is newDrawOpts into o, which keeps the caller from copying it.
+func initDrawOpts(o *drawOpts, opts []DrawOption) error {
+	*o = drawOpts{opacity: 1, m: IdentityMatrix, aa: true, tol: DefaultFlatnessTolerance}
 	for _, f := range opts {
 		if f != nil {
-			f(&o)
+			f(o)
 		}
 	}
 	if o.err != nil {
-		return o, o.err
+		return o.err
 	}
 	if !o.m.finite() {
-		return o, fmt.Errorf("%w: transform is not finite", ErrOperation)
+		return fmt.Errorf("%w: transform is not finite", ErrOperation)
 	}
-	return o, nil
+	return nil
 }
 
 func (o *drawOpts) identity() bool { return o.m == IdentityMatrix }
@@ -148,13 +155,22 @@ func newDrawJob(p *Pixmap, brush Brush, o *drawOpts) (*drawJob, error) {
 	if err != nil {
 		return nil, err
 	}
+	j := new(drawJob)
+	if err := j.init(dp, p, brush, o); err != nil {
+		return nil, err
+	}
+	return j, nil
+}
+
+// init prepares j, which keeps its row buffers, to paint brush on p through dp.
+func (j *drawJob) init(dp *drawPix, p *Pixmap, brush Brush, o *drawOpts) error {
 	if brush == nil {
-		return nil, fmt.Errorf("%w: drawing without a brush", ErrOperation)
+		return fmt.Errorf("%w: drawing without a brush", ErrOperation)
 	}
 	if !dp.hasA && !o.comp.keepsOpaque() {
-		return nil, fmt.Errorf("%w: composition %s would make an image without alpha transparent", ErrOperation, o.comp)
+		return fmt.Errorf("%w: composition %s would make an image without alpha transparent", ErrOperation, o.comp)
 	}
-	j := &drawJob{dp: dp, o: o}
+	*j = drawJob{dp: dp, o: o, pt: j.pt, bd: j.bd}
 	switch b := brush.(type) {
 	case SolidColorBrush:
 		if c, ok := b.SolidColor(); ok {
@@ -176,7 +192,7 @@ func newDrawJob(p *Pixmap, brush Brush, o *drawOpts) (*drawJob, error) {
 	}
 	j.fast = p.Format.Sample == Uint8 && !dp.gray && dp.hasA && !dp.premul && o.mode == BlendNormal &&
 		o.comp == CompSrcOver && !o.linear && !j.backdrop
-	return j, nil
+	return nil
 }
 
 // customPainter drives a caller's Brush: values it writes are encoded, and
@@ -434,11 +450,51 @@ func (p *Pixmap) drawSize() (w, h int) { return p.Rect.Dx(), p.Rect.Dy() }
 // transform that leaves the finite range, fails; the pixmap is unchanged in
 // that case unless the failure comes after painting began (it cannot).
 func (p *Pixmap) FillPath(brush Brush, path Path, opts ...DrawOption) error {
-	o, err := newDrawOpts(opts)
-	if err != nil {
+	st := fillStatePool.Get().(*fillState)
+	defer st.release()
+	if err := initDrawOpts(&st.o, opts); err != nil {
 		return err
 	}
-	return p.fillPath(brush, path.g, &o, raster.Rule(o.rule))
+	if err := st.dp.init(p); err != nil {
+		return err
+	}
+	if err := st.job.init(&st.dp, p, brush, &st.o); err != nil {
+		return err
+	}
+	w, h := p.drawSize()
+	if w == 0 || h == 0 {
+		return nil
+	}
+	fl, err := shape.FillFlat(path.g, geom.Matrix(st.o.m), st.o.tol, w, h, &st.sc)
+	if err != nil {
+		return mapGeomErr(err)
+	}
+	return p.paintFlatWith(&st.ras, &st.job, &fl, raster.Rule(st.o.rule))
+}
+
+// fillState is what one FillPath works in, kept between calls so that filling
+// small shapes in a loop allocates nothing once it has warmed up.
+type fillState struct {
+	o   drawOpts
+	dp  drawPix
+	job drawJob
+	sc  shape.Scratch
+	ras raster.Rasterizer
+}
+
+var fillStatePool = sync.Pool{New: func() any { return new(fillState) }}
+
+// release drops what the call referred to and gives the state back. A state
+// that grew past a few hundred kilobytes is left to the collector.
+func (st *fillState) release() {
+	st.o = drawOpts{}
+	st.dp = drawPix{}
+	st.job = drawJob{pt: st.job.pt, bd: st.job.bd}
+	if st.ras.Edges() > 1<<14 {
+		st.ras = raster.Rasterizer{}
+	}
+	st.sc.Trim(1 << 14)
+	fillStatePool.Put(st)
 }
 
 func (p *Pixmap) fillPath(brush Brush, g geom.Path, o *drawOpts, rule raster.Rule) error {
@@ -458,6 +514,10 @@ func (p *Pixmap) fillPath(brush Brush, g geom.Path, o *drawOpts, rule raster.Rul
 }
 
 func (p *Pixmap) paintFlat(j *drawJob, fl *geom.Flat, rule raster.Rule) error {
+	return p.paintFlatWith(nil, j, fl, rule)
+}
+
+func (p *Pixmap) paintFlatWith(r *raster.Rasterizer, j *drawJob, fl *geom.Flat, rule raster.Rule) error {
 	w, h := p.drawSize()
 	bh := drawBandHeight(w)
 	if j.isSolid && j.o.clip == nil && bh > 16 {
@@ -471,8 +531,12 @@ func (p *Pixmap) paintFlat(j *drawJob, fl *geom.Flat, rule raster.Rule) error {
 			bh = 16
 		}
 	}
-	r, err := raster.New(fl, w, h, bh, rule, j.o.aa)
-	if err != nil {
+	if r == nil {
+		var err error
+		if r, err = raster.New(fl, w, h, bh, rule, j.o.aa); err != nil {
+			return mapRasterErr(err)
+		}
+	} else if err := r.Reset(fl, w, h, bh, rule, j.o.aa); err != nil {
 		return mapRasterErr(err)
 	}
 	var clip *raster.Rasterizer

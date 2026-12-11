@@ -49,7 +49,14 @@ func (fc *fctx) primitive(k *node) (*fimg, error) {
 		out = fc.tile(getIn(inName), inName)
 	case "feDisplacementMap":
 		in2, _ := k.get("in2")
-		out = fc.displacement(getIn(inName), getIn(in2))
+		if m := fc.input(in2); m.tainted {
+			// A tainted displacement map could reveal its pixels through
+			// the displacement, so the primitive passes its input through
+			// (Filter Effects 1 section 15.2).
+			out = getIn(inName).clone()
+		} else {
+			out = fc.displacement(getIn(inName), getIn(in2))
+		}
 	case "feConvolveMatrix":
 		out = fc.convolve(getIn(inName))
 	case "feTurbulence":
@@ -70,6 +77,7 @@ func (fc *fctx) primitive(k *node) (*fimg, error) {
 	if k.name == "feImage" {
 		out.linear = false
 	}
+	out.tainted = fc.taints(k, inName)
 	sub := fc.subregion(k, fc.defaultSub(k))
 	out.crop(sub)
 	out.sub = sub
@@ -82,6 +90,36 @@ func (fc *fctx) primitive(k *node) (*fimg, error) {
 		}
 	}
 	return out, nil
+}
+
+// taints reports whether the result of primitive k is tainted: an feFlood
+// whose colour is currentcolor, or any primitive with a tainted input
+// (Filter Effects 1 section 15.1).
+func (fc *fctx) taints(k *node, inName string) bool {
+	switch k.name {
+	case "feFlood":
+		v, ok := inheritedAttr(k, "flood-color")
+		return ok && keyword(v) == "currentcolor"
+	case "feTurbulence", "feImage":
+		return false
+	case "feMerge":
+		for _, mn := range k.kids {
+			if mn.isText() || mn.name != "feMergeNode" {
+				continue
+			}
+			nm, _ := mn.get("in")
+			if fc.input(nm).tainted {
+				return true
+			}
+		}
+		return false
+	case "feBlend", "feComposite", "feDisplacementMap":
+		in2, _ := k.get("in2")
+		if fc.input(in2).tainted {
+			return true
+		}
+	}
+	return fc.input(inName).tainted
 }
 
 // overInto composites src over dst (same rectangle).

@@ -300,6 +300,10 @@ type fimg struct {
 	linear bool            // the colour space the values are in
 	sub    image.Rectangle // the subregion of the primitive that made it; empty for standard inputs
 	cell   image.Rectangle // what feTile repeats when it differs from sub (feOffset keeps its input's)
+	// tainted marks a result that depends on a value a page could use to
+	// read what it must not (currentcolor); it spreads to every result made
+	// from it (Filter Effects 1 section 15.1).
+	tainted bool
 }
 
 func newFimg(r image.Rectangle, linear bool) *fimg {
@@ -307,7 +311,7 @@ func newFimg(r image.Rectangle, linear bool) *fimg {
 }
 
 func (f *fimg) clone() *fimg {
-	c := &fimg{r: f.r, linear: f.linear, sub: f.sub, cell: f.cell, pix: make([]float32, len(f.pix))}
+	c := &fimg{r: f.r, linear: f.linear, sub: f.sub, cell: f.cell, tainted: f.tainted, pix: make([]float32, len(f.pix))}
 	copy(c.pix, f.pix)
 	return c
 }
@@ -348,7 +352,7 @@ func (f *fimg) toSpace(linear bool) *fimg {
 	if f.linear == linear {
 		return f
 	}
-	out := &fimg{r: f.r, linear: linear, sub: f.sub, cell: f.cell, pix: make([]float32, len(f.pix))}
+	out := &fimg{r: f.r, linear: linear, sub: f.sub, cell: f.cell, tainted: f.tainted, pix: make([]float32, len(f.pix))}
 	t := &srgbToLinLUT
 	if !linear {
 		t = &linToSrgbLUT

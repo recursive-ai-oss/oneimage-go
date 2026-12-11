@@ -3,6 +3,32 @@
 All notable changes are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 versions follow [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- **SVG: `Document.ApplyFilter`.** Runs a filter element of a document over a picture from elsewhere, as the
+  `filter` property's `url()` form does for HTML content, with `WithFilterScale`, `WithFilterBox` and
+  `WithFilterRegion`; the `Context` twin stops when its context is done.
+- **SVG: `mask-image`.** Gradient (linear, radial, conic and repeating), `data:` picture and mask-element layers, with
+  `mask-mode`, `mask-composite`, `mask-size`, `mask-position`, `mask-repeat`, `mask-origin` and `mask-clip` on SVG
+  elements (CSS Masking 1 section 7).
+- **SVG: the `translate`, `rotate` and `scale` properties,** applied before `transform` and resolved against the
+  `transform-box` (the nearest viewport by default), so percentages in `translate` are right.
+
+### Changed
+
+- **Drawing: `Pixmap.FillPath` allocates nothing in steady state** for small shapes: the options, the job, the
+  flattened outline and the rasteriser are kept between calls (1,000 small fills: 143,016 B and 704 allocations
+  became 0). A fill that uses the pixel-centre test no longer allocates its crossing buffer either.
+
+### Fixed
+
+- **SVG: tainted filter inputs.** An `feFlood` with `currentcolor` taints its result and everything made from it;
+  an `feDisplacementMap` whose map is tainted passes its input through (Filter Effects 1 sections 15.1 and 15.2).
+- **SVG: `feConvolveMatrix` with `divisor="0"`** uses the default divisor instead of producing nothing
+  (Filter Effects 1 section 9.9).
+
 ## [1.1.0] - 2026-12-09
 
 ### Added

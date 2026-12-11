@@ -17,15 +17,25 @@ type drawPix struct {
 }
 
 func newDrawPix(p *Pixmap) (*drawPix, error) {
+	d := new(drawPix)
+	if err := d.init(p); err != nil {
+		return nil, err
+	}
+	return d, nil
+}
+
+// init prepares d to read and write p.
+func (d *drawPix) init(p *Pixmap) error {
 	if p == nil || !p.Format.Valid() {
-		return nil, fmt.Errorf("%w: drawing needs a pixmap", ErrOperation)
+		return fmt.Errorf("%w: drawing needs a pixmap", ErrOperation)
 	}
 	f := p.Format
 	if f.Model != Gray && f.Model != RGB {
-		return nil, &UnsupportedError{Feature: "drawing on " + f.Model.String() + " pixels"}
+		return &UnsupportedError{Feature: "drawing on " + f.Model.String() + " pixels"}
 	}
-	return &drawPix{p: p, ch: f.Channels(), cc: f.Model.colorChannels(), hasA: f.HasAlpha(),
-		premul: f.Alpha == AlphaPremultiplied, gray: f.Model == Gray}, nil
+	*d = drawPix{p: p, ch: f.Channels(), cc: f.Model.colorChannels(), hasA: f.HasAlpha(),
+		premul: f.Alpha == AlphaPremultiplied, gray: f.Model == Gray}
+	return nil
 }
 
 func (d *drawPix) rowOffset(y int) int { return y * d.p.Stride }

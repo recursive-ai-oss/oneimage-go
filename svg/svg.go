@@ -65,6 +65,28 @@
 //     size, a path with no segments, an empty polygon or polyline, or an
 //     image of zero width or height draws nothing, as the element is not
 //     rendered.
+//   - The translate, rotate and scale properties apply before transform
+//     (CSS Transforms 2); the reference box of their percentages and of
+//     transform-origin is the nearest viewport unless transform-box says
+//     otherwise. They are CSS properties only: the rotate attribute of text
+//     keeps its meaning.
+//   - mask-image takes a list of layers: linear-gradient(), radial-gradient()
+//     and conic-gradient() (and their repeating forms), url() of a data:
+//     picture or of a mask element. Each layer has its own mask-mode,
+//     mask-composite, mask-size, mask-position, mask-repeat, mask-origin and
+//     mask-clip (CSS Masking 1 section 7), with border-box and margin-box
+//     meaning the stroke bounding box, padding-box and content-box the fill
+//     bounding box. These are CSS properties only. A url() of anything but a
+//     data: picture is an empty layer, which masks the element out. The mask
+//     shorthand takes only a url() of a mask element.
+//   - A filter result is tainted when it comes from an feFlood whose
+//     flood-color is currentcolor, or from a primitive with a tainted input.
+//     An feDisplacementMap whose displacement map is tainted passes its
+//     input through (Filter Effects 1 sections 15.1 and 15.2). An
+//     feConvolveMatrix with a divisor of 0 uses the sum of its kernel, as
+//     when none is given.
+//   - [Document.ApplyFilter] runs a filter element over a picture that did
+//     not come from the document.
 //   - Text: font-weight is any number from 1 to 1000 (CSS Fonts 4), and a
 //     weight of 600 or more takes the bold face when no face lies between.
 //

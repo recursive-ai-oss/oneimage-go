@@ -177,10 +177,11 @@ func (fc *fctx) convolve(in *fimg) *fimg {
 	}
 	if v, ok := fc.prim.get("divisor"); ok {
 		if f, ok := parseNumber(v); ok {
-			if f == 0 {
-				return bad
+			// A zero divisor means the default, the sum of the kernel
+			// (Filter Effects 1 section 9.9).
+			if f != 0 {
+				div = f
 			}
-			div = f
 		}
 	}
 	if math.Abs(div) < 1e-9 {

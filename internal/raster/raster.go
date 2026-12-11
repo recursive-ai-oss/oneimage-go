@@ -42,6 +42,8 @@ type Rasterizer struct {
 	bands          [][]edge // indexed by band number minus first
 	backing        []edge   // the memory the bands are cut from
 	counts         []int    // per band, while the first (counting) pass runs
+	bandsMem       [][]edge // storage of bands and counts, kept across Reset
+	countsMem      []int
 	counting       bool
 	firstBand      int
 	acc            []float64
@@ -60,9 +62,23 @@ type xing struct {
 // New clips the figures of fl (device coordinates, every figure treated as
 // closed) to a w by h canvas and sorts the edges into bands of bh rows.
 func New(fl *geom.Flat, w, h, bh int, rule Rule, aa bool) (*Rasterizer, error) {
-	r := &Rasterizer{W: w, H: h, BH: bh, rule: rule, aa: aa}
+	r := new(Rasterizer)
+	if err := r.Reset(fl, w, h, bh, rule, aa); err != nil {
+		return nil, err
+	}
+	return r, nil
+}
+
+// Reset is New into an existing rasterizer, which keeps the memory of its
+// earlier shapes for this one: a caller that fills many small shapes in turn
+// allocates only when one outgrows the last. The rasterizer must not be in use
+// by another goroutine, and copies of it made before are invalid afterwards.
+// On an error r holds nothing useful.
+func (r *Rasterizer) Reset(fl *geom.Flat, w, h, bh int, rule Rule, aa bool) error {
+	bandsMem, countsMem, backing := r.bandsMem, r.countsMem, r.backing[:0]
+	*r = Rasterizer{W: w, H: h, BH: bh, rule: rule, aa: aa, bandsMem: bandsMem, countsMem: countsMem, backing: backing}
 	if w <= 0 || h <= 0 || bh <= 0 {
-		return r, nil
+		return nil
 	}
 	minX, minY := math.Inf(1), math.Inf(1)
 	maxX, maxY := math.Inf(-1), math.Inf(-1)
@@ -72,13 +88,13 @@ func New(fl *geom.Flat, w, h, bh int, rule Rule, aa bool) (*Rasterizer, error) {
 		minY, maxY = math.Min(minY, y), math.Max(maxY, y)
 	}
 	if !(minX <= maxX) {
-		return r, nil
+		return nil
 	}
 	fw, fh := float64(w), float64(h)
 	if maxX <= 0 || minX >= fw || maxY <= 0 || minY >= fh {
 		// wholly outside: nothing, except that a shape left of the canvas can
 		// still only cover pixels to its right, which it does not reach
-		return r, nil
+		return nil
 	}
 	r.X0 = int(math.Floor(math.Max(0, minX)))
 	r.X1 = int(math.Ceil(math.Min(fw, maxX)))
@@ -86,15 +102,23 @@ func New(fl *geom.Flat, w, h, bh int, rule Rule, aa bool) (*Rasterizer, error) {
 	r.Y1 = int(math.Ceil(math.Min(fh, maxY)))
 	if r.X1 <= r.X0 || r.Y1 <= r.Y0 {
 		r.X1, r.Y1 = r.X0, r.Y0
-		return r, nil
+		return nil
 	}
 	r.firstBand = r.Y0 / bh
 	nb := (r.Y1-1)/bh - r.firstBand + 1
-	r.bands = make([][]edge, nb)
+	if cap(r.bandsMem) < nb {
+		r.bandsMem = make([][]edge, nb)
+	}
+	r.bands = r.bandsMem[:nb]
+	clear(r.bands)
 	// Two passes: the first only counts the edges of each band, so the second
 	// fills slices of exactly the right size. Growing them by appends would
 	// hold up to twice the memory of a shape with millions of edges.
-	r.counts = make([]int, nb)
+	if cap(r.countsMem) < nb {
+		r.countsMem = make([]int, nb)
+	}
+	r.counts = r.countsMem[:nb]
+	clear(r.counts)
 	r.counting = true
 	for pass := 0; pass < 2; pass++ {
 		total := 0
@@ -108,7 +132,7 @@ func New(fl *geom.Flat, w, h, bh int, rule Rule, aa bool) (*Rasterizer, error) {
 			for i := 0; i < n; i++ {
 				x, y := pts[2*i], pts[2*i+1]
 				if err := r.add(px, py, x, y, &total); err != nil {
-					return nil, err
+					return err
 				}
 				px, py = x, y
 			}
@@ -119,7 +143,11 @@ func New(fl *geom.Flat, w, h, bh int, rule Rule, aa bool) (*Rasterizer, error) {
 			for _, n := range r.counts {
 				sum += n
 			}
-			r.backing = getEdges(sum)
+			if cap(r.backing) >= sum {
+				r.backing = r.backing[:sum]
+			} else {
+				r.backing = getEdges(sum)
+			}
 			off := 0
 			for b, n := range r.counts {
 				r.bands[b] = r.backing[off : off : off+n]
@@ -129,7 +157,7 @@ func New(fl *geom.Flat, w, h, bh int, rule Rule, aa bool) (*Rasterizer, error) {
 			r.counts = nil
 		}
 	}
-	return r, nil
+	return nil
 }
 
 // add clips one edge to the canvas (x folded onto the left border, dropped
@@ -278,7 +306,7 @@ func (r *Rasterizer) Release() {
 	if c := r.backing; cap(c) > 0 && cap(c) <= maxPooledEdges {
 		edgePool.Put(&c)
 	}
-	r.backing, r.bands = nil, nil
+	r.backing, r.bands, r.bandsMem = nil, nil, nil
 }
 
 // Edges is the number of edges the rasteriser holds after clipping and band
@@ -619,11 +647,12 @@ func (r *Rasterizer) ResetScratch() { r.acc, r.xs, r.live, r.liveOK = nil, nil, 
 type Scratch struct {
 	Acc  []float64
 	Live []uint64
+	xs   []xing
 }
 
 // SetScratch hands Rows buffers to reuse, and Scratch returns the (possibly
 // regrown) buffers afterwards.
-func (r *Rasterizer) SetScratch(s Scratch) { r.acc, r.live = s.Acc, s.Live }
+func (r *Rasterizer) SetScratch(s Scratch) { r.acc, r.live, r.xs = s.Acc, s.Live, s.xs }
 
 // Scratch returns the buffers for reuse.
-func (r *Rasterizer) Scratch() Scratch { return Scratch{r.acc, r.live} }
+func (r *Rasterizer) Scratch() Scratch { return Scratch{r.acc, r.live, r.xs} }

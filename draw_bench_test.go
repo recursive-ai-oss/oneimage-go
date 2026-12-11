@@ -117,3 +117,26 @@ func BenchmarkUnion200Circles(b *testing.B) {
 		UnionAll(cs)
 	}
 }
+
+// A small shape filled again and again, as a renderer filling glyph or icon
+// outlines does; the allocations per fill are what this row watches.
+func BenchmarkFillSmallRepeated(b *testing.B) {
+	pm := NewPixmap(image.Rect(0, 0, 256, 256), NRGBA8)
+	brush := SolidBrush(color.NRGBA{200, 30, 30, 255})
+	cs := make([]Path, 64)
+	for i := range cs {
+		cs[i], _ = CirclePath(20+float64(i%8)*26, 20+float64(i/8)*26, 10)
+	}
+	for _, c := range cs {
+		if err := pm.FillPath(brush, c); err != nil {
+			b.Fatal(err)
+		}
+	}
+	drawBenchCheck(b, pm)
+	b.ReportAllocs()
+	for b.Loop() {
+		for _, c := range cs {
+			pm.FillPath(brush, c)
+		}
+	}
+}
