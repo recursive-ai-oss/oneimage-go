@@ -10,13 +10,13 @@ import (
 )
 
 func benchStream(b *testing.B, name string) {
-	data, err := os.ReadFile(filepath.Join("testdata", "kit", name+".jb2e"))
+	data, err := os.ReadFile(filepath.Join("testdata", "streams", name+".jb2e"))
 	if err != nil {
 		b.Fatal(err)
 	}
-	globals, _ := os.ReadFile(filepath.Join("testdata", "kit", name+".jb2g"))
+	globals, _ := os.ReadFile(filepath.Join("testdata", "streams", name+".jb2g"))
 	// Correctness first: the page must be the one recorded as confirmed.
-	list, err := os.ReadFile(filepath.Join("testdata", "kit", "expected.tsv"))
+	list, err := os.ReadFile(filepath.Join("testdata", "streams", "expected.tsv"))
 	if err != nil {
 		b.Fatal(err)
 	}
