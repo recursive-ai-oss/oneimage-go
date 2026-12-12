@@ -33,6 +33,9 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- **SVG: a `display: contents` element declares no text decoration.** Its `text-decoration` reached the text inside it
+  as if it were a box (and replaced the decoration of the `text` element); decorations now pass over it, as they
+  travel down the box tree (CSS Text Decoration 3, section 2).
 - **Strokes join on the exact tangents of curves.** A line join after a quadratic, cubic or arc segment takes the
   direction of the curve at its end instead of the direction of the last flattened chord, so a miter's angle, its limit
   and the ends of bevel and round joins are those of the path itself (SVG 2 section 13.5). Open figures, closed
