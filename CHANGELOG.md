@@ -33,6 +33,13 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- **Strokes join on the exact tangents of curves.** A line join after a quadratic, cubic or arc segment takes the
+  direction of the curve at its end instead of the direction of the last flattened chord, so a miter's angle, its limit
+  and the ends of bevel and round joins are those of the path itself (SVG 2 section 13.5). Open figures, closed
+  figures, dashes and reversed sides use them alike; straight segments are unchanged.
+- **SVG: the exact blur kernel is computed and summed in double precision** and normalised before it is applied, so
+  a flat area keeps its value and the taps are the correctly rounded Gaussian (it was single precision, one level
+  off in places).
 - **SVG: a document with no width, height or viewBox and nothing to measure** (only filters or gradients, say) parses
   at the 300 x 150 default of a replaced element instead of failing with "the document has no size".
 - **SVG: `ApplyFilter` blurs as CSS `blur()` does.** A picture filtered through `feGaussianBlur` or a blur function is

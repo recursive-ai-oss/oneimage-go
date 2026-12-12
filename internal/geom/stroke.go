@@ -94,6 +94,7 @@ func (a v2) dot(b v2) float64 { return a.x*b.x + a.y*b.y }
 func (a v2) cross(b v2) float64 {
 	return a.x*b.y - a.y*b.x
 }
+func (a v2) isZero() bool { return a.x == 0 && a.y == 0 }
 func (a v2) norm() v2 {
 	l := math.Hypot(a.x, a.y)
 	return v2{a.x / l, a.y / l}
@@ -103,6 +104,9 @@ func (a v2) norm() v2 {
 type polyline struct {
 	pts    []v2
 	closed bool
+	// tin and tout, when not nil, hold the exact direction of the path
+	// arriving at and leaving each point (zero where the chord is exact).
+	tin, tout []v2
 	// dir is the direction of a dot (a dash of zero length), used to orient
 	// a square cap.
 	dir v2
@@ -125,19 +129,45 @@ func StrokeInto(buf *Path, fl *Flat, st Style) (Path, error) {
 		return Path{}, nil
 	}
 	var lines []polyline
+	ti := 0 // cursor into fl.Tans
 	for _, f := range fl.Figs {
 		pts := fl.Points(f)
-		var ps []v2
+		var ps, tin, tout []v2
+		for ti < len(fl.Tans) && fl.Tans[ti].Idx < f.Start {
+			ti++
+		}
+		tj := ti
 		for i := 0; i+1 < len(pts); i += 2 {
 			p := v2{pts[i], pts[i+1]}
+			var ti2, to2 v2
+			if tj < len(fl.Tans) && fl.Tans[tj].Idx == f.Start+i/2 {
+				ti2, to2 = v2{fl.Tans[tj].In[0], fl.Tans[tj].In[1]}, v2{fl.Tans[tj].Out[0], fl.Tans[tj].Out[1]}
+				tj++
+			}
 			if n := len(ps); n > 0 && ps[n-1] == p {
-				continue // repeated points are ignored
+				// repeated points are ignored; the tangents of both count
+				if !ti2.isZero() && tin[n-1].isZero() {
+					tin[n-1] = ti2
+				}
+				if !to2.isZero() {
+					tout[n-1] = to2
+				}
+				continue
 			}
 			ps = append(ps, p)
+			if len(fl.Tans) > 0 {
+				tin, tout = append(tin, ti2), append(tout, to2)
+			}
 		}
 		closed := f.Closed
 		if closed && len(ps) > 1 && ps[0] == ps[len(ps)-1] {
 			ps = ps[:len(ps)-1]
+			if tin != nil {
+				if !tin[len(ps)].isZero() {
+					tin[0] = tin[len(ps)]
+				}
+				tin, tout = tin[:len(ps)], tout[:len(ps)]
+			}
 		}
 		if len(ps) == 1 {
 			// M p L p Z is a dot for round and square caps; anything else
@@ -154,16 +184,17 @@ func StrokeInto(buf *Path, fl *Flat, st Style) (Path, error) {
 			// a closed two-point figure is a line there and back
 			closed = false
 			ps = []v2{ps[0], ps[1]}
+			tin, tout = nil, nil
 		}
 		if len(st.Dash) > 0 {
 			var err error
-			lines, err = dashPolyline(lines, polyline{pts: ps, closed: closed}, st)
+			lines, err = dashPolyline(lines, polyline{pts: ps, closed: closed, tin: tin, tout: tout}, st)
 			if err != nil {
 				return Path{}, err
 			}
 			continue
 		}
-		lines = append(lines, polyline{pts: ps, closed: closed})
+		lines = append(lines, polyline{pts: ps, closed: closed, tin: tin, tout: tout})
 	}
 	var b Builder
 	// A vertex gives about two outline points a side (one for a miter, two for
@@ -204,31 +235,82 @@ func (s *stroker) strokeLine(ln polyline) {
 		return
 	}
 	if ln.closed {
-		s.loop(ln.pts)
-		rev := make([]v2, len(ln.pts))
-		for i, p := range ln.pts {
-			rev[len(rev)-1-i] = p
-		}
-		s.loop(rev)
+		s.loop(ln.pts, ln.tin, ln.tout)
+		rpts, rin, rout := reversed(ln.pts, ln.tin, ln.tout)
+		s.loop(rpts, rin, rout)
 		return
 	}
 	// left side forward, end cap, left side of the reversed line (the right
 	// side of the original, backwards), start cap
 	pts := ln.pts
-	rev := make([]v2, len(pts))
-	for i, p := range pts {
-		rev[len(rev)-1-i] = p
-	}
+	rpts, rin, rout := reversed(pts, ln.tin, ln.tout)
 	n := len(pts)
-	d0 := pts[1].sub(pts[0]).norm()
+	d0 := dirOut(pts, ln.tout, 0)
 	start := pts[0].add(normal(d0).mul(s.h))
 	s.b.MoveTo(start.x, start.y)
-	s.side(pts, false)
-	dl := pts[n-1].sub(pts[n-2]).norm()
+	s.side(pts, ln.tin, ln.tout)
+	dl := dirIn(pts, ln.tin, n-1)
 	s.cap(pts[n-1], dl)
-	s.side(rev, false)
+	s.side(rpts, rin, rout)
 	s.cap(pts[0], d0.mul(-1))
 	s.b.Close()
+}
+
+// reversed returns the points of a figure walked backwards, with the
+// tangents turned around to match.
+func reversed(pts, tin, tout []v2) (rp, rin, rout []v2) {
+	n := len(pts)
+	rp = make([]v2, n)
+	for i, p := range pts {
+		rp[n-1-i] = p
+	}
+	if tin != nil {
+		rin, rout = make([]v2, n), make([]v2, n)
+		for i := range pts {
+			rin[n-1-i] = tout[i].mul(-1)
+			rout[n-1-i] = tin[i].mul(-1)
+		}
+	}
+	return
+}
+
+// dirIn is the direction of the figure arriving at point i: the exact
+// tangent where known, else the chord from the previous point (wrapping on a
+// closed figure).
+func dirIn(pts, tin []v2, i int) v2 {
+	if tin != nil && !tin[i].isZero() {
+		return tin[i]
+	}
+	j := i - 1
+	if j < 0 {
+		j += len(pts)
+	}
+	return pts[i].sub(pts[j]).norm()
+}
+
+// joinDirs returns the directions of the figure arriving at and leaving the
+// vertex i for a join. They are the exact tangents of curves, except where
+// those turn by less than a degree: such a vertex is a smooth junction of
+// curves, and its flattened chords describe it as well as the tangents do
+// while keeping the offset edges of neighbouring chords continuous.
+func joinDirs(pts, tin, tout []v2, i int) (d0, d1 v2) {
+	d0, d1 = dirIn(pts, tin, i), dirOut(pts, tout, i)
+	if tin != nil && d0.dot(d1) > smoothJoinCos {
+		d0, d1 = dirIn(pts, nil, i), dirOut(pts, nil, i)
+	}
+	return d0, d1
+}
+
+// smoothJoinCos is the cosine of the turn below which a join between curves
+// counts as smooth.
+var smoothJoinCos = math.Cos(math.Pi / 180)
+
+// dirOut is the direction of the figure leaving point i.
+func dirOut(pts, tout []v2, i int) v2 {
+	if tout != nil && !tout[i].isZero() {
+		return tout[i]
+	}
+	return pts[(i+1)%len(pts)].sub(pts[i]).norm()
 }
 
 // normal rotates d by +90 degrees.
@@ -256,13 +338,13 @@ func (s *stroker) dot(p, dir v2) {
 }
 
 // loop emits the left offset of a closed polyline as one closed contour.
-func (s *stroker) loop(pts []v2) {
+func (s *stroker) loop(pts, tin, tout []v2) {
 	n := len(pts)
 	// start where the offset of the last segment ends, at the first vertex
-	dl := pts[0].sub(pts[n-1]).norm()
+	dl, d1 := joinDirs(pts, tin, tout, 0)
 	first := pts[0].add(normal(dl).mul(s.h))
 	from := 0
-	if m, ok := s.innerMeet(pts[n-1], pts[0], pts[1%n]); ok {
+	if m, ok := s.innerMeet(pts[n-1], pts[0], pts[1%n], dl, d1); ok {
 		// The first join is a single point: the contour starts there.
 		s.b.MoveTo(m.x, m.y)
 		from = 1
@@ -272,19 +354,21 @@ func (s *stroker) loop(pts []v2) {
 	for i := from; i < n; i++ {
 		prev := pts[(i+n-1)%n]
 		next := pts[(i+1)%n]
-		s.joinAt(prev, pts[i], next)
+		d0, d1 := joinDirs(pts, tin, tout, i)
+		s.joinAt(prev, pts[i], next, d0, d1)
 	}
 	s.b.Close()
 }
 
 // side emits the left offset of an open polyline: the start point must
 // already be the current point. It ends at the offset of the last point.
-func (s *stroker) side(pts []v2, _ bool) {
+func (s *stroker) side(pts, tin, tout []v2) {
 	n := len(pts)
 	for i := 1; i < n-1; i++ {
-		s.joinAt(pts[i-1], pts[i], pts[i+1])
+		d0, d1 := joinDirs(pts, tin, tout, i)
+		s.joinAt(pts[i-1], pts[i], pts[i+1], d0, d1)
 	}
-	d := pts[n-1].sub(pts[n-2]).norm()
+	d := dirIn(pts, tin, n-1)
 	e := pts[n-1].add(normal(d).mul(s.h))
 	s.b.LineTo(e.x, e.y)
 }
@@ -295,9 +379,7 @@ func (s *stroker) side(pts []v2, _ bool) {
 // at that point, which leaves the outline free of the loop that the detour
 // through the vertex makes (and so lets the caller skip merging overlaps); the
 // halves keep neighbouring joins from reaching each other.
-func (s *stroker) innerMeet(prev, p, next v2) (v2, bool) {
-	d0 := p.sub(prev).norm()
-	d1 := next.sub(p).norm()
+func (s *stroker) innerMeet(prev, p, next, d0, d1 v2) (v2, bool) {
 	cr, dt := d0.cross(d1), d0.dot(d1)
 	if !(cr > 0) || dt <= -0.999 {
 		return v2{}, false
@@ -313,10 +395,11 @@ func (s *stroker) innerMeet(prev, p, next v2) (v2, bool) {
 // joinAt emits the left offset around vertex p between the segments prev-p
 // and p-next, arriving from the end offset of the first and leaving at the
 // start offset of the second.
-func (s *stroker) joinAt(prev, p, next v2) {
+//
+// d0 and d1 are the directions of the path arriving at and leaving p: the
+// exact tangents of curves, not their flattened chords (SVG 2 section 13.5).
+func (s *stroker) joinAt(prev, p, next, d0, d1 v2) {
 	h := s.h
-	d0 := p.sub(prev).norm()
-	d1 := next.sub(p).norm()
 	n0, n1 := normal(d0), normal(d1)
 	a := p.add(n0.mul(h))
 	bq := p.add(n1.mul(h))
@@ -327,7 +410,7 @@ func (s *stroker) joinAt(prev, p, next v2) {
 		return
 	}
 	if cr > 0 {
-		if m, ok := s.innerMeet(prev, p, next); ok {
+		if m, ok := s.innerMeet(prev, p, next, d0, d1); ok {
 			s.b.LineTo(m.x, m.y)
 			return
 		}
@@ -438,9 +521,21 @@ func dashPolyline(lines []polyline, ln polyline, st Style) ([]polyline, error) {
 	for _, d := range pat {
 		period += d
 	}
-	pts := ln.pts
+	pts, tin, tout := ln.pts, ln.tin, ln.tout
 	if ln.closed {
 		pts = append(append([]v2(nil), pts...), pts[0])
+		if tin != nil {
+			// the closing copy of the first point is the same vertex
+			tin = append(append([]v2(nil), tin...), tin[0])
+			tout = append(append([]v2(nil), tout...), tout[0])
+		}
+	}
+	// vtx is the vertex i of the figure with its exact tangents, if any.
+	vtx := func(i int) vertex {
+		if tin == nil {
+			return vertex{p: pts[i]}
+		}
+		return vertex{pts[i], tin[i], tout[i]}
 	}
 	cum := make([]float64, len(pts))
 	for i := 1; i < len(pts); i++ {
@@ -525,7 +620,7 @@ func dashPolyline(lines []polyline, ln polyline, st Style) ([]polyline, error) {
 		spans[0].a = last.a - total // negative start: continues from the end
 	}
 	if ln.closed && len(spans) == 1 && spans[0].a == 0 && spans[0].b >= total {
-		return append(lines, polyline{pts: ln.pts, closed: true}), nil
+		return append(lines, polyline{pts: ln.pts, closed: true, tin: ln.tin, tout: ln.tout}), nil
 	}
 	k := 0
 	pointAt := func(s float64) (v2, v2) {
@@ -552,21 +647,21 @@ func dashPolyline(lines []polyline, ln polyline, st Style) ([]polyline, error) {
 			// the dash runs over the end of a closed figure: end part, then start part
 			k = 0
 			p0, _ := pointAt(wrap(sp.a))
-			pl := []v2{p0}
+			pl := []vertex{{p: p0}}
 			for i := 1; i < len(pts); i++ {
 				if cum[i] > wrap(sp.a) {
-					pl = append(pl, pts[i])
+					pl = append(pl, vtx(i))
 				}
 			}
 			k = 0
 			for i := 1; i < len(pts)-1; i++ {
 				if cum[i] < sp.b {
-					pl = append(pl, pts[i])
+					pl = append(pl, vtx(i))
 				}
 			}
 			e, _ := pointAt(sp.b)
-			pl = append(pl, e)
-			lines = append(lines, polyline{pts: dedupe(pl)})
+			pl = append(pl, vertex{p: e})
+			lines = append(lines, dedupe(pl, tin != nil))
 			continue
 		}
 		k = 0
@@ -575,31 +670,47 @@ func dashPolyline(lines []polyline, ln polyline, st Style) ([]polyline, error) {
 			lines = append(lines, polyline{pts: []v2{p0}, dir: d0})
 			continue
 		}
-		pl := []v2{p0}
+		pl := []vertex{{p: p0}}
 		for i := 1; i < len(pts)-1; i++ {
 			if cum[i] > sp.a && cum[i] < sp.b {
-				pl = append(pl, pts[i])
+				pl = append(pl, vtx(i))
 			}
 		}
 		e, _ := pointAt(sp.b)
-		pl = append(pl, e)
-		pl = dedupe(pl)
-		if len(pl) == 1 {
-			lines = append(lines, polyline{pts: pl, dir: d0})
-		} else {
-			lines = append(lines, polyline{pts: pl})
+		pl = append(pl, vertex{p: e})
+		dl := dedupe(pl, tin != nil)
+		if len(dl.pts) == 1 {
+			dl.dir = d0
 		}
+		lines = append(lines, dl)
 	}
 	return lines, nil
 }
 
-func dedupe(pl []v2) []v2 {
-	out := pl[:0]
-	for _, p := range pl {
-		if n := len(out); n > 0 && out[n-1] == p {
+// vertex is a point of a figure with the exact directions of the path
+// arriving at and leaving it (zero where the chord is exact).
+type vertex struct{ p, in, out v2 }
+
+// dedupe drops repeated points and returns the figure as a polyline, keeping
+// the tangents when withTans is set.
+func dedupe(pl []vertex, withTans bool) polyline {
+	var out polyline
+	for _, v := range pl {
+		if n := len(out.pts); n > 0 && out.pts[n-1] == v.p {
+			if withTans {
+				if !v.in.isZero() && out.tin[n-1].isZero() {
+					out.tin[n-1] = v.in
+				}
+				if !v.out.isZero() {
+					out.tout[n-1] = v.out
+				}
+			}
 			continue
 		}
-		out = append(out, p)
+		out.pts = append(out.pts, v.p)
+		if withTans {
+			out.tin, out.tout = append(out.tin, v.in), append(out.tout, v.out)
+		}
 	}
 	return out
 }

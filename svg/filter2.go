@@ -251,29 +251,32 @@ func blurImg(in *fimg, sx, sy, exactTo float64) *fimg {
 func blur1D(line []float32, n, ch int, sigma, exactTo float64) {
 	if sigma <= exactTo {
 		rad := int(math.Ceil(sigma * 3))
-		ker := make([]float32, 2*rad+1)
-		var sum float32
+		ker := make([]float64, 2*rad+1)
+		var sum float64
 		for i := -rad; i <= rad; i++ {
-			v := float32(math.Exp(-float64(i*i) / (2 * sigma * sigma)))
+			v := math.Exp(-float64(i*i) / (2 * sigma * sigma))
 			ker[i+rad] = v
 			sum += v
+		}
+		for i := range ker {
+			ker[i] /= sum
 		}
 		src := make([]float32, len(line))
 		copy(src, line)
 		for i := 0; i < n; i++ {
-			var a0, a1, a2, a3 float32
+			var a0, a1, a2, a3 float64
 			for k := -rad; k <= rad; k++ {
 				j := i + k
 				if j < 0 || j >= n {
 					continue
 				}
 				kv := ker[k+rad]
-				a0 += src[4*j] * kv
-				a1 += src[4*j+1] * kv
-				a2 += src[4*j+2] * kv
-				a3 += src[4*j+3] * kv
+				a0 += float64(kv * float64(src[4*j]))
+				a1 += float64(kv * float64(src[4*j+1]))
+				a2 += float64(kv * float64(src[4*j+2]))
+				a3 += float64(kv * float64(src[4*j+3]))
 			}
-			line[4*i], line[4*i+1], line[4*i+2], line[4*i+3] = a0/sum, a1/sum, a2/sum, a3/sum
+			line[4*i], line[4*i+1], line[4*i+2], line[4*i+3] = float32(a0), float32(a1), float32(a2), float32(a3)
 		}
 		return
 	}
