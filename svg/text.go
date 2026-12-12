@@ -1225,6 +1225,12 @@ func (r *renderer) emitDecorations(lay *textLayout, items []placed, cs []tchar, 
 	decosOf := func(c *tchar) []deco {
 		var kinds []deco
 		for e := c.el; e != nil && e.name != "svg"; e = e.parent {
+			// Decorations travel down the box tree, and display: contents
+			// makes no box, so what it declares reaches no one (CSS Text
+			// Decoration 3, section 2).
+			if d, _ := e.get("display"); keyword(d) == "contents" {
+				continue
+			}
 			if v, ok := e.get("text-decoration"); ok {
 				// The decorating box is the text content element that carries
 				// the property; set on a container outside the text, the text
