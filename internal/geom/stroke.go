@@ -17,6 +17,10 @@ const (
 	JoinRound
 	JoinBevel
 	JoinSquare
+	// JoinMiterClip is SVG 2's miter-clip: a miter past the limit is cut by a
+	// line square to the bisector at half the miter limit times the width
+	// from the vertex, instead of falling back to a bevel (SVG 2 section 13.5).
+	JoinMiterClip
 )
 
 // Cap is the shape of a stroke's open ends.
@@ -62,7 +66,7 @@ func (s Style) Validate() error {
 	if !(s.Width >= 0 && s.Width <= MaxStrokeWidth) || !(s.MiterLimit >= 1) || math.IsInf(s.MiterLimit, 0) {
 		return ErrBadStyle
 	}
-	if s.Join > JoinSquare || s.Cap > CapSquare {
+	if s.Join > JoinMiterClip || s.Cap > CapSquare {
 		return ErrBadStyle
 	}
 	if len(s.Dash) > MaxDashEntries || math.IsNaN(s.DashOffset) || math.IsInf(s.DashOffset, 0) {
@@ -342,33 +346,47 @@ func (s *stroker) joinAt(prev, p, next v2) {
 			sweep = -math.Pi
 		}
 		s.arc(p, h, math.Atan2(n0.y, n0.x), sweep)
-	case JoinMiter:
+	case JoinMiter, JoinMiterClip:
 		cosA := n0.dot(n1)
 		half := math.Sqrt(math.Max(0, (1+cosA)/2)) // cos(alpha/2)
 		if half > 1e-12 && 1/half <= s.st.MiterLimit {
 			m := p.add(n0.add(n1).mul(h / (1 + cosA)))
 			s.b.LineTo(m.x, m.y)
+		} else if s.st.Join == JoinMiterClip {
+			u := n0.add(n1)
+			if l := math.Hypot(u.x, u.y); l > 1e-12 {
+				u = u.mul(1 / l)
+			} else {
+				u = d0 // a full reversal: the bisector points straight on
+			}
+			s.cutCorner(p, a, bq, d0, d1, u, h*s.st.MiterLimit)
 		}
 	case JoinSquare:
 		u := n0.add(n1)
 		if l := math.Hypot(u.x, u.y); l > 1e-12 {
-			u = u.mul(1 / l)
-			// cut line: (x-p).u = h, reached along each offset segment
-			du0 := d0.dot(u)
-			du1 := d1.dot(u)
-			if math.Abs(du0) > 1e-12 && math.Abs(du1) > 1e-12 {
-				t0 := (h - a.sub(p).dot(u)) / du0
-				t1 := (h - bq.sub(p).dot(u)) / du1
-				if t0 > 0 && t1 < 0 {
-					a2 := a.add(d0.mul(t0))
-					b2 := bq.add(d1.mul(t1))
-					s.b.LineTo(a2.x, a2.y)
-					s.b.LineTo(b2.x, b2.y)
-				}
-			}
+			s.cutCorner(p, a, bq, d0, d1, u.mul(1/l), h)
 		}
 	}
 	s.b.LineTo(bq.x, bq.y)
+}
+
+// cutCorner ends the offset segments that meet at p on the line square to u,
+// dist from p: the corner of a square or clipped-miter join. a and bq are
+// the offset points before and after the corner, d0 and d1 the directions
+// of the segments.
+func (s *stroker) cutCorner(p, a, bq, d0, d1, u v2, dist float64) {
+	du0 := d0.dot(u)
+	du1 := d1.dot(u)
+	if math.Abs(du0) > 1e-12 && math.Abs(du1) > 1e-12 {
+		t0 := (dist - a.sub(p).dot(u)) / du0
+		t1 := (dist - bq.sub(p).dot(u)) / du1
+		if t0 > 0 && t1 < 0 {
+			a2 := a.add(d0.mul(t0))
+			b2 := bq.add(d1.mul(t1))
+			s.b.LineTo(a2.x, a2.y)
+			s.b.LineTo(b2.x, b2.y)
+		}
+	}
 }
 
 // cap emits the end cap at p for a line arriving along d, from the left

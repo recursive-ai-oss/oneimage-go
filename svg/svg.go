@@ -52,7 +52,7 @@
 //     (Filter Effects 1), and feConvolveMatrix cases the specification leaves
 //     undefined (a bias other than 0 on premultiplied input, edgeMode wrap
 //     with a kernel larger than the region) follow the formulas literally.
-//   - clip-path accepts inset(), circle(), ellipse(), polygon(), path(),
+//   - clip-path accepts inset(), circle(), ellipse(), polygon(), path(), shape(),
 //     rect() and xywh() with a geometry box, or a box alone (CSS Masking 1
 //     section 5.1). Without a box the reference box is the stroke bounding
 //     box; view-box sits at the origin of the user coordinate system with the
@@ -730,7 +730,10 @@ func (d *Document) naturalSize() error {
 		// content like browsers do for a replaced element of 100%.
 		bw, bh, ok := d.contentExtent()
 		if !ok {
-			return errFormat("the document has no size")
+			// Nothing to measure (a document that only defines filters or
+			// gradients, say): CSS 2 section 10.3.2 gives a replaced element
+			// with no intrinsic size 300 x 150.
+			bw, bh = 300, 150
 		}
 		if !wok {
 			w = bw

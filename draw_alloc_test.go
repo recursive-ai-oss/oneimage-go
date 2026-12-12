@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"image"
 	"image/color"
+	"runtime"
 	"testing"
 
 	"recursiveai.org/go/oneimage/internal/raster"
@@ -73,5 +74,22 @@ func TestFillPathKeptStateEqualsFreshState(t *testing.T) {
 		if !bytes.Equal(kept.Pix8, fresh.Pix8) {
 			t.Fatalf("step %d: pixels differ from a fresh fill", i)
 		}
+	}
+}
+
+// A shape big enough to be painted by several goroutines allocates nothing
+// either, once the workers and the state kept between fills exist.
+func TestFillPathLargeShapesAllocateNothing(t *testing.T) {
+	if raceEnabled {
+		t.Skip("the race detector empties pools and allocates for itself")
+	}
+	defer runtime.GOMAXPROCS(runtime.GOMAXPROCS(4))
+	pm := NewPixmap(image.Rect(0, 0, 1024, 1024), NRGBA8)
+	circle, _ := CirclePath(512, 512, 400)
+	solid := SolidBrush(color.NRGBA{200, 30, 30, 200})
+	f := func() { pm.FillPath(solid, circle) }
+	f()
+	if n := testing.AllocsPerRun(20, f); n != 0 {
+		t.Errorf("%v allocations per large fill, want 0", n)
 	}
 }

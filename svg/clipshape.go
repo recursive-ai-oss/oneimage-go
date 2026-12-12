@@ -11,7 +11,7 @@ import (
 
 // Basic shapes and reference boxes as clip-path values (CSS Masking 1
 // section 5.1, CSS Shapes 1 section 3): inset(), circle(), ellipse(),
-// polygon(), path(), rect() and xywh(), each optionally followed by a
+// polygon(), path(), shape(), rect() and xywh(), each optionally followed by a
 // <geometry-box>, or a <geometry-box> on its own.
 
 // clipRef is a clip-path value that is a basic shape or a box, not a url().
@@ -57,7 +57,7 @@ func parseClipShape(v string) (ref clipRef, ok bool) {
 		}
 		name := low[:open]
 		switch name {
-		case "inset", "circle", "ellipse", "polygon", "path", "rect", "xywh":
+		case "inset", "circle", "ellipse", "polygon", "path", "rect", "xywh", "shape":
 		default:
 			return clipRef{}, false
 		}
@@ -362,6 +362,8 @@ func (r *renderer) clipShapePath(ref clipRef, rb rect, st *style) (geom.Path, ra
 		}
 		b.Close()
 		return finishPath(&b), rule, true, nil
+	case "shape":
+		return r.clipShapeFunc(ref.args, rb, st)
 	case "path":
 		parts, ok := splitTopLevel(ref.args, isCommaByte)
 		if !ok || len(parts) == 0 || len(parts) > 2 {

@@ -9,7 +9,12 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 - **SVG: `Document.ApplyFilter`.** Runs a filter element of a document over a picture from elsewhere, as the
   `filter` property's `url()` form does for HTML content, with `WithFilterScale`, `WithFilterBox` and
-  `WithFilterRegion`; the `Context` twin stops when its context is done.
+  `WithFilterOrigin`, `WithFilterRegion`; the `Context` twin stops when its context is done. `WithFilterOrigin` names
+  where the filtered element's user space origin lies in the picture, so `userSpaceOnUse` regions land on it.
+- **SVG: `shape()` in `clip-path`** (CSS Shapes 1 section 3.1.1): `from`, `move`, `line`, `hline`, `vline`, `curve`,
+  `smooth`, `arc` and `close`, with `to` and `by` coordinates, positions and relative control points.
+- **SVG: `stroke-linejoin: miter-clip`** cuts a miter past the limit at half the limit times the width from the vertex
+  instead of bevelling it (SVG 2 section 13.5).
 - **SVG: `mask-image`.** Gradient (linear, radial, conic and repeating), `data:` picture and mask-element layers, with
   `mask-mode`, `mask-composite`, `mask-size`, `mask-position`, `mask-repeat`, `mask-origin` and `mask-clip` on SVG
   elements (CSS Masking 1 section 7).
@@ -22,8 +27,18 @@ versions follow [Semantic Versioning](https://semver.org/).
   flattened outline and the rasteriser are kept between calls (1,000 small fills: 143,016 B and 704 allocations
   became 0). A fill that uses the pixel-centre test no longer allocates its crossing buffer either.
 
+- **Drawing: large fills allocate nothing either.** A shape painted by several goroutines no longer allocates per
+  fill: the helper goroutines are kept and the band work is passed to them as a reused value (300 large circles:
+  120,053 B and 2,653 allocations became 0).
+
 ### Fixed
 
+- **SVG: a document with no width, height or viewBox and nothing to measure** (only filters or gradients, say) parses
+  at the 300 x 150 default of a replaced element instead of failing with "the document has no size".
+- **SVG: `ApplyFilter` blurs as CSS `blur()` does.** A picture filtered through `feGaussianBlur` or a blur function is
+  convolved with the exact Gaussian up to a deviation of 6 pixels and three box blurs beyond it, so it matches a page's
+  `blur()` with the same deviation (it used box blurs from 2 and came out up to 23 levels away). Documents drawn by
+  `Render` keep the change-over at 2.
 - **SVG: tainted filter inputs.** An `feFlood` with `currentcolor` taints its result and everything made from it;
   an `feDisplacementMap` whose map is tainted passes its input through (Filter Effects 1 sections 15.1 and 15.2).
 - **SVG: `feConvolveMatrix` with `divisor="0"`** uses the default divisor instead of producing nothing

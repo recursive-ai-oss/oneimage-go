@@ -250,3 +250,55 @@ func TestFilterOnElementWithEmptyGeometryDrawsNothing(t *testing.T) {
 		wantPixel(t, pm, 50, 50, [4]uint8{255, 0, 0, 255}, "filter on "+el)
 	}
 }
+
+// Past the miter limit, miter-clip cuts the miter at half the limit times the
+// width from the vertex where plain miter bevels it away (SVG 2 section 13.5).
+func TestStrokeLinejoinMiterClipCutsInsteadOfBevelling(t *testing.T) {
+	draw := func(join string) *oneimage.Pixmap {
+		doc := `<svg xmlns="http://www.w3.org/2000/svg" width="140" height="100"><path d="M10 50 L90 50 L10 56" fill="none" stroke="#000" stroke-width="10" stroke-miterlimit="4" stroke-linejoin="` + join + `"/></svg>`
+		pm, err := Render([]byte(doc), 140, 100)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return pm
+	}
+	miter, clip := draw("miter"), draw("miter-clip")
+	// The vertex is at x=90; the clip line is 4*5 = 20 further on.
+	wantPixel(t, clip, 105, 50, [4]uint8{0, 0, 0, 255}, "clipped miter reaches 15 past the vertex")
+	wantPixel(t, clip, 109, 51, [4]uint8{0, 0, 0, 255}, "clipped miter still reaches 19 past the vertex")
+	wantPixel(t, clip, 116, 51, geoNone, "clipped miter stops at 20 past the vertex")
+	wantPixel(t, miter, 105, 50, geoNone, "a bevelled miter does not reach 15 past the vertex")
+}
+
+// shape() spells path commands with CSS values (CSS Shapes 1 section 3.1.1);
+// the reference box is the 60 x 60 rect at 20, 20.
+func TestClipPathShapeFunction(t *testing.T) {
+	type tc struct {
+		clip    string
+		in, out [2]int
+	}
+	cases := []tc{
+		{"shape(from 0 0, line to 100% 0, line to 100% 100%, close)", [2]int{70, 30}, [2]int{30, 70}},
+		{"shape(from 10px 10px, line by 40px 0, line by 0 40px, line by -40px 0)", [2]int{50, 50}, [2]int{75, 75}},
+		{"shape(evenodd from left top, hline to right, vline to bottom, hline to left, close, move to 25% 25%, hline to 75%, vline to 75%, hline to 25%, close)", [2]int{25, 25}, [2]int{50, 50}},
+		{"shape(from 0 0, curve to 100% 0 with 50% 100%)", [2]int{50, 30}, [2]int{50, 60}},
+		{"shape(from 0 0, curve to 100% 0 with 0 100% / 100% 100%)", [2]int{50, 40}, [2]int{50, 70}},
+		{"shape(from 0 0, curve by 60px 0 with 30px 60px from start)", [2]int{50, 30}, [2]int{50, 60}},
+		{"shape(from 0 50%, arc to 100% 50% of 50% cw)", [2]int{50, 35}, [2]int{50, 65}},
+		{"shape(from 0 50%, arc to 100% 50% of 30px ccw)", [2]int{50, 65}, [2]int{50, 35}},
+		// smooth reflects the previous second control point: the curve reaches x=93.75% at y=25%.
+		{"shape(from 0 100%, curve to 50% 50% with 0 100% / 0 50%, smooth to 100% 0 with 100% 0, line to 100% 100%, close)", [2]int{78, 60}, [2]int{71, 35}},
+	}
+	for _, c := range cases {
+		doc := geoDoc(100, 100, `<rect x="20" y="20" width="60" height="60" fill="green" style="clip-path:`+c.clip+`"/>`)
+		pm := renderOK(t, doc, 100, 100)
+		wantPixel(t, pm, c.in[0], c.in[1], geoGreen, c.clip+" inside")
+		wantPixel(t, pm, c.out[0], c.out[1], geoNone, c.clip+" outside")
+	}
+	// A shape that does not parse clips nothing.
+	for _, bad := range []string{"shape(line to 0 0)", "shape(from 0 0)", "shape(from 0 0, line 1px 2px)", "shape(from 0 0, arc to 10px 10px)",
+		"shape(from 0 0, curve to 10px 10px)", "shape(from 0 0, hline by 5% 5%)", "shape(from 0 0, close now)", "shape(from 0 0, jump to 1px 1px)", "shape(from 0 0,, line to 1px 1px)"} {
+		pm := renderOK(t, geoDoc(100, 100, `<rect x="20" y="20" width="60" height="60" fill="green" style="clip-path:`+bad+`"/>`), 100, 100)
+		wantPixel(t, pm, 25, 25, geoGreen, "invalid clip-path "+bad)
+	}
+}

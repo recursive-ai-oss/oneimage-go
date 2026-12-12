@@ -389,3 +389,20 @@ func (m *fmtMem) read() {
 	runtime.ReadMemStats(&s)
 	m.heap = s.HeapAlloc
 }
+
+// A document that only defines a filter has nothing to measure; it still
+// parses, at the default replaced-element size, and can be asked for filters.
+func TestParseSizelessFilterOnlyDocument(t *testing.T) {
+	d, err := Parse([]byte(`<svg xmlns="http://www.w3.org/2000/svg"><filter id="f"><feFlood flood-color="#00f"/></filter></svg>`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if w, h := d.Size(); w != 300 || h != 150 {
+		t.Fatalf("size %gx%g, want 300x150", w, h)
+	}
+	out, err := d.ApplyFilter("f", solidPixmap(20, 20, [4]uint8{255, 0, 0, 255}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantPixel(t, out, 10, 10, geoBlue, "flood")
+}

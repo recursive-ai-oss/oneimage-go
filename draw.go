@@ -238,25 +238,11 @@ func (j *drawJob) run(r, clip *raster.Rasterizer) {
 		// A solid brush keeps no state between rows, and bands cover separate
 		// rows, so bands can be painted side by side. Each worker has its own
 		// rasteriser scratch, coverage buffer and row buffers.
-		par.Rows(workersFor(0), end-first, int64(nw)*int64(r.Y1-r.Y0)*8, func(lo, hi int) {
-			rc, jc := *r, *j
-			rc.ResetScratch()
-			sc := drawScratchPool.Get().(*drawScratch)
-			defer drawScratchPool.Put(sc)
-			jc.pt, jc.bd = sc.pt, sc.bd
-			rc.SetScratch(sc.rz)
-			if cap(sc.cov) < bh*nw {
-				sc.cov = make([]float32, bh*nw)
-			}
-			cov := sc.cov[:bh*nw]
-			defer func() { sc.pt, sc.bd, sc.rz = jc.pt, jc.bd, rc.Scratch() }()
-			for b := first + lo; b < first+hi; b++ {
-				y0, y1 := rc.Rows(b, cov)
-				for y := y0; y < y1; y++ {
-					jc.row(y, rc.X0, cov[(y-y0)*nw:(y-y0+1)*nw], rc.Live(y-y0))
-				}
-			}
-		})
+		t := bandTaskPool.Get().(*bandTask)
+		t.r, t.j, t.first, t.nw, t.bh = r, j, first, nw, bh
+		par.Run(workersFor(0), end-first, int64(nw)*int64(r.Y1-r.Y0)*8, t)
+		t.r, t.j = nil, nil
+		bandTaskPool.Put(t)
 		return
 	}
 	sc := drawScratchPool.Get().(*drawScratch)
@@ -313,6 +299,38 @@ func (j *drawJob) run(r, clip *raster.Rasterizer) {
 			j.row(y, r.X0, cov[(y-y0)*nw:(y-y0+1)*nw], lv)
 		}
 	}
+}
+
+// bandTask paints a range of the bands of one shape; the workers of par.Run
+// each take a range. It is kept between fills so that spreading a large
+// shape over goroutines allocates nothing.
+type bandTask struct {
+	r             *raster.Rasterizer
+	j             *drawJob
+	first, nw, bh int
+}
+
+var bandTaskPool = sync.Pool{New: func() any { return new(bandTask) }}
+
+func (t *bandTask) Range(lo, hi int) {
+	rc, jc := *t.r, *t.j
+	rc.ResetScratch()
+	sc := drawScratchPool.Get().(*drawScratch)
+	jc.pt, jc.bd = sc.pt, sc.bd
+	rc.SetScratch(sc.rz)
+	nw, bh := t.nw, t.bh
+	if cap(sc.cov) < bh*nw {
+		sc.cov = make([]float32, bh*nw)
+	}
+	cov := sc.cov[:bh*nw]
+	for b := t.first + lo; b < t.first+hi; b++ {
+		y0, y1 := rc.Rows(b, cov)
+		for y := y0; y < y1; y++ {
+			jc.row(y, rc.X0, cov[(y-y0)*nw:(y-y0+1)*nw], rc.Live(y-y0))
+		}
+	}
+	sc.pt, sc.bd, sc.rz = jc.pt, jc.bd, rc.Scratch()
+	drawScratchPool.Put(sc)
 }
 
 // rowLive paints a row of a solid fast job through its live blocks, joining

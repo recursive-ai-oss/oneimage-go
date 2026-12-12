@@ -186,8 +186,10 @@ func (r *renderer) resolveStyle(n *node, parent *style) *style {
 	}
 	if v, ok := n.get("stroke-linejoin"); ok {
 		switch keyword(v) {
-		case "miter", "miter-clip", "arcs":
+		case "miter", "arcs":
 			s.join = geom.JoinMiter
+		case "miter-clip":
+			s.join = geom.JoinMiterClip
 		case "round":
 			s.join = geom.JoinRound
 		case "bevel":

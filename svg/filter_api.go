@@ -13,6 +13,7 @@ type FilterOption interface{ applyFilter(*filterConfig) }
 
 type filterConfig struct {
 	scale    float64
+	ox, oy   float64
 	box      rect
 	hasBox   bool
 	region   image.Rectangle
@@ -34,8 +35,25 @@ func WithFilterScale(pixelsPerUnit float64) FilterOption {
 	})
 }
 
+// WithFilterOrigin says where the user space origin of the filtered element
+// lies, in user units from the picture's top left corner. A filter with
+// filterUnits or primitiveUnits of userSpaceOnUse measures its x, y, width and
+// height from that origin (Filter Effects 1 sections 5 and 6), so an element
+// drawn at (40, 20) in its document gives (40, 20) here when the picture
+// starts at the document's corner. The box of [WithFilterBox] is in the same
+// user space, after the origin. The default is (0, 0), the picture's corner.
+// A value that is not finite is ignored.
+func WithFilterOrigin(x, y float64) FilterOption {
+	return filterOptionFunc(func(c *filterConfig) {
+		if !math.IsNaN(x+y) && !math.IsInf(x+y, 0) {
+			c.ox, c.oy = x, y
+		}
+	})
+}
+
 // WithFilterBox gives the bounding box of the filtered element, in user
-// units from the picture's top left corner. It is the box that
+// units, from the picture's top left corner unless [WithFilterOrigin] moves
+// the origin. It is the box that
 // filterUnits="objectBoundingBox" and primitiveUnits="objectBoundingBox"
 // refer to, and the box the default filter region is taken around. The default
 // is the whole picture. An empty box disables bounding-box units, and a filter
@@ -63,7 +81,7 @@ func WithFilterRegion(r image.Rectangle) FilterOption {
 //
 // The result is an NRGBA8 pixmap of src's size whose top left corner is
 // (0, 0), transparent outside the filter region. Pixel (0, 0) is the user
-// space origin; use [WithFilterScale] when a user unit is more than one
+// space origin unless [WithFilterOrigin] says otherwise; use [WithFilterScale] when a user unit is more than one
 // pixel and [WithFilterBox] to say where the filtered element is.
 //
 // Filter functions are not part of this call; only the filter element named
@@ -105,15 +123,16 @@ func (d *Document) ApplyFilterContext(ctx context.Context, id string, src image.
 	r := newRenderer(d, nil)
 	r.ctx = ctx
 	r.canvas = canvas
+	r.pictureBlur = true
 	st := r.rootStyle()
 	vp := [2]float64{float64(w) / cfg.scale, float64(h) / cfg.scale}
-	box := rect{0, 0, vp[0], vp[1]}
+	box := rect{-cfg.ox, -cfg.oy, vp[0] - cfg.ox, vp[1] - cfg.oy}
 	if cfg.hasBox {
 		box = cfg.box
 	}
 	boxOK := cfg.hasBox && box.w() > 0 && box.h() > 0 || !cfg.hasBox
 	bb := func() (rect, bool) { return box, boxOK }
-	c := &rctx{ctm: scaleM(cfg.scale, cfg.scale), st: st, vp: vp}
+	c := &rctx{ctm: mat{cfg.scale, 0, 0, cfg.scale, cfg.ox * cfg.scale, cfg.oy * cfg.scale}, st: st, vp: vp}
 
 	region := canvas
 	if cfg.hasRegio {

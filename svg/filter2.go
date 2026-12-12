@@ -216,28 +216,27 @@ func (fc *fctx) blur(in *fimg) *fimg {
 	if !ok || (sx == 0 && sy == 0) {
 		return in.clone() // an unusable or zero deviation passes the input through
 	}
-	return blurImg(in, sx, sy)
+	return blurImg(in, sx, sy, fc.r.exactBlurTo())
 }
 
 // blurImg blurs with deviations sx, sy in device pixels.
-func blurImg(in *fimg, sx, sy float64) *fimg {
+func blurImg(in *fimg, sx, sy, exactTo float64) *fimg {
 	out := in.clone()
 	w, h := in.r.Dx(), in.r.Dy()
 	// Past a few image widths the blur only dims the picture; the clamp keeps
 	// the window arithmetic small for hostile deviations.
 	sx, sy = math.Min(sx, 16*float64(w)+16), math.Min(sy, 16*float64(h)+16)
 	buf := make([]float32, 4*max(w, h))
-	buf2 := make([]float32, 4*max(w, h))
 	// Horizontal pass over every row, then vertical over every column.
 	for y := 0; y < h && sx > 0; y++ {
 		row := out.pix[4*y*w : 4*(y+1)*w]
-		blur1D(row, w, 4, sx, buf, buf2)
+		blur1D(row, w, 4, sx, exactTo)
 	}
 	for x := 0; x < w && sy > 0; x++ {
 		for y := 0; y < h; y++ {
 			copy(buf[4*y:4*y+4], out.pix[4*(y*w+x):4*(y*w+x)+4])
 		}
-		blur1D(buf[:4*h], h, 4, sy, buf2[:0], nil)
+		blur1D(buf[:4*h], h, 4, sy, exactTo)
 		for y := 0; y < h; y++ {
 			copy(out.pix[4*(y*w+x):4*(y*w+x)+4], buf[4*y:4*y+4])
 		}
@@ -245,9 +244,12 @@ func blurImg(in *fimg, sx, sy float64) *fimg {
 	return out
 }
 
-// blur1D blurs one line of n pixels (4 floats each) in place.
-func blur1D(line []float32, n, ch int, sigma float64, scratch, scratch2 []float32) {
-	if sigma < 2.0 {
+// blur1D blurs one line of n pixels (4 floats each) in place. A Gaussian is
+// applied exactly up to a deviation of exactTo device pixels; beyond that
+// three box blurs stand in for it, as Filter Effects 1 section 13.1
+// (feGaussianBlur) allows.
+func blur1D(line []float32, n, ch int, sigma, exactTo float64) {
+	if sigma <= exactTo {
 		rad := int(math.Ceil(sigma * 3))
 		ker := make([]float32, 2*rad+1)
 		var sum float32
@@ -579,7 +581,7 @@ func (fc *fctx) dropShadow(in *fimg, linear bool) *fimg {
 		sh.pix[i], sh.pix[i+1], sh.pix[i+2], sh.pix[i+3] = p[0]*a, p[1]*a, p[2]*a, p[3]*a
 	}
 	if sx > 0 || sy > 0 {
-		sh = blurImg(sh, sx, sy)
+		sh = blurImg(sh, sx, sy, fc.r.exactBlurTo())
 	}
 	sh = shiftImg(sh, int(dx), int(dy))
 	overInto(sh, in)
@@ -613,7 +615,7 @@ func (fc *fctx) runFunction(it *filterItem) (*fimg, error) {
 		if l, ok := parseLength(arg); ok {
 			s = l.v
 		}
-		return blurImg(in, s*fc.sx, s*fc.sy), nil
+		return blurImg(in, s*fc.sx, s*fc.sy, fc.r.exactBlurTo()), nil
 	case "drop-shadow":
 		return fc.cssDropShadow(in, arg), nil
 	case "brightness":
@@ -767,7 +769,7 @@ func (fc *fctx) cssDropShadow(in *fimg, arg string) *fimg {
 	}
 	if blur > 0 {
 		// The reference renderings take the blur value as a standard deviation.
-		sh = blurImg(sh, blur*fc.sx, blur*fc.sy)
+		sh = blurImg(sh, blur*fc.sx, blur*fc.sy, fc.r.exactBlurTo())
 	}
 	sh = shiftImg(sh, int(dx), int(dy))
 	overInto(sh, in)

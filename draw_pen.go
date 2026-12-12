@@ -118,7 +118,7 @@ func (p Pen) style() (geom.Style, error) {
 	}
 	st := geom.Style{Width: p.width, Join: geom.Join(p.join), Cap: geom.Cap(p.cap), MiterLimit: p.miter,
 		Dash: p.dash, DashOffset: p.dashOffset}
-	if err := st.Validate(); err != nil {
+	if err := st.Validate(); err != nil || p.join > JoinSquare {
 		return geom.Style{}, fmt.Errorf("%w: invalid pen (miter limit at least 1, dash lengths of 0 or more with a positive sum, at most %d entries)", ErrOperation, MaxDashEntries)
 	}
 	return st, nil

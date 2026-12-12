@@ -25,11 +25,13 @@ func (a rect) union(b rect) rect {
 // references being followed.
 type renderer struct {
 	// ctx is the render call's context; nil when nothing can cancel it.
-	ctx      context.Context
-	doc      *Document
-	cfg      *config
-	lim      *Limits
-	refStack []*node
+	// pictureBlur is set for a filter applied to a picture from elsewhere.
+	pictureBlur bool
+	ctx         context.Context
+	doc         *Document
+	cfg         *config
+	lim         *Limits
+	refStack    []*node
 	// refBase is where the innermost marker's content starts in refStack: a
 	// use may instantiate again what an enclosing marker's content already
 	// instantiates, because a marker is never drawn inside itself, which
@@ -71,6 +73,24 @@ func newRenderer(d *Document, b *sharedBudget) *renderer {
 		b = newBudget(d.cfg.budget.segments.Load())
 	}
 	return &renderer{doc: d, cfg: d.cfg, lim: &d.cfg.limits, budget: b}
+}
+
+// Blurs follow the deviation at which a renderer turns from the exact kernel
+// to box blurs: documents drawn on their own use 2 (the point the SVG test
+// collection's references change over at), and a filter applied to a picture
+// from elsewhere uses 6, where the CSS blur() of a page does, so the two
+// give the same pixels (Filter Effects 1 section 9.15 defines blur() as
+// feGaussianBlur).
+const (
+	documentExactBlurTo = 2 - 1e-9 // exact strictly below 2
+	pictureExactBlurTo  = 6
+)
+
+func (r *renderer) exactBlurTo() float64 {
+	if r.pictureBlur {
+		return pictureExactBlurTo
+	}
+	return documentExactBlurTo
 }
 
 // rctx is the drawing context passed down the tree.

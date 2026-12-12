@@ -224,7 +224,7 @@ func (p Path) Offset(distance float64, join StrokeJoin, opts ...PathOption) (Pat
 		return pathOfFlat(&region), nil
 	}
 	st := geom.Style{Width: 2 * math.Abs(distance), Join: geom.Join(join), MiterLimit: o.miter}
-	if err := st.Validate(); err != nil {
+	if err := st.Validate(); err != nil || join > JoinSquare {
 		return Path{}, fmt.Errorf("%w: miter limit must be at least 1", ErrOperation)
 	}
 	// Each figure is stroked and resolved alone, so the rings of nested

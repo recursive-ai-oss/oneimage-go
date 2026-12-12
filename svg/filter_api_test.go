@@ -2,6 +2,7 @@ package svg
 
 import (
 	"image"
+	"math"
 	"testing"
 
 	"recursiveai.org/go/oneimage"
@@ -100,5 +101,56 @@ func TestApplyFilterErrorsAndLimits(t *testing.T) {
 	}
 	if _, err := d2.ApplyFilter("f", solidPixmap(20, 20, [4]uint8{})); err == nil {
 		t.Errorf("filter pixel limit not applied")
+	}
+}
+
+// A filter in user space is placed from the origin the caller names, so the
+// same filter lands on the element wherever the picture starts.
+func TestApplyFilterOriginMovesUserSpace(t *testing.T) {
+	d := filterDoc(t, `<filter id="f" filterUnits="userSpaceOnUse" x="10" y="10" width="10" height="10"><feFlood flood-color="#00f"/></filter>`)
+	src := solidPixmap(40, 40, [4]uint8{255, 0, 0, 255})
+	at := func(opts ...FilterOption) *oneimage.Pixmap {
+		out, err := d.ApplyFilter("f", src, opts...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	plain := at()
+	wantPixel(t, plain, 15, 15, geoBlue, "no origin: region at 10..20")
+	wantPixel(t, plain, 25, 25, geoNone, "no origin: outside")
+	moved := at(WithFilterOrigin(8, 4))
+	wantPixel(t, moved, 20, 16, geoBlue, "origin (8,4): region at 18..28 x, 14..24 y")
+	wantPixel(t, moved, 25, 20, geoBlue, "origin (8,4): inside")
+	wantPixel(t, moved, 12, 15, geoNone, "origin (8,4): left of region")
+	wantPixel(t, moved, 25, 25, geoNone, "origin (8,4): below region")
+	scaled := at(WithFilterScale(2), WithFilterOrigin(2, 2))
+	wantPixel(t, scaled, 30, 30, geoBlue, "scaled: region at 24..44")
+	wantPixel(t, scaled, 20, 30, geoNone, "scaled: left of region")
+}
+
+// A blur with a deviation of 4 is the exact Gaussian, not a box-blur
+// approximation of it, so a point of light spreads to the kernel's weights.
+func TestBlurMidDeviationIsExactGaussian(t *testing.T) {
+	d := filterDoc(t, `<filter id="b" filterUnits="userSpaceOnUse" x="0" y="0" width="64" height="1"><feGaussianBlur stdDeviation="4 0"/></filter>`)
+	src := solidPixmap(64, 1, [4]uint8{})
+	copy(src.Pix8[4*32:], []byte{255, 255, 255, 255})
+	out, err := d.ApplyFilter("b", src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var sum float64
+	w := make([]float64, 41)
+	for i := range w {
+		x := float64(i - 20)
+		w[i] = math.Exp(-x * x / 32)
+		sum += w[i]
+	}
+	for i := range w {
+		want := 255 * w[i] / sum
+		got := float64(out.Pix8[4*(12+i)+3])
+		if math.Abs(got-want) > 1 {
+			t.Fatalf("offset %d: alpha %v, want %.1f", i-20, got, want)
+		}
 	}
 }

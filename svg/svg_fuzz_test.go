@@ -38,6 +38,9 @@ func FuzzXML(f *testing.F) {
 	f.Add([]byte("\xff\xfe<\x00s\x00v\x00g\x00/\x00>\x00"))
 	f.Add([]byte(`<?xml version="1.0" encoding="ISO-8859-1"?><svg xmlns="http://www.w3.org/2000/svg"/>`))
 	f.Add([]byte(`<!DOCTYPE svg [<!ENTITY a "b">]><svg>&a;</svg>`))
+	// shape() commands, a clipped miter join and a filter document with no size.
+	f.Add([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"><path d="M2 2L14 2L3 4" fill="none" stroke="#000" stroke-width="3" stroke-linejoin="miter-clip" style="clip-path:shape(evenodd from 10% top, hline to right, curve to 50% 50% with 0 100% / 0 50%, smooth to 100% 0 with 100% 0, arc by 4px 4px of 3px 5% cw large rotate 20deg, line by calc(10% / 2) 1px, close, move to 1px 1px, vline by -2px)"/></svg>`))
+	f.Add([]byte(`<svg xmlns="http://www.w3.org/2000/svg"><filter id="f"><feGaussianBlur stdDeviation="4"/></filter></svg>`))
 	f.Fuzz(func(t *testing.T, data []byte) {
 		lim := fuzzLimits()
 		a, err1 := parseXML(data, &lim)
