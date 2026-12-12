@@ -70,7 +70,7 @@ func witnessEqual(pg *Page, wit []byte, invert bool) bool {
 }
 
 // TestWitnessCorpus decodes every stream of a directory written by
-// tools/jbig2witness/extract_kit.py and compares the page bit for bit with
+// tools/jbig2witness/extract_reference.py and compares the page bit for bit with
 // three independent references: poppler's pdfimages, Ghostscript, and the
 // expected raster our conformance suite holds (which PDFium also reproduces).
 // A stream must equal at least one of them; the counts are logged.
@@ -105,12 +105,12 @@ func TestWitnessCorpus(t *testing.T) {
 		}
 		hits := 0
 		var who strings.Builder
-		for i, ext := range []string{".poppler.pbm", ".gs.pbm", ".kit.pbm"} {
+		for i, ext := range []string{".poppler.pbm", ".gs.pbm", ".suite.pbm"} {
 			wit, err := os.ReadFile(base + ext)
 			if err == nil && witnessEqual(pg, wit, invert == nil) {
 				hits++
 				perWitness[i]++
-				who.WriteString([]string{"poppler ", "gs ", "kit "}[i])
+				who.WriteString([]string{"poppler ", "gs ", "suite "}[i])
 			}
 		}
 		fmt.Fprintf(&tsv, "%s\t%dx%d\t%x\t%s\n", name, pg.Width, pg.Height, sha256.Sum256(pg.Data), strings.TrimSpace(who.String()))
@@ -127,22 +127,22 @@ func TestWitnessCorpus(t *testing.T) {
 		os.WriteFile(out, []byte(tsv.String()), 0o644)
 	}
 	t.Logf("%d streams: all three witnesses agree %d, at least one %d, left out as unsupported %d; "+
-		"matches per witness: poppler %d, ghostscript %d, kit raster %d",
+		"matches per witness: poppler %d, ghostscript %d, suite raster %d",
 		len(files), all3, matched, unsupported, perWitness[0], perWitness[1], perWitness[2])
 }
 
-// TestKitStreams checks the committed streams (testdata/kit) against the
+// TestEmbeddedStreams checks the committed streams (testdata/streams) against the
 // page hashes recorded when each was confirmed by the witnesses; the tab
 // separated list names, per stream, the witnesses that agreed.
-func TestKitStreams(t *testing.T) {
-	list, err := os.ReadFile(filepath.Join("testdata", "kit", "expected.tsv"))
+func TestEmbeddedStreams(t *testing.T) {
+	list, err := os.ReadFile(filepath.Join("testdata", "streams", "expected.tsv"))
 	if err != nil {
 		t.Skip("no committed streams")
 	}
 	lines := strings.Split(strings.TrimSpace(string(list)), "\n")
 	for _, ln := range lines {
 		f := strings.Split(ln, "\t")
-		base := filepath.Join("testdata", "kit", f[0])
+		base := filepath.Join("testdata", "streams", f[0])
 		data, err := os.ReadFile(base + ".jb2e")
 		if err != nil {
 			t.Errorf("%s: %v", f[0], err)

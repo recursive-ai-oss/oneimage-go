@@ -11,7 +11,7 @@ FILE-pN.gs.pbm (Ghostscript).
 """
 import os, re, shutil, struct, subprocess, sys, tempfile
 sys.path.insert(0, os.path.dirname(__file__))
-from extract_kit import read_pbm
+from extract_reference import read_pbm
 
 
 def parse_segments(b, header=True):

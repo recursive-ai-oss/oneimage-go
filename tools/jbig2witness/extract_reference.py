@@ -3,7 +3,7 @@
 expected bits, with two independent decoders (poppler's pdfimages and
 Ghostscript).
 
-usage: extract_kit.py KIT_CASES_DIR OUT_DIR
+usage: extract_reference.py CASES_DIR OUT_DIR
 
 For each case directory whose name starts with "jbig2-" it writes
 NAME.jb2e (the image stream), NAME.jb2g (the globals, if any), NAME.size
@@ -46,7 +46,7 @@ def crop_pbm(src, dst, x0, y0, w, h):
     open(dst, "wb").write(b"P4\n%d %d\n" % (w, h) + b"".join(rows))
 
 
-def crop_kit_png(src, dst, x0, y0, w, h):
+def crop_ref_png(src, dst, x0, y0, w, h):
     """The conformance suite's expected raster of the page (needs Pillow): dark pixels are 1."""
     try:
         from PIL import Image
@@ -105,9 +105,9 @@ def main():
                                     "-dGraphicsAlphaBits=1", "-dTextAlphaBits=1", "-sOutputFile=-", "-"],
                                    stdin=fin, stdout=fout, stderr=subprocess.DEVNULL, check=False,
                                    env={k: v for k, v in os.environ.items() if k != "TMPDIR"})
-                kit_png = os.path.join(src, name, "expected-0.png")
-                if os.path.exists(kit_png):
-                    crop_kit_png(kit_png, f"{dst}/{name}.kit.pbm", x0, ph - y0 - h, w, h)
+                ref_png = os.path.join(src, name, "expected-0.png")
+                if os.path.exists(ref_png):
+                    crop_ref_png(ref_png, f"{dst}/{name}.suite.pbm", x0, ph - y0 - h, w, h)
                 if os.path.getsize(t + "/g.pbm") > 0:
                     crop_pbm(t + "/g.pbm", f"{dst}/{name}.gs.pbm", x0, ph - y0 - h, w, h)
 

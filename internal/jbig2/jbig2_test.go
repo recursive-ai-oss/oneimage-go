@@ -32,13 +32,13 @@ func regionBytes(w, h, x, y uint32, op byte) []byte {
 	return append(b, op)
 }
 
-func readKit(t *testing.T, name string) (data, globals []byte) {
+func readStream(t *testing.T, name string) (data, globals []byte) {
 	t.Helper()
-	data, err := os.ReadFile(filepath.Join("testdata", "kit", name+".jb2e"))
+	data, err := os.ReadFile(filepath.Join("testdata", "streams", name+".jb2e"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	globals, _ = os.ReadFile(filepath.Join("testdata", "kit", name+".jb2g"))
+	globals, _ = os.ReadFile(filepath.Join("testdata", "streams", name+".jb2g"))
 	return
 }
 
@@ -47,7 +47,7 @@ func readKit(t *testing.T, name string) (data, globals []byte) {
 func TestFileOrganisations(t *testing.T) {
 	for _, name := range []string{"jbig2-text-region", "jbig2-generic-template-0-typical-prediction",
 		"jbig2-huffman-dictionary-and-text-region", "jbig2-halftone-template-0"} {
-		data, _ := readKit(t, name)
+		data, _ := readStream(t, name)
 		want, err := Decode(data, nil, nil)
 		if err != nil {
 			t.Fatal(name, err)
@@ -123,7 +123,7 @@ func TestLimits(t *testing.T) {
 // A refinement/aggregate symbol may not name more instances than the stream
 // can hold, and decoding must stop at the instance budget.
 func TestInstanceBudget(t *testing.T) {
-	data, globals := readKit(t, "jbig2-text-many-symbols")
+	data, globals := readStream(t, "jbig2-text-many-symbols")
 	lim := Limits{MaxInstances: 3}
 	if _, err := Decode(data, globals, &lim); !errors.Is(err, ErrLimit) {
 		t.Fatalf("want ErrLimit, got %v", err)
@@ -133,7 +133,7 @@ func TestInstanceBudget(t *testing.T) {
 // A truncated stream is an error or a shorter page, never a panic; cutting
 // inside a segment is always an error.
 func TestTruncated(t *testing.T) {
-	data, globals := readKit(t, "jbig2-huffman-dictionary-and-text-region")
+	data, globals := readStream(t, "jbig2-huffman-dictionary-and-text-region")
 	lim := DefaultLimits()
 	bounds := map[int]bool{0: true}
 	for pos := 0; pos < len(data); {
@@ -153,7 +153,7 @@ func TestTruncated(t *testing.T) {
 }
 
 func TestPageSize(t *testing.T) {
-	data, globals := readKit(t, "jbig2-generic-region")
+	data, globals := readStream(t, "jbig2-generic-region")
 	w, h, err := PageSize(data, globals, nil)
 	if err != nil || w != 24 || h != 16 {
 		t.Fatalf("PageSize = %d, %d, %v", w, h, err)
@@ -161,7 +161,7 @@ func TestPageSize(t *testing.T) {
 }
 
 func FuzzDecode(f *testing.F) {
-	files, _ := filepath.Glob(filepath.Join("testdata", "kit", "*.jb2e"))
+	files, _ := filepath.Glob(filepath.Join("testdata", "streams", "*.jb2e"))
 	for i, name := range files {
 		if i%4 != 0 {
 			continue
@@ -186,7 +186,7 @@ func FuzzDecode(f *testing.F) {
 // T.88 7.4.6.2: bits 5 to 7 of the generic region flags are reserved; a region
 // that sets one is refused as unsupported, as is bit 4, the extended template.
 func TestGenericReservedFlagBits(t *testing.T) {
-	data, globals := readKit(t, "jbig2-generic-region")
+	data, globals := readStream(t, "jbig2-generic-region")
 	if _, err := Decode(data, globals, nil); err != nil {
 		t.Fatal(err)
 	}

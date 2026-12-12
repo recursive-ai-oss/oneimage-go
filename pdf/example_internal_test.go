@@ -53,7 +53,7 @@ func ExampleWithJPX() {
 
 // WithJBIG2(false) leaves JBIG2 images out; see [WithJPX].
 func ExampleWithJBIG2() {
-	jb2, err := os.ReadFile("../internal/jbig2/testdata/kit/jbig2-generic-9x3.jb2e")
+	jb2, err := os.ReadFile("../internal/jbig2/testdata/streams/jbig2-generic-9x3.jb2e")
 	if err != nil {
 		fmt.Println(err)
 		return

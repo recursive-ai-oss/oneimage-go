@@ -119,9 +119,9 @@ func TestRoundTripSampleDocument(t *testing.T) {
 	}
 }
 
-// TestRoundTripKitFiles reads, writes and reads every PSD under the directory
+// TestRoundTripCorpusFiles reads, writes and reads every PSD under the directory
 // named by ONEIMAGE_PSD_CORPUS; the second write must repeat the first.
-func TestRoundTripKitFiles(t *testing.T) {
+func TestRoundTripCorpusFiles(t *testing.T) {
 	dir := os.Getenv("ONEIMAGE_PSD_CORPUS")
 	if dir == "" {
 		t.Skip("ONEIMAGE_PSD_CORPUS is not set")
