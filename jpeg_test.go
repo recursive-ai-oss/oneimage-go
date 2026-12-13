@@ -296,6 +296,52 @@ func TestJPEGOrient(t *testing.T) {
 	}
 }
 
+// Turning a decoded picture upright must give the pixels of decoding it as
+// stored and then permuting them: orientation touches no sample value, for
+// every orientation, subsampling and coding process.
+func TestJPEGAutoOrientEqualsDecodeThenOrient(t *testing.T) {
+	for _, sub := range []oneimage.JPEGSubsampling{oneimage.JPEGSubsampling(0), oneimage.JPEGSubsampling(1)} {
+		for _, prog := range []bool{false, true} {
+			for o := 1; o <= 8; o++ {
+				exif := []byte("II*\x00\x08\x00\x00\x00\x01\x00\x12\x01\x03\x00\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00")
+				exif[18] = byte(o)
+				img := oneimage.NewImage(jpegTestImage(37, 21))
+				img.Metadata = oneimage.Metadata{Exif: exif}
+				var buf bytes.Buffer
+				if err := oneimage.EncodeJPEG(&buf, img, &oneimage.JPEGOptions{Subsampling: sub, Progressive: prog}); err != nil {
+					t.Fatal(err)
+				}
+				stored, err := oneimage.DecodeBytes(buf.Bytes(), oneimage.WithAutoOrient(false))
+				if err != nil {
+					t.Fatal(err)
+				}
+				if got := stored.Metadata.EffectiveOrientation(); got != o {
+					t.Fatalf("stored orientation %d, want %d", got, o)
+				}
+				sp, err := stored.Frames[0].Pixmap()
+				if err != nil {
+					t.Fatal(err)
+				}
+				want, err := oneimage.Orient(sp, o)
+				if err != nil {
+					t.Fatal(err)
+				}
+				up, err := oneimage.DecodeBytes(buf.Bytes(), oneimage.WithAutoOrient(true))
+				if err != nil {
+					t.Fatal(err)
+				}
+				gp, err := up.Frames[0].Pixmap()
+				if err != nil {
+					t.Fatal(err)
+				}
+				if gp.Rect != want.Rect || !bytes.Equal(gp.Pix8, want.Pix8) {
+					t.Errorf("sub %v progressive %v orientation %d: upright decode differs from decode then orient", sub, prog, o)
+				}
+			}
+		}
+	}
+}
+
 func TestJPEGHostile(t *testing.T) {
 	good, err := oneimage.EncodeBytes(jpegTestImage(40, 30), "jpeg", &oneimage.JPEGOptions{Progressive: true, RestartInterval: 2})
 	if err != nil {
