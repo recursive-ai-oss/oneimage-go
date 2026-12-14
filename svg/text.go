@@ -692,6 +692,7 @@ func (r *renderer) layoutText(n *node, st *style, vp [2]float64) (*textLayout, e
 	}
 	chunks = append(chunks, [2]int{startI, len(chars)})
 	lay := &textLayout{}
+	r.lineAbove, r.lineBelow = r.textLineExtent(chars)
 	curX, curY := 0.0, 0.0
 	var pathCache = map[*node]*pathSampler{}
 	for _, ck := range chunks {
@@ -1002,6 +1003,75 @@ func (r *renderer) shapeChunk(cs []tchar) ([]placed, error) {
 // baselineShift is how far the glyph baseline moves up (positive) for the
 // baseline-shift, dominant-baseline and alignment-baseline properties.
 func (r *renderer) baselineShift(c *tchar, f *text.Font) float64 {
+	shift := r.plainShift(c, f)
+	if k := alignedKeyword(c); k != "" && f != nil {
+		// CSS Inline 3, baseline-shift: top, center and bottom align the
+		// inline box with the line box. The text element is one line.
+		m := f.Metrics()
+		u := float64(max(m.UnitsPerEm, 1))
+		size := c.st.fontSize
+		asc, desc := float64(m.Ascender)/u*size, -float64(m.Descender)/u*size
+		switch k {
+		case "top":
+			return r.lineAbove - asc
+		case "bottom":
+			return desc - r.lineBelow
+		default:
+			return (r.lineAbove-r.lineBelow)/2 - (asc-desc)/2
+		}
+	}
+	return shift
+}
+
+// alignedKeyword is the top, center or bottom baseline-shift keyword in
+// force for a character, or "" when it has none.
+func alignedKeyword(c *tchar) string {
+	for e := c.el; e != nil && e.name != "text"; e = e.parent {
+		if v, ok := e.get("baseline-shift"); ok {
+			switch k := keyword(v); k {
+			case "top", "center", "bottom":
+				return k
+			}
+		}
+	}
+	return ""
+}
+
+// textLineExtent is how far the text element's line box reaches above and
+// below the baseline: the union of every inline box at its own size, shifted
+// as its baseline-shift says. Boxes aligned to the line itself count
+// unshifted, so a tall one defines the line.
+func (r *renderer) textLineExtent(chars []tchar) (above, below float64) {
+	any := false
+	for i := range chars {
+		if alignedKeyword(&chars[i]) != "" {
+			any = true
+			break
+		}
+	}
+	if !any {
+		return 0, 0
+	}
+	for i := range chars {
+		c := &chars[i]
+		fl := r.faceList(&c.st.textProps, math.Max(c.st.fontSize, 0.001))
+		if len(fl) == 0 {
+			continue
+		}
+		m := fl[0].Metrics()
+		u := float64(max(m.UnitsPerEm, 1))
+		s := 0.0
+		if alignedKeyword(c) == "" {
+			s = r.plainShift(c, fl[0])
+		}
+		above = math.Max(above, float64(m.Ascender)/u*c.st.fontSize+s)
+		below = math.Max(below, -float64(m.Descender)/u*c.st.fontSize-s)
+	}
+	return above, below
+}
+
+// plainShift is the baseline shift without the line-aligned keywords.
+func (r *renderer) plainShift(c *tchar, f *text.Font) float64 {
 	size := c.st.fontSize
 	shift := 0.0
 	if c.el != nil {

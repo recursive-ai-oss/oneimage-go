@@ -24,6 +24,9 @@ func (a rect) union(b rect) rect {
 // renderer is the state of one render: the budgets and the chain of
 // references being followed.
 type renderer struct {
+	// lineAbove and lineBelow are the line box of the text being laid out,
+	// measured from its baseline, for baseline-shift keywords that align to it.
+	lineAbove, lineBelow float64
 	// ctx is the render call's context; nil when nothing can cancel it.
 	// pictureBlur is set for a filter applied to a picture from elsewhere.
 	pictureBlur bool
