@@ -24,6 +24,20 @@ func BlendPixel8(d []uint8, cs *[4]float32, as, c float32) {
 		d[0], d[1], d[2], d[3] = Byte8(cs[0]), Byte8(cs[1]), Byte8(cs[2]), Byte8(a)
 		return
 	}
+	if c >= 1 && d[3] == 255 && as > 0 {
+		// A translucent colour fully covering an opaque pixel composites as
+		// 8-bit premultiplied source-over (Compositing and Blending 1,
+		// section 5.1): the source and the attenuated backdrop are each
+		// rounded to a byte, so a stack of translucent layers lands on the
+		// same bytes as an engine that stores them that way.
+		pa := Byte8(as)
+		inv := 255 - uint32(pa)
+		for k := 0; k < 3; k++ {
+			ps := uint32(Byte8(cs[k] * as))
+			d[k] = uint8(min(ps+(uint32(d[k])*inv+127)/255, 255))
+		}
+		return
+	}
 	ab := float32(d[3]) * (1.0 / 255)
 	ao := as + ab*(1-as)
 	a := ab + c*(ao-ab)

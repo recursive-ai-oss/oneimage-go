@@ -23,6 +23,13 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- **Drawing: translucent fills over opaque 8-bit pixels round per layer.** A translucent colour that fully covers an
+  opaque NRGBA8 pixel composites as 8-bit premultiplied source-over (source and attenuated backdrop each rounded to a
+  byte), so stacked translucent layers, such as overlapping box shadows, land on the bytes browsers paint. Edge pixels
+  and other formats are unchanged.
+- **SVG: `baseline-shift: top`, `center` and `bottom`** align a `tspan`'s box with the text element's line box (CSS
+  Inline 3), instead of being ignored. No new exported identifiers.
+
 - **Drawing: `Pixmap.FillPath` allocates nothing in steady state** for small shapes: the options, the job, the
   flattened outline and the rasteriser are kept between calls (1,000 small fills: 143,016 B and 704 allocations
   became 0). A fill that uses the pixel-centre test no longer allocates its crossing buffer either.
