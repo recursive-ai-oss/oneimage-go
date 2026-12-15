@@ -1,5 +1,7 @@
 # oneimage-go
 
+[Website](https://recursiveai.org/oneimage/) · [Docs](https://recursiveai.org/oneimage/go/docs/) · [Cookbook](https://recursiveai.org/oneimage/go/cookbook/)
+
 **A pure-Go image library: decode and encode PNG, JPEG, GIF, WebP, BMP, ICO and TIFF, manage colour with ICC profiles, resize, draw and composite, and render SVG, rich text, Photoshop files, Windows metafiles and PDF pages to pixels, with no cgo and nothing outside the standard library and our own pure-Go modules.**
 
 The standard library decodes a few formats, `golang.org/x/image` adds some more, and rendering SVG or PDF means another dependency each, often one that wraps C. oneimage-go puts every codec and the compression under it in one pure-Go module. On the measured tasks it takes about half the standard library's time to decode PNG, JPEG and GIF, about a quarter to encode PNG and a fifth to encode JPEG, makes a thumbnail from a 24 MP JPEG in a third of the time of `disintegration/imaging`, and renders an SVG scene in about an eighth of the time of oksvg ([every row and the method](docs/performance.md)). Files are treated as hostile: limits are checked before anything is allocated, and the same bytes and options give the same pixels on every machine.
