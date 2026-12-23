@@ -35,7 +35,7 @@ jobs:
       fail-fast: false
       matrix:
         go: ['1.24', '1.25', '1.26']
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 40
     steps:
@@ -54,4 +54,50 @@ jobs:
       - name: vet
         run: go vet ./...
       - name: test
+        run: go test -race -count=1 -timeout 22m ./...
+
+  # One macOS job runs the Go releases one after another, each in its own steps: few macOS jobs run at once.
+  test-macos:
+    name: go 1.24 to 1.26 (macos-latest)
+    runs-on: macos-latest
+    timeout-minutes: 90
+    steps:
+      - name: keep line endings as committed
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: set up Go 1.24
+        if: ${{ !cancelled() }}
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version: '1.24'
+          check-latest: true
+      - name: vet (Go 1.24)
+        if: ${{ !cancelled() }}
+        run: go vet ./...
+      - name: test (Go 1.24)
+        if: ${{ !cancelled() }}
+        run: go test -race -count=1 -timeout 22m ./...
+      - name: set up Go 1.25
+        if: ${{ !cancelled() }}
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version: '1.25'
+          check-latest: true
+      - name: vet (Go 1.25)
+        if: ${{ !cancelled() }}
+        run: go vet ./...
+      - name: test (Go 1.25)
+        if: ${{ !cancelled() }}
+        run: go test -race -count=1 -timeout 22m ./...
+      - name: set up Go 1.26
+        if: ${{ !cancelled() }}
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version: '1.26'
+          check-latest: true
+      - name: vet (Go 1.26)
+        if: ${{ !cancelled() }}
+        run: go vet ./...
+      - name: test (Go 1.26)
+        if: ${{ !cancelled() }}
         run: go test -race -count=1 -timeout 22m ./...
