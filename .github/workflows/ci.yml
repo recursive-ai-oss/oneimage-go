@@ -1,30 +1,77 @@
 name: ci
 
-# Run by hand while the repository is private. The full tests (Go 1.24 to 1.26 on Linux, Windows and macOS)
-# run on our own test machines and post their results to each commit as `matrix/*` statuses.
+# Every supported Go release on Linux, Windows and macOS: for main, ci-check/** and release/** branches, pull
+# requests to main, manual runs and once a week. A push to any other branch runs one quick Linux job.
 on:
+  push:
+    branches: ['**']
+    paths-ignore: ['README.md', 'docs/**']
+  pull_request:
+    branches: [main]
+    paths-ignore: ['README.md', 'docs/**']
   workflow_dispatch:
+  schedule:
+    - cron: '23 2 * * 4'
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  # A newer push replaces a running one, except on main, where every commit keeps its own run.
+  group: ci-${{ github.ref }}-${{ github.ref == 'refs/heads/main' && github.sha || 'latest' }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  GOTOOLCHAIN: local
 
 jobs:
-  test:
-    name: test (linux)
+  quick:
+    name: quick (linux)
+    if: ${{ !(github.event_name != 'push' || github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/ci-check/') || startsWith(github.ref, 'refs/heads/release/')) }}
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version: stable
       - name: gofmt
-        run: test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }
+        run: |
+          out=$(gofmt -l .)
+          if [ -n "$out" ]; then echo "gofmt differs:"; echo "$out"; exit 1; fi
       - name: vet
         run: go vet ./...
       - name: test
-        run: go test -race -count=1 ./...
+        run: go test -race -count=1 -timeout 22m ./...
+
+  test:
+    name: go ${{ matrix.go }} (${{ matrix.os }})
+    if: ${{ github.event_name != 'push' || github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/ci-check/') || startsWith(github.ref, 'refs/heads/release/') }}
+    strategy:
+      fail-fast: false
+      matrix:
+        go: ['1.24', '1.25', '1.26']
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    steps:
+      - name: keep line endings as committed
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version: ${{ matrix.go }}
+          check-latest: true
+      - name: gofmt
+        if: ${{ runner.os == 'Linux' }}
+        run: |
+          out=$(gofmt -l .)
+          if [ -n "$out" ]; then echo "gofmt differs:"; echo "$out"; exit 1; fi
+      - name: vet
+        run: go vet ./...
+      - name: test
+        run: go test -race -count=1 -timeout 22m ./...
