@@ -285,11 +285,13 @@ type sharedBudget struct {
 	imageBytes atomic.Int64
 	segments   atomic.Int64
 	textChars  atomic.Int64
+	// tiles is shared by all the bands of a render.
+	tiles *tileCache
 }
 
 // newBudget returns a budget that already holds the given path segments.
 func newBudget(segments int64) *sharedBudget {
-	b := &sharedBudget{}
+	b := &sharedBudget{tiles: new(tileCache)}
 	b.segments.Store(segments)
 	return b
 }

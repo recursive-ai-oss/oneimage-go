@@ -551,23 +551,11 @@ func firstAttr(chain []*node, name string) (string, *node, bool) {
 
 func isGradient(n *node) bool { return n.name == "linearGradient" || n.name == "radialGradient" }
 
-func (r *renderer) gradientPainter(g *node, opacity float64, c *rctx, bb rect) (painter, bool, error) {
-	chain := r.hrefChain(g, isGradient)
-	// Stops come from the first gradient in the chain that has any.
-	var stopsSrc *node
-	for _, n := range chain {
-		for _, k := range n.kids {
-			if !k.isText() && k.ns == nsSVG && k.name == "stop" {
-				stopsSrc = n
-				break
-			}
-		}
-		if stopsSrc != nil {
-			break
-		}
-	}
-	if stopsSrc == nil {
-		return nil, false, nil
+// stopsOf reads the colour stops of a gradient element, once a render: every
+// shape the gradient paints asks for them again.
+func (r *renderer) stopsOf(stopsSrc *node) []stopT {
+	if stops, ok := r.stops[stopsSrc]; ok {
+		return stops
 	}
 	var stops []stopT
 	prev := 0.0
@@ -610,6 +598,32 @@ func (r *renderer) gradientPainter(g *node, opacity float64, c *rctx, bb rect) (
 		}
 		stops = append(stops, stopT{off, col})
 	}
+	if r.stops == nil {
+		r.stops = map[*node][]stopT{}
+	}
+	r.stops[stopsSrc] = stops
+	return stops
+}
+
+func (r *renderer) gradientPainter(g *node, opacity float64, c *rctx, bb rect) (painter, bool, error) {
+	chain := r.hrefChain(g, isGradient)
+	// Stops come from the first gradient in the chain that has any.
+	var stopsSrc *node
+	for _, n := range chain {
+		for _, k := range n.kids {
+			if !k.isText() && k.ns == nsSVG && k.name == "stop" {
+				stopsSrc = n
+				break
+			}
+		}
+		if stopsSrc != nil {
+			break
+		}
+	}
+	if stopsSrc == nil {
+		return nil, false, nil
+	}
+	stops := r.stopsOf(stopsSrc)
 	if len(stops) == 0 {
 		return nil, false, nil
 	}
@@ -879,7 +893,6 @@ func (r *renderer) patternPainter(pn *node, opacity float64, c *rctx, bb rect) (
 	r.patDepth++
 	r.inUse++
 	defer func() { r.layerDepth--; r.patDepth--; r.inUse-- }()
-	tile := newLayer(image.Rect(0, 0, itw, ith))
 	// The content keeps the scale the tile is seen at; the tile repeats with
 	// its pixel size as the period, so it is not stretched to the exact period
 	// (the reference renderings round the period up to whole pixels).
@@ -897,10 +910,24 @@ func (r *renderer) patternPainter(pn *node, opacity float64, c *rctx, bb rect) (
 	} else if contentOBB {
 		cm = cm.mul(scaleM(bb.w(), bb.h()))
 	}
-	st := r.styleOf(content)
-	tc := &rctx{ctm: cm, st: st, vp: vp, dst: tile}
-	if err := r.drawChildren(content, tc); err != nil {
-		return nil, false, err
+	// Inside another reference what is drawn can depend on the chain, so only
+	// a tile asked for directly is kept.
+	direct := len(r.refStack) == 1 && r.refBase == 0
+	key := tileKey{content, itw, ith, cm, vp}
+	var tile *layer
+	if direct {
+		tile = r.budget.tiles.get(key)
+	}
+	if tile == nil {
+		tile = newLayer(image.Rect(0, 0, itw, ith))
+		st := r.styleOf(content)
+		tc := &rctx{ctm: cm, st: st, vp: vp, dst: tile}
+		if err := r.drawChildren(content, tc); err != nil {
+			return nil, false, err
+		}
+		if direct {
+			r.budget.tiles.put(key, tile, r.lim.MaxPatternTilePixels)
+		}
 	}
 	return &patternPainter{tile: tile, inv: inv, w: float64(itw), h: float64(ith), cx: tw / w, cy: th / h, tw: itw, th: ith, opacity: float32(opacity),
 		nearest: math.Abs(P[1]) < 1e-9 && math.Abs(P[2]) < 1e-9}, true, nil

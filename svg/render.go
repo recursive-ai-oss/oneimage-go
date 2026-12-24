@@ -50,10 +50,12 @@ type renderer struct {
 	// parsed while drawing. It starts from the document's own parse totals and
 	// belongs to this render alone, so rendering twice, or at the same time,
 	// gives the same result.
-	budget      *sharedBudget
-	inUse       int
-	cycCache    map[*node]bool
-	patDepth    int
+	budget   *sharedBudget
+	inUse    int
+	cycCache map[*node]bool
+	patDepth int
+	// stops are the colour stops of the gradients already read.
+	stops       map[*node][]stopT
 	layerPool   [][]float32     // zeroed buffers of finished layers
 	filterOwner *node           // the element whose filter is running
 	canvas      image.Rectangle // the whole render, for work that must not depend on the band
@@ -221,6 +223,7 @@ func (d *Document) renderRegion(ctx context.Context, width, height int, region i
 	budgets[0] = rb
 	for i := 1; i < nb; i++ {
 		budgets[i] = newBudget(d.cfg.budget.segments.Load())
+		budgets[i].tiles = rb.tiles
 	}
 	errs := make([]error, nb)
 	one := func(i int) {
@@ -240,9 +243,16 @@ func (d *Document) renderRegion(ctx context.Context, width, height int, region i
 		l.toStraight8(out.Pix8[off:], out.Stride, band)
 		putBandLayer(l)
 	}
-	par.Rows(oneimage.Parallelism(), nb, int64(region.Dx())*int64(region.Dy())*16, func(lo, hi int) {
+	// With patterns the first band is drawn alone: the bands beside each other
+	// after it find its tiles made, instead of each holding its own.
+	first := 0
+	if nb > 1 && d.hasPattern() {
+		one(0)
+		first = 1
+	}
+	par.Rows(oneimage.Parallelism(), nb-first, int64(region.Dx())*int64(region.Dy())*16, func(lo, hi int) {
 		for i := lo; i < hi; i++ {
-			one(i)
+			one(first + i)
 		}
 	})
 	for _, err := range errs {
@@ -251,6 +261,15 @@ func (d *Document) renderRegion(ctx context.Context, width, height int, region i
 		}
 	}
 	return out, rb, nil
+}
+
+func (d *Document) hasPattern() bool {
+	for _, n := range d.ids {
+		if n.name == "pattern" {
+			return true
+		}
+	}
+	return false
 }
 
 func (d *Document) renderBand(ctx context.Context, width, height int, band image.Rectangle, b *sharedBudget) (*layer, error) {
@@ -899,7 +918,19 @@ func (r *renderer) withClipPath(c *rctx, p geom.Path, m mat, draw func(*rctx) er
 	}
 	r.layerDepth++
 	defer func() { r.layerDepth-- }()
-	l := r.getLayer(c.dst.r)
+	// Nothing outside the path is kept, so the layer need not be larger.
+	box := rect{math.Inf(1), math.Inf(1), math.Inf(-1), math.Inf(-1)}
+	if outline, err := p.Transform(geom.Matrix(m)).Flatten(flatTol, nil); err == nil {
+		for i := 0; i+1 < len(outline.Pts); i += 2 {
+			box = box.union(rect{outline.Pts[i], outline.Pts[i+1], outline.Pts[i], outline.Pts[i+1]})
+		}
+	}
+	lr := c.dst.r
+	if box.x0 <= box.x1 && box.y0 <= box.y1 {
+		at := func(v float64) int { return int(min(max(v, -1<<30), 1<<30)) }
+		lr = lr.Intersect(image.Rect(at(math.Floor(box.x0))-1, at(math.Floor(box.y0))-1, at(math.Ceil(box.x1))+1, at(math.Ceil(box.y1))+1))
+	}
+	l := r.getLayer(lr)
 	defer r.putLayer(l)
 	cc := *c
 	cc.dst = l

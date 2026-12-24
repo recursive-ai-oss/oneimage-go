@@ -7,6 +7,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Security
 
+- SVG: many shapes painted by one gradient or pattern, and many nested viewports or markers, no longer take seconds
+  and gigabytes: stops and pattern tiles are made once a render, and a viewport clip is as large as the viewport.
 - **A small animation, multi-page TIFF or icon can no longer take gigabytes.** All frames, pages or entries of one
   file are added up before they are decoded: past 1 GiB they must also stay within `MaxExpansionRatio` times the
   file size. Entries of an icon that share their data now count against `MaxTotalPixels` too. Decoding an
