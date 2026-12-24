@@ -143,6 +143,7 @@ func (r *renderer) fillFlat(dst *layer, fl *geom.Flat, rule raster.Rule, aa bool
 	if rz.Empty() {
 		return nil
 	}
+	painted := int64(workShape + workPoint*len(fl.Pts)/2)
 	nw := rz.X1 - rz.X0
 	// The coverage and accumulation buffers are reused between shapes.
 	sc := svgRasterPool.Get().(*svgRasterScratch)
@@ -165,6 +166,7 @@ func (r *renderer) fillFlat(dst *layer, fl *geom.Flat, rule raster.Rule, aa bool
 		gy := y + dst.r.Min.Y
 		gx := rz.X0 + i0 + dst.r.Min.X
 		d := dst.span(gy, gx, gx+(i1-i0))
+		painted += int64(i1 - i0)
 		if solid {
 			c := sp.c
 			for i := i0; i < i1; i++ {
@@ -236,6 +238,11 @@ func (r *renderer) fillFlat(dst *layer, fl *geom.Flat, rule raster.Rule, aa bool
 				run(row, y, i0, i1)
 			}
 		}
+		// Counted band by band, so that a shape stops as soon as the sum is passed.
+		if err := r.charge(painted); err != nil {
+			return err
+		}
+		painted = 0
 	}
 	return nil
 }
@@ -290,16 +297,21 @@ func compositeLayer(dst, src *layer, opacity float32, mode uint8) {
 	compositeLayerComp(dst, src, opacity, mode, blend.CompSrcOver)
 }
 
+// compositeArea is the part of dst that compositing src onto it visits.
+func compositeArea(dst, src *layer, comp uint8) image.Rectangle {
+	a := dst.r.Intersect(src.r)
+	if src.pooled && (comp == blend.CompSrcOver || comp == blend.CompDestOver || comp == blend.CompDest || comp == blend.CompSrcAtop || comp == blend.CompPlus) {
+		// Nothing outside the dirty bound was drawn, so nothing there changes dst.
+		a = a.Intersect(src.dirty)
+	}
+	return a
+}
+
 // compositeLayerComp is compositeLayer with a Porter-Duff operator (the
 // plus-lighter blend of Compositing 2 is the plus operator).
 func compositeLayerComp(dst, src *layer, opacity float32, mode, comp uint8) {
-	x0, x1 := max(dst.r.Min.X, src.r.Min.X), min(dst.r.Max.X, src.r.Max.X)
-	y0, y1 := max(dst.r.Min.Y, src.r.Min.Y), min(dst.r.Max.Y, src.r.Max.Y)
-	if src.pooled && (comp == blend.CompSrcOver || comp == blend.CompDestOver || comp == blend.CompDest || comp == blend.CompSrcAtop || comp == blend.CompPlus) {
-		// Nothing outside the dirty bound was drawn, so nothing there changes dst.
-		x0, x1 = max(x0, src.dirty.Min.X), min(x1, src.dirty.Max.X)
-		y0, y1 = max(y0, src.dirty.Min.Y), min(y1, src.dirty.Max.Y)
-	}
+	a := compositeArea(dst, src, comp)
+	x0, x1, y0, y1 := a.Min.X, a.Max.X, a.Min.Y, a.Max.Y
 	if x0 >= x1 || y0 >= y1 {
 		return
 	}

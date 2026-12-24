@@ -112,6 +112,20 @@ func (cs *codestream) newTileDecoderIf(idx int, ti *tileInfo, reduce int, strict
 		td.comps = append(td.comps, tc)
 	}
 	cs.structLeft -= int64(counter)
+	// A resolution without a precinct holds nothing but still takes setting
+	// up, and a few bytes can declare thousands of them in every tile.
+	empty := int64(0)
+	for _, tc := range td.comps {
+		for _, res := range tc.res {
+			if res.pw*res.ph == 0 {
+				empty++
+			}
+		}
+	}
+	if empty > cs.structLeft {
+		return nil, limitErr("too many empty resolutions in the tiles")
+	}
+	cs.structLeft -= empty
 	return td, nil
 }
 

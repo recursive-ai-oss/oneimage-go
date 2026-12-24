@@ -111,11 +111,14 @@ type codestream struct {
 	// Limits.MaxPassWork.
 	workLeft atomic.Int64
 	// walkLeft is what the packet progression and the packet headers of all
-	// tiles may still spend, and structLeft the precincts and code-blocks
+	// tiles may still spend, and structLeft the precincts, code-blocks and empty
+	// resolutions
 	// all tiles may still lay out. Both grow with the codestream's length, so
 	// a short stream cannot ask for work that only a long one could feed.
 	walkLeft, structLeft int64
 	budgeted             bool
+	// steps counts the turns of the progression loops, for tests.
+	steps int64
 }
 
 // Work allowances beyond the per-byte rates: what any stream may spend.

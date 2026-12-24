@@ -107,7 +107,7 @@ func StrokeFlat(path geom.Path, st geom.Style, m geom.Matrix, tol float64, w, h,
 	// Contours that reach beyond the canvas are cut to it first, so the merge
 	// never works on edges far outside the picture.
 	ofl = ofl.ClipTo(cull[0], cull[1], cull[2], cull[3])
-	if res, err := Resolve(&ofl, workers); err == nil {
+	if res, err := ResolveStroke(&ofl, workers); err == nil {
 		ofl = res
 	}
 	return ofl, nil

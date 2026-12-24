@@ -3,6 +3,7 @@ package oneimage
 import (
 	"fmt"
 	"image"
+	"math/bits"
 	"sync"
 )
 
@@ -93,6 +94,7 @@ func (d *jpegDec) setup() error {
 		}
 		if d.prog {
 			c.coef = make([]int16, c.pbw*c.pbh*64)
+			c.nz = make([]uint64, c.pbw*c.pbh)
 		}
 		sx0 := max(0, d.region.Min.X/c.hf-1)
 		sx1 := min(c.cw, (d.region.Max.X-1)/c.hf+2)
@@ -232,6 +234,9 @@ func (d *jpegDec) scan(b []byte) error {
 	ri := d.restart
 	rst := 0
 	total := mcuW * mcuH
+	if err := d.countScan(int64(total), int64(blocksPerMCU), single); err != nil {
+		return err
+	}
 	if !d.prog && !d.arith && ri > 0 && d.par > 1 && d.scanRestartParallel(sc, mcuW, mcuH, single) {
 		return nil
 	}
@@ -244,7 +249,15 @@ func (d *jpegDec) scan(b []byte) error {
 			d.def = nil
 		}()
 	}
+	// An end-of-band run (G.1.2.2) covers up to 32767 blocks with a few bits.
+	// The blocks in it that have nothing to refine are passed over together.
+	bands := d.prog && !d.arith && sc.ss > 0
 	for mcu := 0; mcu < total; mcu++ {
+		if bands && sc.eobrun > 0 {
+			if mcu = sc.skipRun(mcu, total, ri, mcuW); mcu == total {
+				break
+			}
+		}
 		if ri > 0 && mcu > 0 && mcu%ri == 0 {
 			if err := d.restartScan(sc, rst&7); err != nil {
 				return err
@@ -293,6 +306,56 @@ func (d *jpegDec) scan(b []byte) error {
 	}
 	d.scans++
 	return nil
+}
+
+// jpegFreeScanBlocks is the number of blocks the scans of any file may go over
+// whatever its size: extreme scripts of scans stay valid for small pictures,
+// where they cost little.
+const jpegFreeScanBlocks = 1 << 22
+
+// countScan adds the blocks a scan is about to go over, total MCUs of
+// blocksPerMCU blocks (one block when the scan has a single component), and
+// refuses the scan when all scans together would pass Limits.MaxJPEGScanPasses.
+func (d *jpegDec) countScan(total, blocksPerMCU int64, single bool) error {
+	if single {
+		blocksPerMCU = 1
+	}
+	var own int64
+	for i := range d.comps {
+		own += int64(d.comps[i].pbw) * int64(d.comps[i].pbh)
+	}
+	d.scanned += total * blocksPerMCU
+	if limit := int64(d.lim.MaxJPEGScanPasses); d.scanned > limit*own && d.scanned > jpegFreeScanBlocks {
+		return &LimitError{Format: jpegName, Limit: "scan passes", Value: (d.scanned + own - 1) / own, Max: limit}
+	}
+	return nil
+}
+
+// skipRun passes over the blocks from mcu on that the end-of-band run covers
+// and that read no bits, stopping at a restart boundary, and returns the first
+// block still to decode.
+func (sc *jpegScan) skipRun(mcu, total, ri, width int) int {
+	end := min(total, mcu+sc.eobrun)
+	if ri > 0 {
+		// The block that starts an interval is left to the caller, which
+		// reads the marker first.
+		if mcu%ri == 0 {
+			return mcu
+		}
+		end = min(end, mcu-mcu%ri+ri)
+	}
+	from := mcu
+	if sc.ah == 0 {
+		mcu = end
+	} else {
+		c := sc.comps[0]
+		band := jpegBand(^uint64(0), sc.ss, sc.se)
+		for mcu < end && c.nz[mcu/width*c.pbw+mcu%width]&band == 0 {
+			mcu++
+		}
+	}
+	sc.eobrun -= mcu - from
+	return mcu
 }
 
 // restartScan consumes the restart marker RSTm and resets the entropy decoder
@@ -463,6 +526,7 @@ func (d *jpegDec) blkACFirstHuff(sc *jpegScan, si int, c *jpegComp, bx, by int) 
 	}
 	r := &sc.bits
 	blk := c.coefBlock(bx, by)
+	nz := &c.nz[by*c.pbw+bx]
 	ac := &d.acHuff[sc.acT[si]]
 	for k := sc.ss; k <= sc.se; k++ {
 		rs, ok := r.decode(ac)
@@ -475,7 +539,7 @@ func (d *jpegDec) blkACFirstHuff(sc *jpegScan, si int, c *jpegComp, bx, by int) 
 			if k > sc.se {
 				return jpegFormatErr("coefficient run leaves the band")
 			}
-			blk[jpegNatural[k]] = int16(jpegExtend(r.bits(s), s) << uint(sc.al))
+			jpegPut(blk, nz, k, int16(jpegExtend(r.bits(s), s)<<uint(sc.al)))
 			continue
 		}
 		if run == 15 {
@@ -495,6 +559,7 @@ func (d *jpegDec) blkACFirstHuff(sc *jpegScan, si int, c *jpegComp, bx, by int) 
 func (d *jpegDec) blkACRefineHuff(sc *jpegScan, si int, c *jpegComp, bx, by int) error {
 	r := &sc.bits
 	blk := c.coefBlock(bx, by)
+	nz := &c.nz[by*c.pbw+bx]
 	ac := &d.acHuff[sc.acT[si]]
 	p1 := int16(1) << uint(sc.al)
 	m1 := int16(-1) << uint(sc.al)
@@ -546,26 +611,44 @@ func (d *jpegDec) blkACRefineHuff(sc *jpegScan, si int, c *jpegComp, bx, by int)
 				if k > sc.se {
 					return jpegFormatErr("coefficient run leaves the band")
 				}
-				blk[jpegNatural[k]] = nv
+				jpegPut(blk, nz, k, nv)
 			}
 		}
 	}
 	if sc.eobrun > 0 {
-		for ; k <= sc.se; k++ {
-			p := &blk[jpegNatural[k]]
-			if *p != 0 {
-				if r.bit() != 0 && *p&p1 == 0 {
-					if *p >= 0 {
-						*p += p1
-					} else {
-						*p += m1
-					}
+		// Only the coefficients already non-zero take a correction bit, so a
+		// block in an end-of-band run costs no more than those.
+		for m := jpegBand(*nz, k, sc.se); m != 0; m &= m - 1 {
+			p := &blk[jpegNatural[bits.TrailingZeros64(m)&63]]
+			if r.bit() != 0 && *p&p1 == 0 {
+				if *p >= 0 {
+					*p += p1
+				} else {
+					*p += m1
 				}
 			}
 		}
 		sc.eobrun--
 	}
 	return nil
+}
+
+// jpegPut stores a coefficient and keeps the block's mask of non-zero ones.
+func jpegPut(blk *[64]int16, nz *uint64, k int, v int16) {
+	blk[jpegNatural[k]] = v
+	if v != 0 {
+		*nz |= 1 << uint(k&63)
+	} else {
+		*nz &^= 1 << uint(k&63)
+	}
+}
+
+// jpegBand keeps the bits of m for positions ss to se.
+func jpegBand(m uint64, ss, se int) uint64 {
+	if ss > se {
+		return 0
+	}
+	return m >> uint(ss) << uint(ss) & (^uint64(0) >> uint(63-se))
 }
 
 // --- Arithmetic block decoders ---------------------------------------------
@@ -637,7 +720,11 @@ func (d *jpegDec) blkDCRefineArith(sc *jpegScan, si int, c *jpegComp, bx, by int
 }
 
 func (d *jpegDec) blkACFirstArith(sc *jpegScan, si int, c *jpegComp, bx, by int) error {
-	_, err := d.arithAC(sc, si, c.coefBlock(bx, by), sc.ss, sc.se, sc.al)
+	blk := c.coefBlock(bx, by)
+	last, err := d.arithAC(sc, si, blk, sc.ss, sc.se, sc.al)
+	for k := sc.ss; k <= last; k++ {
+		jpegPut(blk, &c.nz[by*c.pbw+bx], k, blk[jpegNatural[k]])
+	}
 	return err
 }
 
@@ -649,12 +736,9 @@ func (d *jpegDec) blkACRefineArith(sc *jpegScan, si int, c *jpegComp, bx, by int
 	m1 := int16(-1) << uint(sc.al)
 	// The end of band of the previous stage: nothing past it was coded as
 	// non-zero, so the end-of-band decision is only coded beyond it (G.1.3.3).
-	kex := sc.se
-	for ; kex > 0; kex-- {
-		if blk[jpegNatural[kex]] != 0 {
-			break
-		}
-	}
+	nz := &c.nz[by*c.pbw+bx]
+	// The DC position stands in when no AC coefficient up to se is non-zero.
+	kex := max(0, bits.Len64(jpegBand(*nz, 1, sc.se))-1)
 	for k := sc.ss; k <= sc.se; k++ {
 		base := 3 * (k - 1)
 		if k > kex && ar.decode(&st[base]) != 0 {
@@ -665,21 +749,22 @@ func (d *jpegDec) blkACRefineArith(sc *jpegScan, si int, c *jpegComp, bx, by int
 			if *p != 0 {
 				// A coefficient already non-zero gets one correction bit.
 				if ar.decode(&st[base+2]) != 0 {
+					v := *p + p1
 					if *p < 0 {
-						*p += m1
-					} else {
-						*p += p1
+						v = *p + m1
 					}
+					// Repeated scans can wrap a coefficient round to zero.
+					jpegPut(blk, nz, k, v)
 				}
 				break
 			}
 			if ar.decode(&st[base+1]) != 0 {
 				// A newly non-zero coefficient: sign, then magnitude 1.
+				v := p1
 				if ar.fixed() != 0 {
-					*p = m1
-				} else {
-					*p = p1
+					v = m1
 				}
+				jpegPut(blk, nz, k, v)
 				break
 			}
 			base += 3

@@ -24,6 +24,10 @@ type jpegComp struct {
 	p16     []uint16
 	pstride int
 	coef    []int16 // progressive files: all coefficients of the component
+	// nz marks, for each block of coef, the AC coefficients that are not zero
+	// (bit k is zig-zag position k), so that a refinement scan visits only
+	// those.
+	nz []uint64
 
 	quant     [64]int32
 	haveQuant bool
@@ -85,6 +89,9 @@ func (p *jpegICC) assemble() []byte {
 }
 
 type jpegDec struct {
+	// scanned counts the blocks the scans so far have gone over.
+	scanned int64
+
 	data []byte
 	lim  Limits
 	par  int // goroutine cap of the call

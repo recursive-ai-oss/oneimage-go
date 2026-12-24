@@ -6,7 +6,6 @@ import (
 	"math"
 	"strings"
 
-	"recursiveai.org/go/oneimage"
 	"recursiveai.org/go/oneimage/internal/geom"
 	"recursiveai.org/go/oneimage/internal/raster"
 )
@@ -568,7 +567,7 @@ func (r *renderer) maskPicture(img string, c *rctx) (s maskSampler, iw, ih float
 		}
 		return &bufSampler{buf: toImgBuf(pm)}, nested.w, nested.h, true, true, nil
 	}
-	dec, derr := oneimage.DecodeBytes(payload, oneimage.WithLimits(r.cfg.imgLimits))
+	dec, derr := r.decodePicture(payload)
 	if derr != nil {
 		if errorsIsLimit(derr) {
 			return nil, 0, 0, false, false, derr

@@ -129,6 +129,49 @@ func (icoDecoder) Identify(data []byte, lim Limits) (Info, error) {
 	return out, nil
 }
 
+// icoCheckSizes adds up what the entries decode to, from their headers and
+// before any is decoded: entries may share their data. Every entry counts
+// against MaxTotalPixels, and the first kept against the memory of the frames.
+func icoCheckSizes(data []byte, info *ICOInfo, spans [][2]int, kept int, lim Limits) error {
+	var total, size int64
+	for i, s := range spans {
+		entry := data[s[0] : s[0]+s[1]]
+		var w, h, bytesPerPixel int64
+		if info.Entries[i].PNG {
+			// The header chunk comes first and gives the size and depth. A
+			// shorter or impossible one is left to the PNG decoder to report.
+			if len(entry) <= 24 {
+				continue
+			}
+			w, h = int64(binary.BigEndian.Uint32(entry[16:])), int64(binary.BigEndian.Uint32(entry[20:]))
+			if w > hardMaxDimension || h > hardMaxDimension {
+				continue
+			}
+			bytesPerPixel = 4
+			if entry[24] == 16 {
+				bytesPerPixel = 8
+			}
+		} else {
+			d, err := parseDIB(entry, lim, true)
+			if err != nil {
+				return fmt.Errorf("entry %d: %w", i, err)
+			}
+			w, h, bytesPerPixel = int64(d.w), int64(d.h), 4
+		}
+		total += w * h
+		if total > lim.MaxTotalPixels {
+			return &LimitError{Format: icoName, Limit: "total pixels", Value: total, Max: lim.MaxTotalPixels}
+		}
+		size += w * h * bytesPerPixel
+		if i > 0 && i < kept {
+			if err := lim.checkFramesBytes(icoName, size, len(data)); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
 func (icoDecoder) Decode(data []byte, req *DecodeRequest) (*Image, error) {
 	lim := req.Limits.Resolved()
 	info, spans, err := parseICODir(data, lim)
@@ -136,26 +179,30 @@ func (icoDecoder) Decode(data []byte, req *DecodeRequest) (*Image, error) {
 		return nil, err
 	}
 	img := &Image{Format: icoName, Details: info}
-	var total int64
+	kept := len(spans)
+	if req.FrameLimit > 0 {
+		kept = min(kept, req.FrameLimit)
+	}
+	if err := icoCheckSizes(data, info, spans, kept, lim); err != nil {
+		return nil, err
+	}
+	spans = spans[:kept]
 	for i, s := range spans {
+		if err := req.cancelled(); err != nil {
+			return nil, err
+		}
 		entry := data[s[0] : s[0]+s[1]]
 		var fr image.Image
 		if info.Entries[i].PNG {
-			sub, err := pngDecoder{}.Decode(entry, &DecodeRequest{Limits: lim})
+			sub, err := pngDecoder{}.Decode(entry, &DecodeRequest{Limits: lim, FrameLimit: 1})
 			if err != nil {
 				return nil, fmt.Errorf("entry %d: %w", i, err)
 			}
 			fr = sub.Frames[0].Image
-			b := fr.Bounds()
-			total += int64(b.Dx()) * int64(b.Dy())
 		} else {
 			d, err := parseDIB(entry, lim, true)
 			if err != nil {
 				return nil, fmt.Errorf("entry %d: %w", i, err)
-			}
-			total += int64(d.w) * int64(d.h)
-			if total > lim.MaxTotalPixels {
-				return nil, &LimitError{Format: icoName, Limit: "total pixels", Value: total, Max: lim.MaxTotalPixels}
 			}
 			res, err := decodeDIB(entry, d, -1, lim, true, false)
 			if err != nil {

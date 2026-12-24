@@ -21,9 +21,25 @@ import (
 // and the groups are independent work (every dash of a dashed line is
 // usually a group of its own).
 func Resolve(fl *geom.Flat, workers int) (geom.Flat, error) {
+	return resolveGroups(fl, workers, resolveNonZero)
+}
+
+// ResolveStroke is Resolve for a stroke outline: a group that crosses itself
+// too often fails early (see boolean.ResolveStroke) and the caller fills the
+// outline as it is.
+func ResolveStroke(fl *geom.Flat, workers int) (geom.Flat, error) {
+	return resolveGroups(fl, workers, func(a *geom.Flat) (geom.Flat, error) {
+		res, _, err := boolean.ResolveStroke(a)
+		return res, err
+	})
+}
+
+func resolveNonZero(a *geom.Flat) (geom.Flat, error) { return boolean.Resolve(a, boolean.NonZero) }
+
+func resolveGroups(fl *geom.Flat, workers int, resolve func(*geom.Flat) (geom.Flat, error)) (geom.Flat, error) {
 	n := len(fl.Figs)
 	if n < 8 {
-		return resolveOne(fl)
+		return resolveOne(fl, resolve)
 	}
 	type box struct{ x0, y0, x1, y1 float64 }
 	boxes := make([]box, n)
@@ -82,7 +98,7 @@ func Resolve(fl *geom.Flat, workers int) (geom.Flat, error) {
 		groups[g] = append(groups[g], i)
 	}
 	if len(groups) == 1 {
-		return resolveOne(fl)
+		return resolveOne(fl, resolve)
 	}
 	results := make([]geom.Flat, len(groups))
 	errs := make([]error, len(groups))
@@ -95,7 +111,7 @@ func Resolve(fl *geom.Flat, workers int) (geom.Flat, error) {
 				sub.Pts = append(sub.Pts, fl.Points(f)...)
 				sub.Figs = append(sub.Figs, geom.Fig{Start: start, End: len(sub.Pts) / 2, Closed: f.Closed})
 			}
-			results[g], errs[g] = resolveOne(&sub)
+			results[g], errs[g] = resolveOne(&sub, resolve)
 		}
 	})
 	var out geom.Flat
@@ -114,9 +130,9 @@ func Resolve(fl *geom.Flat, workers int) (geom.Flat, error) {
 
 // resolveOne merges the contours of one group: untouching simple contours
 // need no sweep.
-func resolveOne(fl *geom.Flat) (geom.Flat, error) {
+func resolveOne(fl *geom.Flat, resolve func(*geom.Flat) (geom.Flat, error)) (geom.Flat, error) {
 	if res, ok := boolean.ResolveQuick(fl); ok {
 		return res, nil
 	}
-	return boolean.Resolve(fl, boolean.NonZero)
+	return resolve(fl)
 }

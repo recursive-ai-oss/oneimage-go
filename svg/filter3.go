@@ -9,6 +9,52 @@ import (
 	"recursiveai.org/go/oneimage/internal/raster"
 )
 
+// extremes writes to each of the n pixels of count lines the largest (dilate)
+// or smallest value of each channel within rad pixels along its line, pixels
+// beyond the line being transparent black. It takes the same time whatever the
+// radius (van Herk and Gil and Werman): the line is cut into blocks of the
+// window's length, and a window is the end of one block and the start of the
+// next, both kept as running extremes.
+func extremes(src, dst []float32, n, count, stepIn, stepLine, rad int, dilate bool) {
+	win := 2*rad + 1
+	m := n + 2*rad // the line with rad transparent pixels at both ends
+	line := make([][4]float32, m)
+	head := make([][4]float32, m) // from the start of the block up to here
+	tail := make([][4]float32, m) // from here to the end of the block
+	pick := func(a, b [4]float32) [4]float32 {
+		for c := range a {
+			if dilate && b[c] > a[c] || !dilate && b[c] < a[c] {
+				a[c] = b[c]
+			}
+		}
+		return a
+	}
+	for l := range count {
+		for i := range n {
+			o := l*stepLine + i*stepIn
+			copy(line[rad+i][:], src[o:o+4])
+		}
+		for i := range m {
+			if i%win == 0 {
+				head[i] = line[i]
+			} else {
+				head[i] = pick(head[i-1], line[i])
+			}
+		}
+		for i := m - 1; i >= 0; i-- {
+			if i == m-1 || i%win == win-1 {
+				tail[i] = line[i]
+			} else {
+				tail[i] = pick(tail[i+1], line[i])
+			}
+		}
+		for i := range n {
+			v := pick(tail[i], head[i+win-1])
+			copy(dst[l*stepLine+i*stepIn:], v[:])
+		}
+	}
+}
+
 func (fc *fctx) morphology(in *fimg) *fimg {
 	rx, ry := 0.0, 0.0
 	if l, ok := fc.numbers("radius"); ok || fc.prim.has("radius") {
@@ -35,39 +81,14 @@ func (fc *fctx) morphology(in *fimg) *fimg {
 		irx = 0
 	}
 	irx, iry = min(irx, w), min(iry, h)
-	pass := func(src []float32, dst []float32, n, count, stepIn, stepLine, rad int) {
-		for l := 0; l < count; l++ {
-			for i := 0; i < n; i++ {
-				var m [4]float32
-				first := true
-				for k := i - rad; k <= i+rad; k++ {
-					var px [4]float32
-					if k >= 0 && k < n {
-						o := l*stepLine + k*stepIn
-						copy(px[:], src[o:o+4])
-					}
-					if first {
-						m, first = px, false
-						continue
-					}
-					for c := 0; c < 4; c++ {
-						if dilate && px[c] > m[c] || !dilate && px[c] < m[c] {
-							m[c] = px[c]
-						}
-					}
-				}
-				copy(dst[l*stepLine+i*stepIn:], m[:])
-			}
-		}
-	}
 	tmp := make([]float32, len(in.pix))
 	copy(tmp, in.pix)
 	out := newFimg(in.r, in.linear)
 	if irx > 0 {
-		pass(in.pix, tmp, w, h, 4, 4*w, irx)
+		extremes(in.pix, tmp, w, h, 4, 4*w, irx, dilate)
 	}
 	if iry > 0 {
-		pass(tmp, out.pix, h, w, 4*w, 4, iry)
+		extremes(tmp, out.pix, h, w, 4*w, 4, iry, dilate)
 	} else {
 		copy(out.pix, tmp)
 	}

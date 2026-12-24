@@ -81,7 +81,7 @@ func (pngDecoder) Decode(data []byte, req *DecodeRequest) (*Image, error) {
 	if err != nil {
 		return nil, err
 	}
-	w := &pngWork{f: f, lim: lim, par: workersFor(req.Parallelism), frameLimit: req.FrameLimit}
+	w := &pngWork{f: f, lim: lim, par: workersFor(req.Parallelism), frameLimit: req.FrameLimit, input: len(data), cancelled: req.cancelled}
 	img := &Image{Format: pngName, Metadata: f.meta}
 	pi := f.info
 	img.Details = &pi
@@ -106,6 +106,10 @@ type pngWork struct {
 	// par is the goroutine cap of the call (see DecodeRequest.Parallelism).
 	par int
 	zr  *flate.Reader
+	// input is the size of the file.
+	input int
+	// cancelled reports that the call's context is done.
+	cancelled func() error
 	// frameLimit, when positive, stops an animation after that many frames.
 	frameLimit int
 }
@@ -587,6 +591,13 @@ func (w *pngWork) decodeAnimation(img *Image) error {
 	if err := lim.CheckFrameBytes(pngName, hdr.w, hdr.h, fmtRGBA.BytesPerPixel()); err != nil {
 		return err
 	}
+	kept := len(f.frames)
+	if w.frameLimit > 0 {
+		kept = min(kept, w.frameLimit)
+	}
+	if err := lim.checkFramesBytes(pngName, int64(kept)*int64(hdr.w)*int64(hdr.h)*int64(fmtRGBA.BytesPerPixel()), w.input); err != nil {
+		return err
+	}
 	canvas := NewPixmap(image.Rect(0, 0, hdr.w, hdr.h), fmtRGBA)
 	img.LoopCount = clampPlays(f.numPlay)
 	var saved *Pixmap // canvas region to restore for dispose PREVIOUS
@@ -594,6 +605,9 @@ func (w *pngWork) decodeAnimation(img *Image) error {
 	havePrev := false
 	prevDispose := uint8(0)
 	for i := range f.frames {
+		if err := w.cancelled(); err != nil {
+			return err
+		}
 		fr := &f.frames[i]
 		c := fr.ctl
 		// Dispose the previous frame before drawing this one.

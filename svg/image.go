@@ -233,7 +233,7 @@ func (r *renderer) drawImage(n *node, c *rctx) error {
 			h = nested.h
 		}
 	} else {
-		img, err := oneimage.DecodeBytes(payload, oneimage.WithLimits(r.cfg.imgLimits))
+		img, err := r.decodePicture(payload)
 		if err != nil {
 			if errorsIsLimit(err) {
 				return err

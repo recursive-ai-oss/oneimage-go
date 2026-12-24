@@ -191,6 +191,27 @@ type Limits struct {
 	// MaxPatternTilePixels bounds a pattern tile in device pixels; a larger
 	// tile is drawn coarser, not refused. Default 16 million.
 	MaxPatternTilePixels int
+	// MaxPaintPasses bounds what one render paints in all, as a multiple of
+	// the pixels of the whole picture at the size rendered: what every shape,
+	// text and image fills, what every layer composites, and the buffers of
+	// masks, clips, filters and pattern tiles, with each copy made by use,
+	// markers and patterns counted again. A small document can ask for any
+	// amount of this within the other limits. Every picture may paint 1<<29
+	// pixels, whatever its size, so that small pictures may hold very many
+	// shapes. Default 1,000; dense maps and charts paint about a hundred times
+	// their canvas. A region of a picture has the budget of the whole.
+	MaxPaintPasses int
+	// MaxInstancedContent bounds what references make a render read again: an
+	// element drawn through use, a marker, pattern, mask or clip path, and a
+	// gradient, pattern, filter or text path each time it is referred to,
+	// count 16, and each of their attributes and properties 16 more than its
+	// characters. It stops a long attribute behind thousands of copies.
+	// Default 268,435,456.
+	MaxInstancedContent int
+	// MaxTotalImagePixels bounds the decoded pixels of the raster pictures
+	// embedded in the document that one render draws, added up with each
+	// distinct picture counted once. Default 268,435,456.
+	MaxTotalImagePixels int
 }
 
 // DefaultLimits returns the limits a zero [Limits] stands for.
@@ -202,7 +223,8 @@ func DefaultLimits() Limits {
 		MaxCSSMatchSteps: 100_000_000, MaxTextCharacters: 1_000_000, MaxInstances: 500_000,
 		MaxReferenceDepth: 32, MaxLayerDepth: 32, MaxImageDepth: 3, MaxImageBytes: 16 << 20,
 		MaxTotalImageBytes: 64 << 20, MaxFilterPixels: 64_000_000, MaxFilterDepth: 4,
-		MaxPatternTilePixels: 16_000_000,
+		MaxPatternTilePixels: 16_000_000, MaxPaintPasses: 1000, MaxInstancedContent: 1 << 28,
+		MaxTotalImagePixels: 1 << 28,
 	}
 }
 
@@ -223,7 +245,8 @@ func (l *Limits) fields() []*int {
 		&l.MaxNameLength, &l.MaxNamespaceBindings, &l.MaxRootTagScanBytes, &l.MaxFilterPrimitives,
 		&l.MaxPathSegments, &l.MaxCSSBytes, &l.MaxCSSRules, &l.MaxCSSMatchSteps, &l.MaxTextCharacters,
 		&l.MaxInstances, &l.MaxReferenceDepth, &l.MaxLayerDepth, &l.MaxImageDepth, &l.MaxImageBytes,
-		&l.MaxTotalImageBytes, &l.MaxFilterPixels, &l.MaxFilterDepth, &l.MaxPatternTilePixels}
+		&l.MaxTotalImageBytes, &l.MaxFilterPixels, &l.MaxFilterDepth, &l.MaxPatternTilePixels,
+		&l.MaxPaintPasses, &l.MaxInstancedContent, &l.MaxTotalImagePixels}
 }
 
 // resolved fills zero fields with the defaults and turns negative fields into
@@ -259,6 +282,9 @@ func (l Limits) resolved() Limits {
 	f(&l.MaxFilterPixels, d.MaxFilterPixels)
 	f(&l.MaxFilterDepth, d.MaxFilterDepth)
 	f(&l.MaxPatternTilePixels, d.MaxPatternTilePixels)
+	f(&l.MaxPaintPasses, d.MaxPaintPasses)
+	f(&l.MaxInstancedContent, d.MaxInstancedContent)
+	f(&l.MaxTotalImagePixels, d.MaxTotalImagePixels)
 	return l
 }
 
@@ -284,12 +310,20 @@ type config struct {
 type sharedBudget struct {
 	imageBytes atomic.Int64
 	segments   atomic.Int64
-	textChars  atomic.Int64
+	// read is the content read again for references (see reread).
+	read      atomic.Int64
+	textChars atomic.Int64
+	// painted is shared by all the bands of a render.
+	painted *atomic.Int64
+	// maxPaint is what may be painted in all.
+	maxPaint int64
+	tiles    *tileCache
+	pictures *pictureSet
 }
 
 // newBudget returns a budget that already holds the given path segments.
 func newBudget(segments int64) *sharedBudget {
-	b := &sharedBudget{}
+	b := &sharedBudget{painted: new(atomic.Int64), tiles: new(tileCache), pictures: new(pictureSet)}
 	b.segments.Store(segments)
 	return b
 }

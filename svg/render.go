@@ -50,19 +50,27 @@ type renderer struct {
 	// parsed while drawing. It starts from the document's own parse totals and
 	// belongs to this render alone, so rendering twice, or at the same time,
 	// gives the same result.
-	budget      *sharedBudget
-	inUse       int
-	cycCache    map[*node]bool
-	patDepth    int
-	layerPool   [][]float32     // zeroed buffers of finished layers
-	filterOwner *node           // the element whose filter is running
-	canvas      image.Rectangle // the whole render, for work that must not depend on the band
+	budget   *sharedBudget
+	inUse    int
+	cycCache map[*node]bool
+	patDepth int
+	// pending is painted pixels not yet added to the budget, and stops the
+	// colour stops of the gradients already read.
+	pending     int64
+	stops       map[*node][]stopT
+	styled      map[*node]*style // styleOf results
+	layerPool   [][]float32      // zeroed buffers of finished layers
+	filterOwner *node            // the element whose filter is running
+	canvas      image.Rectangle  // the whole render, for work that must not depend on the band
 	// bboxStroke makes bounding boxes include strokes (the stroke-box).
 	bboxStroke bool
 }
 
 // cancelled reports the render context's error, wrapped, once it is done.
 func (r *renderer) cancelled() error {
+	if max := int64(r.lim.MaxInstancedContent); r.budget.read.Load() > max {
+		return errLimit("instanced content", max+1, max)
+	}
 	if r.ctx == nil {
 		return nil
 	}
@@ -218,9 +226,17 @@ func (d *Document) renderRegion(ctx context.Context, width, height int, region i
 	}
 	nb := (region.Dy() + bandRows - 1) / bandRows
 	budgets := make([]*sharedBudget, nb)
+	// The whole picture sets what may be painted, so that a region of a
+	// picture that renders whole renders too.
+	rb.maxPaint = paintBudget(d.cfg.limits.MaxPaintPasses, width, height)
 	budgets[0] = rb
 	for i := 1; i < nb; i++ {
 		budgets[i] = newBudget(d.cfg.budget.segments.Load())
+		// What is painted adds up over the bands.
+		budgets[i].painted = rb.painted
+		budgets[i].maxPaint = rb.maxPaint
+		budgets[i].tiles = rb.tiles
+		budgets[i].pictures = rb.pictures
 	}
 	errs := make([]error, nb)
 	one := func(i int) {
@@ -240,9 +256,16 @@ func (d *Document) renderRegion(ctx context.Context, width, height int, region i
 		l.toStraight8(out.Pix8[off:], out.Stride, band)
 		putBandLayer(l)
 	}
-	par.Rows(oneimage.Parallelism(), nb, int64(region.Dx())*int64(region.Dy())*16, func(lo, hi int) {
+	// With patterns the first band is drawn alone: the bands beside each other
+	// after it find its tiles made, instead of each holding its own.
+	first := 0
+	if nb > 1 && d.hasPattern() {
+		one(0)
+		first = 1
+	}
+	par.Rows(oneimage.Parallelism(), nb-first, int64(region.Dx())*int64(region.Dy())*16, func(lo, hi int) {
 		for i := lo; i < hi; i++ {
-			one(i)
+			one(first + i)
 		}
 	})
 	for _, err := range errs {
@@ -251,6 +274,15 @@ func (d *Document) renderRegion(ctx context.Context, width, height int, region i
 		}
 	}
 	return out, rb, nil
+}
+
+func (d *Document) hasPattern() bool {
+	for _, n := range d.ids {
+		if n.name == "pattern" {
+			return true
+		}
+	}
+	return false
 }
 
 func (d *Document) renderBand(ctx context.Context, width, height int, band image.Rectangle, b *sharedBudget) (*layer, error) {
@@ -300,7 +332,10 @@ func (d *Document) drawOnto(r *renderer, l *layer, base mat) error {
 			}
 		}
 	}
-	return r.renderRoot(root, &rctx{ctm: m, st: st, vp: vp, dst: l})
+	if err := r.renderRoot(root, &rctx{ctm: m, st: st, vp: vp, dst: l}); err != nil {
+		return err
+	}
+	return r.flushWork()
 }
 
 func (r *renderer) renderRoot(root *node, c *rctx) error {
@@ -352,7 +387,11 @@ func (r *renderer) conditionsPass(n *node) bool {
 
 func (r *renderer) drawChildren(n *node, c *rctx) error {
 	for _, k := range n.kids {
-		if k.isText() || k.ns != nsSVG {
+		if k.isText() {
+			continue
+		}
+		if k.ns != nsSVG {
+			r.rereadUsed(k)
 			continue
 		}
 		if err := r.renderElement(k, c); err != nil {
@@ -372,6 +411,7 @@ func (r *renderer) renderElement(n *node, c *rctx) error {
 	if err := r.cancelled(); err != nil {
 		return err
 	}
+	r.rereadUsed(n)
 	if !isGraphic(n.name) || isDisplayNone(n) || !r.conditionsPass(n) {
 		return nil
 	}
@@ -630,6 +670,7 @@ func (r *renderer) drawContent(n *node, c *rctx) error {
 				continue
 			}
 			if !r.conditionsPass(k) {
+				r.rereadUsed(k)
 				continue
 			}
 			return r.renderElement(k, c)
@@ -772,6 +813,15 @@ func (r *renderer) drawEffects(n *node, c *rctx, draw func(*rctx) error) error {
 	defer func() { r.layerDepth-- }()
 	l := r.getLayer(lrect)
 	defer r.putLayer(l)
+	// Each clip or mask is another buffer of the layer's size; the layer itself
+	// counts what is composited from it, below.
+	for _, on := range [...]bool{clipNode != nil, clipShape != nil, maskNode != nil, maskLayers != nil, fok} {
+		if on {
+			if err := r.chargeArea(l.r); err != nil {
+				return err
+			}
+		}
+	}
 	cc := *fc
 	cc.dst = l
 	if err := draw(&cc); err != nil {
@@ -827,6 +877,9 @@ func (r *renderer) drawEffects(n *node, c *rctx, draw func(*rctx) error) error {
 			return err
 		}
 		l.multiplyMask(m)
+	}
+	if err := r.chargeArea(compositeArea(c.dst, l, comp)); err != nil {
+		return err
 	}
 	compositeLayerComp(c.dst, l, float32(opacity), mode, comp)
 	return nil
@@ -899,7 +952,22 @@ func (r *renderer) withClipPath(c *rctx, p geom.Path, m mat, draw func(*rctx) er
 	}
 	r.layerDepth++
 	defer func() { r.layerDepth-- }()
-	l := r.getLayer(c.dst.r)
+	// Nothing outside the path is kept, so the layer need not be larger.
+	box := rect{math.Inf(1), math.Inf(1), math.Inf(-1), math.Inf(-1)}
+	if outline, err := p.Transform(geom.Matrix(m)).Flatten(flatTol, nil); err == nil {
+		for i := 0; i+1 < len(outline.Pts); i += 2 {
+			box = box.union(rect{outline.Pts[i], outline.Pts[i+1], outline.Pts[i], outline.Pts[i+1]})
+		}
+	}
+	lr := c.dst.r
+	if box.x0 <= box.x1 && box.y0 <= box.y1 {
+		at := func(v float64) int { return int(min(max(v, -1<<30), 1<<30)) }
+		lr = lr.Intersect(image.Rect(at(math.Floor(box.x0))-1, at(math.Floor(box.y0))-1, at(math.Ceil(box.x1))+1, at(math.Ceil(box.y1))+1))
+	}
+	if err := r.chargeArea(lr); err != nil {
+		return err
+	}
+	l := r.getLayer(lr)
 	defer r.putLayer(l)
 	cc := *c
 	cc.dst = l
@@ -966,6 +1034,10 @@ func (r *renderer) useCycles(n, t *node) bool {
 	seen := map[*node]bool{}
 	var res bool
 	stack := []*node{t}
+	above := map[*node]bool{} // n and its ancestors
+	for p := n; p != nil; p = p.parent {
+		above[p] = true
+	}
 	for len(stack) > 0 && !res {
 		x := stack[len(stack)-1]
 		stack = stack[:len(stack)-1]
@@ -973,13 +1045,15 @@ func (r *renderer) useCycles(n, t *node) bool {
 			continue
 		}
 		seen[x] = true
-		if isAncestor(x, n) {
+		// The walk reads the target again for each use element, drawn or not.
+		r.budget.read.Add(16)
+		if above[x] {
 			res = true
 			break
 		}
 		if x.name == "use" {
 			if tt := r.lookupHref(x); tt != nil {
-				if isAncestor(tt, x) || isAncestor(tt, n) {
+				if isAncestor(tt, x) || above[tt] {
 					res = true
 					break
 				}
@@ -1029,6 +1103,7 @@ func (r *renderer) drawUse(n *node, c *rctx) error {
 		if math.IsNaN(h) {
 			h = r.attrLen(t, "height", 'y', c.st, c.vp, c.vp[1])
 		}
+		r.reread(t)
 		st := r.resolveStyle(t, c.st)
 		sc := &rctx{ctm: nc.ctm, st: st, vp: c.vp, dst: c.dst}
 		return r.drawEffects(t, sc, func(cc *rctx) error {
@@ -1045,6 +1120,7 @@ func (r *renderer) drawUse(n *node, c *rctx) error {
 		if !math.IsNaN(w) || !math.IsNaN(h) {
 			ov = &[2]float64{w, h}
 		}
+		r.reread(t)
 		st := r.resolveStyle(t, c.st)
 		sc := &rctx{ctm: nc.ctm, st: st, vp: c.vp, dst: c.dst}
 		if v, ok := t.get("transform"); ok {

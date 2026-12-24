@@ -438,6 +438,9 @@ func (r *renderer) runFilterItem(it *filterItem, c *rctx, l *layer, bb func() (r
 	if it.ref != nil {
 		out, err = fc.runElement(it.ref)
 	} else {
+		if err := r.chargeArea(reg); err != nil {
+			return nil, err
+		}
 		out, err = fc.runFunction(it)
 	}
 	if err != nil {
@@ -493,6 +496,9 @@ func (fc *fctx) runElement(fe *node) (*fimg, error) {
 	}
 	if count > r.lim.MaxFilterPrimitives {
 		return nil, errLimit("filter primitives", int64(count), int64(r.lim.MaxFilterPrimitives))
+	}
+	if err := r.charge(int64(count) * int64(fc.reg.Dx()) * int64(fc.reg.Dy())); err != nil {
+		return nil, err
 	}
 	fst := r.styleOf(content)
 	for _, k := range content.kids {
@@ -733,7 +739,18 @@ func (r *renderer) filterElementReach(fe *node, c *rctx, bb func() (rect, bool))
 	}
 	total := 0.0
 	for _, k := range content.kids {
-		if k.isText() || k.ns != nsSVG || !strings.HasPrefix(k.name, "fe") {
+		if k.isText() {
+			continue
+		}
+		// A primitive reads its own children too (transfer functions, merge
+		// nodes, lights).
+		r.reread(k)
+		for _, g := range k.kids {
+			if !g.isText() {
+				r.reread(g)
+			}
+		}
+		if k.ns != nsSVG || !strings.HasPrefix(k.name, "fe") {
 			continue
 		}
 		switch k.name {

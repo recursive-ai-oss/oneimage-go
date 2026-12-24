@@ -253,8 +253,19 @@ func (r *renderer) strokeOutline(c *rctx, path geom.Path) (*geom.Flat, bool) {
 	if len(ofl.Pts) <= 2*strokeResolveMaxPoints {
 		if res, ok := boolean.ResolveQuick(&ofl); ok {
 			ofl = res
-		} else if res, err := boolean.Resolve(&ofl, boolean.NonZero); err == nil {
-			ofl = res
+		} else {
+			res, work, err := boolean.ResolveStroke(&ofl)
+			if err == nil {
+				ofl = res
+			}
+			// Resolving is work the painted pixels don't show, so what goes
+			// beyond an honest outline's counts as painted pixels. A sum over
+			// the limit stays over it and the next check reports it.
+			extra := max(0, int64(work.Crossings)-strokeFreeCrossings)*workCrossing +
+				max(0, work.Tests-strokeFreeTests)/workTests
+			if extra > 0 {
+				_ = r.charge(extra)
+			}
 		}
 	}
 	return &ofl, true
@@ -511,15 +522,27 @@ func inheritedAttr(n *node, name string) (string, bool) {
 	return "", false
 }
 
-// styleOf computes the style of n by resolving its ancestors from the root.
+// styleOf computes the style of n by resolving its ancestors from the root,
+// once a render for each element: every reference to a clip path, mask, marker
+// or pattern asks again. The result is shared and must not be changed.
 func (r *renderer) styleOf(n *node) *style {
 	var chain []*node
+	var st *style
 	for p := n; p != nil; p = p.parent {
+		if st = r.styled[p]; st != nil {
+			break
+		}
 		chain = append(chain, p)
 	}
-	st := r.rootStyle()
+	if st == nil {
+		st = r.rootStyle()
+	}
+	if r.styled == nil {
+		r.styled = map[*node]*style{}
+	}
 	for i := len(chain) - 1; i >= 0; i-- {
 		st = r.resolveStyle(chain[i], st)
+		r.styled[chain[i]] = st
 	}
 	return st
 }
@@ -527,6 +550,7 @@ func (r *renderer) styleOf(n *node) *style {
 // hrefChain follows xlink:href of n through elements accepted by ok,
 // stopping at cycles and at the reference depth.
 func (r *renderer) hrefChain(n *node, ok func(*node) bool) []*node {
+	r.reread(n)
 	chain := []*node{n}
 	seen := map[*node]bool{n: true}
 	for len(chain) <= r.lim.MaxReferenceDepth {
@@ -535,6 +559,7 @@ func (r *renderer) hrefChain(n *node, ok func(*node) bool) []*node {
 			break
 		}
 		seen[t] = true
+		r.reread(t)
 		chain = append(chain, t)
 	}
 	return chain
@@ -551,23 +576,11 @@ func firstAttr(chain []*node, name string) (string, *node, bool) {
 
 func isGradient(n *node) bool { return n.name == "linearGradient" || n.name == "radialGradient" }
 
-func (r *renderer) gradientPainter(g *node, opacity float64, c *rctx, bb rect) (painter, bool, error) {
-	chain := r.hrefChain(g, isGradient)
-	// Stops come from the first gradient in the chain that has any.
-	var stopsSrc *node
-	for _, n := range chain {
-		for _, k := range n.kids {
-			if !k.isText() && k.ns == nsSVG && k.name == "stop" {
-				stopsSrc = n
-				break
-			}
-		}
-		if stopsSrc != nil {
-			break
-		}
-	}
-	if stopsSrc == nil {
-		return nil, false, nil
+// stopsOf reads the colour stops of a gradient element, once a render: every
+// shape the gradient paints asks for them again.
+func (r *renderer) stopsOf(stopsSrc *node) []stopT {
+	if stops, ok := r.stops[stopsSrc]; ok {
+		return stops
 	}
 	var stops []stopT
 	prev := 0.0
@@ -610,6 +623,35 @@ func (r *renderer) gradientPainter(g *node, opacity float64, c *rctx, bb rect) (
 		}
 		stops = append(stops, stopT{off, col})
 	}
+	if r.stops == nil {
+		r.stops = map[*node][]stopT{}
+	}
+	r.stops[stopsSrc] = stops
+	return stops
+}
+
+func (r *renderer) gradientPainter(g *node, opacity float64, c *rctx, bb rect) (painter, bool, error) {
+	chain := r.hrefChain(g, isGradient)
+	// Stops come from the first gradient in the chain that has any.
+	var stopsSrc *node
+	for _, n := range chain {
+		for _, k := range n.kids {
+			if !k.isText() && k.ns == nsSVG && k.name == "stop" {
+				stopsSrc = n
+				break
+			}
+			if !k.isText() {
+				r.reread(k)
+			}
+		}
+		if stopsSrc != nil {
+			break
+		}
+	}
+	if stopsSrc == nil {
+		return nil, false, nil
+	}
+	stops := r.stopsOf(stopsSrc)
 	if len(stops) == 0 {
 		return nil, false, nil
 	}
@@ -879,7 +921,6 @@ func (r *renderer) patternPainter(pn *node, opacity float64, c *rctx, bb rect) (
 	r.patDepth++
 	r.inUse++
 	defer func() { r.layerDepth--; r.patDepth--; r.inUse-- }()
-	tile := newLayer(image.Rect(0, 0, itw, ith))
 	// The content keeps the scale the tile is seen at; the tile repeats with
 	// its pixel size as the period, so it is not stretched to the exact period
 	// (the reference renderings round the period up to whole pixels).
@@ -897,10 +938,27 @@ func (r *renderer) patternPainter(pn *node, opacity float64, c *rctx, bb rect) (
 	} else if contentOBB {
 		cm = cm.mul(scaleM(bb.w(), bb.h()))
 	}
-	st := r.styleOf(content)
-	tc := &rctx{ctm: cm, st: st, vp: vp, dst: tile}
-	if err := r.drawChildren(content, tc); err != nil {
-		return nil, false, err
+	// Inside another reference what is drawn can depend on the chain, so only
+	// a tile asked for directly is kept.
+	direct := len(r.refStack) == 1 && r.refBase == 0
+	key := tileKey{content, itw, ith, cm, vp}
+	var tile *layer
+	if direct {
+		tile = r.budget.tiles.get(key)
+	}
+	if tile == nil {
+		if err := r.charge(int64(itw) * int64(ith)); err != nil {
+			return nil, false, err
+		}
+		tile = newLayer(image.Rect(0, 0, itw, ith))
+		st := r.styleOf(content)
+		tc := &rctx{ctm: cm, st: st, vp: vp, dst: tile}
+		if err := r.drawChildren(content, tc); err != nil {
+			return nil, false, err
+		}
+		if direct {
+			r.budget.tiles.put(key, tile, r.lim.MaxPatternTilePixels)
+		}
 	}
 	return &patternPainter{tile: tile, inv: inv, w: float64(itw), h: float64(ith), cx: tw / w, cy: th / h, tw: itw, th: ith, opacity: float32(opacity),
 		nearest: math.Abs(P[1]) < 1e-9 && math.Abs(P[2]) < 1e-9}, true, nil

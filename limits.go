@@ -24,7 +24,9 @@ type Limits struct {
 	MaxMetadataBytes int64
 	// MaxExpansionRatio bounds decompressed bytes per compressed byte for
 	// deflate, LZW and similar. Default 1100, just above deflate's own
-	// maximum of about 1032.
+	// maximum of about 1032. It also bounds the decoded bytes of all the frames
+	// of an animation, a multi-page TIFF or an icon together, once they pass
+	// 1 GiB.
 	MaxExpansionRatio float64
 	// MaxInputBytes bounds how much a reader is drained into memory by Decode
 	// and Identify. Default 1 GiB.
@@ -35,7 +37,17 @@ type Limits struct {
 	// pixel limit alone would let a 2^28-pixel RGBA frame take a gigabyte.
 	// Default 512 MiB.
 	MaxFrameBytes int64
+	// MaxJPEGScanPasses bounds the work of a JPEG with many scans. Every scan
+	// costs a pass over the blocks it covers however little data it holds. All
+	// scans together may go over at most this many times the 8x8 blocks the
+	// picture stores; a file within 1<<22 blocks in all is never refused, so
+	// that small pictures may hold any script of scans. Ordinary progressive
+	// files need fewer than ten passes. Default 100.
+	MaxJPEGScanPasses int
 }
+
+// defaultMaxJPEGScanPasses is the default of [Limits.MaxJPEGScanPasses].
+const defaultMaxJPEGScanPasses = 100
 
 // Hard caps that apply even to [UnrestrictedLimits], so sizes always fit the
 // int arithmetic the library uses.
@@ -68,6 +80,7 @@ func DefaultLimits() Limits {
 		MaxExpansionRatio: 1100,
 		MaxInputBytes:     1 << 30,
 		MaxFrameBytes:     512 << 20,
+		MaxJPEGScanPasses: defaultMaxJPEGScanPasses,
 	}
 }
 
@@ -83,6 +96,7 @@ func UnrestrictedLimits() Limits {
 		MaxExpansionRatio: -1,
 		MaxInputBytes:     -1,
 		MaxFrameBytes:     -1,
+		MaxJPEGScanPasses: -1,
 	}
 }
 
@@ -139,6 +153,12 @@ func (l Limits) Resolved() Limits {
 	if l.MaxFrameBytes < 0 {
 		l.MaxFrameBytes = math.MaxInt64
 	}
+	if l.MaxJPEGScanPasses == 0 {
+		l.MaxJPEGScanPasses = d.MaxJPEGScanPasses
+	}
+	if l.MaxJPEGScanPasses < 0 || l.MaxJPEGScanPasses > math.MaxInt32 {
+		l.MaxJPEGScanPasses = math.MaxInt32
+	}
 	return l
 }
 
@@ -161,6 +181,22 @@ func (l Limits) CheckFrame(format string, width, height int) error {
 		return &LimitError{Format: format, Limit: "pixels per frame", Value: px, Max: l.MaxPixels}
 	}
 	return nil
+}
+
+// framesFreeBytes is the memory all frames of one file may take together
+// whatever the file's size.
+const framesFreeBytes = 1 << 30
+
+// checkFramesBytes bounds the memory of all the frames a decode is about to
+// keep, bytes in all, from input bytes of file. A few bytes can declare a
+// frame as large as the canvas, so beyond framesFreeBytes the frames must
+// also stay within the expansion ratio.
+func (l Limits) checkFramesBytes(format string, bytes int64, input int) error {
+	if bytes <= framesFreeBytes || float64(bytes) <= l.MaxExpansionRatio*float64(input) {
+		return nil
+	}
+	allowed := max(framesFreeBytes, int64(l.MaxExpansionRatio*float64(input)))
+	return &LimitError{Format: format, Limit: "expansion ratio", Value: bytes, Max: allowed}
 }
 
 // CheckTotal verifies that frames frames of the given size stay within the
