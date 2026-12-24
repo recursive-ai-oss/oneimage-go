@@ -29,6 +29,8 @@ type resolution struct {
 	bands          []*band
 	prec           []precinct
 	sent           []uint16 // layers already read, per precinct
+	low            int      // every precinct has read at least this many layers
+	full           int      // precincts that have read every layer
 }
 
 type band struct {

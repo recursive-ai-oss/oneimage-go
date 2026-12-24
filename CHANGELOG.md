@@ -39,6 +39,9 @@ versions follow [Semantic Versioning](https://semver.org/).
   and gigabytes: stops and pattern tiles are made once a render, and a viewport clip is as large as the viewport.
 - SVG: `feMorphology` with a large radius no longer takes time in proportion to the radius (a file under 2 KB took
   half a minute of CPU), with the same pixels.
+- PDF: a JPEG 2000 image of 1 KB could take from seconds to minutes. Its progression order changes now go only over
+  what has precincts and has not been read; tiles may declare at most 65,536 resolutions without a precinct, plus 8
+  for every byte of the image.
 - A cancelled context now stops the decoding of an animation, a multi-page TIFF or an icon between frames.
 
 ### Changed
