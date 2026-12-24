@@ -5,12 +5,16 @@ package svg
 // is added up and held to Limits.MaxInstancedContent. An element counts 16,
 // and each of its attributes and properties 16 more than its characters, each
 // time it is drawn through use, a marker, a pattern, a mask or a clip path,
-// and each time a gradient, pattern, filter or text path refers to it.
+// each time it is measured for a bounding box through use, and each time a
+// gradient, pattern, filter or text path refers to it. Each child counts 1
+// besides.
 
-// reread counts one more reading of n. The sum is checked by cancelled, which
-// every element drawn and the end of the render call.
+// reread counts one more reading of n: its attributes, and one for each child,
+// since finding what to draw passes over ignored children too. The sum is
+// checked by cancelled, which every element drawn and the end of the render
+// call.
 func (r *renderer) reread(n *node) {
-	w := int64(16)
+	w := 16 + int64(len(n.kids))
 	for i := range n.attrs {
 		w += int64(len(n.attrs[i].value)) + 16
 	}

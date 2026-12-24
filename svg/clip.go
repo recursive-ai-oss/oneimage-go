@@ -45,6 +45,9 @@ func (r *renderer) bboxElem(k *node, parent *style, vp [2]float64, m mat, acc *r
 	if !isGraphic(k.name) || isDisplayNone(k) || depth > 400 {
 		return
 	}
+	if len(r.refStack) > 0 && !r.measureAgain(k) {
+		return
+	}
 	ks := r.resolveStyle(k, parent)
 	km := m
 	if t, ok := r.elemTransform(k, &rctx{ctm: ident, st: ks, vp: vp}, ks, nil); ok {
@@ -122,7 +125,36 @@ func (r *renderer) bboxAcc(n *node, st *style, vp [2]float64, m mat, acc *rect, 
 	}
 }
 
+// measureAgain counts k measured through a reference, and reports whether the
+// walk may go on. Uses of groups of uses make a number of copies that doubles
+// with each level, and they are measured before any of them is drawn. A sum
+// past its limit fails the render at the next call of cancelled.
+func (r *renderer) measureAgain(k *node) bool {
+	r.reread(k)
+	r.measured++
+	if r.measured&1023 == 0 && r.ctx != nil && r.ctx.Err() != nil {
+		return false
+	}
+	return r.measured <= r.maxMeasured() && r.budget.read.Load() <= int64(r.lim.MaxInstancedContent)
+}
+
+func (r *renderer) maxMeasured() int64 { return 2 * int64(r.lim.MaxInstances) }
+
 // ---- Clip paths ----
+
+// maskLinkLoops is linkLoops for the mask links of mn, followed once a
+// render: every element the mask applies to asks again.
+func (r *renderer) maskLinkLoops(mn *node) bool {
+	loops, ok := r.maskLoops[mn]
+	if !ok {
+		if r.maskLoops == nil {
+			r.maskLoops = map[*node]bool{}
+		}
+		loops = r.linkLoops(mn, "mask", "mask")
+		r.maskLoops[mn] = loops
+	}
+	return loops
+}
 
 // linkLoops reports whether following the attr links of start (each to an
 // element called want) comes back to start.
@@ -428,7 +460,7 @@ func (r *renderer) maskCoverage(mn *node, c *rctx, bbox rect, bbOK bool, lr imag
 		}
 		out[i] = v * region[i]
 	}
-	if v, ok := mn.get("mask"); ok && !r.linkLoops(mn, "mask", "mask") {
+	if v, ok := mn.get("mask"); ok && !r.maskLinkLoops(mn) {
 		if id, _, ok := parseURLRef(strings.TrimSpace(v)); ok && id != "" {
 			if t := r.doc.ids[id]; t != nil && t.name == "mask" {
 				sub, err := r.maskCoverage(t, c, bbox, bbOK, lr)
