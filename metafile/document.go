@@ -58,6 +58,12 @@ type Limits struct {
 	// MaxPlusObjectBytes bounds one EMF+ object and the sum of its parts.
 	// Default 64 MiB.
 	MaxPlusObjectBytes int
+	// MaxPaintPasses bounds what one render may paint (default 1000): each
+	// shape counts the part of the picture its box covers (a line no more
+	// than its length times its width), twice under a clip. The sum may not
+	// exceed this many times the pixels of the picture at the size rendered,
+	// or 1<<29 pixels if that is more.
+	MaxPaintPasses int
 }
 
 // DefaultLimits returns the limits used when none are given.
@@ -68,6 +74,7 @@ func DefaultLimits() Limits {
 		MaxTotalBitmapPixels: 1 << 28, MaxSaveDepth: 1024, MaxRegionRectangles: 1_000_000,
 		MaxTextCharacters: 1_000_000, MaxDashEntries: 1024, MaxWork: 1 << 31,
 		MaxEmbeddedEMFBytes: 64 << 20, MaxNestedDepth: 4, MaxPlusObjectBytes: 64 << 20,
+		MaxPaintPasses: 1000,
 	}
 }
 
@@ -77,7 +84,7 @@ func UnrestrictedLimits() Limits {
 	return Limits{MaxFileBytes: -1, MaxRecords: -1, MaxCommands: -1, MaxObjects: -1, MaxPathPoints: -1,
 		MaxBitmapPixels: -1, MaxTotalBitmapPixels: -1, MaxSaveDepth: -1, MaxRegionRectangles: -1,
 		MaxTextCharacters: -1, MaxDashEntries: -1, MaxWork: -1, MaxEmbeddedEMFBytes: -1,
-		MaxNestedDepth: -1, MaxPlusObjectBytes: -1}
+		MaxNestedDepth: -1, MaxPlusObjectBytes: -1, MaxPaintPasses: -1}
 }
 
 // resolved fills zero fields with the defaults and turns negative fields into
@@ -103,6 +110,7 @@ func (l Limits) resolved() Limits {
 	pick(&l.MaxEmbeddedEMFBytes, d.MaxEmbeddedEMFBytes)
 	pick(&l.MaxNestedDepth, d.MaxNestedDepth)
 	pick(&l.MaxPlusObjectBytes, d.MaxPlusObjectBytes)
+	pick(&l.MaxPaintPasses, d.MaxPaintPasses)
 	pick64 := func(v *int64, def int64) {
 		if *v == 0 {
 			*v = def
@@ -205,6 +213,8 @@ type Document struct {
 	info  Info
 	cmds  []Command
 	diags []Diagnostic
+	// passes is Limits.MaxPaintPasses of the read.
+	passes int
 }
 
 // Info returns the header facts.

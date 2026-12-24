@@ -315,7 +315,7 @@ func parseWMF(data []byte, cfg *readConfig, depth int) (*Document, error) {
 		e.rec, e.rtype = len(f.recs), 0
 		e.warn("the file is truncated")
 	}
-	return &Document{info: info, cmds: e.out, diags: e.diags}, nil
+	return &Document{info: info, cmds: e.out, diags: e.diags, passes: e.lim.MaxPaintPasses}, nil
 }
 
 // wmfObj is one slot of the WMF object table.

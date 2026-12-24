@@ -347,7 +347,7 @@ func parseEMF(data []byte, cfg *readConfig, depth int) (*Document, error) {
 	if e.err != nil {
 		return nil, e.err
 	}
-	return &Document{info: info, cmds: e.out, diags: e.diags}, nil
+	return &Document{info: info, cmds: e.out, diags: e.diags, passes: e.lim.MaxPaintPasses}, nil
 }
 
 func newEMFInterp(data []byte, cfg *readConfig, info Info) *emfInterp {
