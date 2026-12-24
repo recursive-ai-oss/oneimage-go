@@ -236,6 +236,7 @@ func (d *Document) renderRegion(ctx context.Context, width, height int, region i
 		budgets[i].painted = rb.painted
 		budgets[i].maxPaint = rb.maxPaint
 		budgets[i].tiles = rb.tiles
+		budgets[i].pictures = rb.pictures
 	}
 	errs := make([]error, nb)
 	one := func(i int) {

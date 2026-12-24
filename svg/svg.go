@@ -208,6 +208,10 @@ type Limits struct {
 	// characters. It stops a long attribute behind thousands of copies.
 	// Default 268,435,456.
 	MaxInstancedContent int
+	// MaxTotalImagePixels bounds the decoded pixels of the raster pictures
+	// embedded in the document that one render draws, added up with each
+	// distinct picture counted once. Default 268,435,456.
+	MaxTotalImagePixels int
 }
 
 // DefaultLimits returns the limits a zero [Limits] stands for.
@@ -220,6 +224,7 @@ func DefaultLimits() Limits {
 		MaxReferenceDepth: 32, MaxLayerDepth: 32, MaxImageDepth: 3, MaxImageBytes: 16 << 20,
 		MaxTotalImageBytes: 64 << 20, MaxFilterPixels: 64_000_000, MaxFilterDepth: 4,
 		MaxPatternTilePixels: 16_000_000, MaxPaintPasses: 1000, MaxInstancedContent: 1 << 28,
+		MaxTotalImagePixels: 1 << 28,
 	}
 }
 
@@ -241,7 +246,7 @@ func (l *Limits) fields() []*int {
 		&l.MaxPathSegments, &l.MaxCSSBytes, &l.MaxCSSRules, &l.MaxCSSMatchSteps, &l.MaxTextCharacters,
 		&l.MaxInstances, &l.MaxReferenceDepth, &l.MaxLayerDepth, &l.MaxImageDepth, &l.MaxImageBytes,
 		&l.MaxTotalImageBytes, &l.MaxFilterPixels, &l.MaxFilterDepth, &l.MaxPatternTilePixels,
-		&l.MaxPaintPasses, &l.MaxInstancedContent}
+		&l.MaxPaintPasses, &l.MaxInstancedContent, &l.MaxTotalImagePixels}
 }
 
 // resolved fills zero fields with the defaults and turns negative fields into
@@ -279,6 +284,7 @@ func (l Limits) resolved() Limits {
 	f(&l.MaxPatternTilePixels, d.MaxPatternTilePixels)
 	f(&l.MaxPaintPasses, d.MaxPaintPasses)
 	f(&l.MaxInstancedContent, d.MaxInstancedContent)
+	f(&l.MaxTotalImagePixels, d.MaxTotalImagePixels)
 	return l
 }
 
@@ -312,11 +318,12 @@ type sharedBudget struct {
 	// maxPaint is what may be painted in all.
 	maxPaint int64
 	tiles    *tileCache
+	pictures *pictureSet
 }
 
 // newBudget returns a budget that already holds the given path segments.
 func newBudget(segments int64) *sharedBudget {
-	b := &sharedBudget{painted: new(atomic.Int64), tiles: new(tileCache)}
+	b := &sharedBudget{painted: new(atomic.Int64), tiles: new(tileCache), pictures: new(pictureSet)}
 	b.segments.Store(segments)
 	return b
 }

@@ -29,6 +29,9 @@ versions follow [Semantic Versioning](https://semver.org/).
   without bound. What `use`, markers, patterns, masks, clip paths, gradients, filters and text paths make a render
   read again is bounded by the new `svg.Limits.MaxInstancedContent` (default 268,435,456); beyond it rendering fails
   with a `LimitError`.
+- SVG: the pictures embedded in one document can no longer add up to gigabytes of decoded pixels. Each distinct
+  picture counts once against the new `svg.Limits.MaxTotalImagePixels` (default 268,435,456), checked from its
+  header; only the first frame of an embedded animation is decoded.
 - A stroked path that runs over itself again and again no longer takes seconds and gigabytes: past 262,144
   self-crossings (and four per edge) its outline is filled without merging the overlaps, so anti-aliased edges
   there can come out slightly darker. This applies to SVG and to the drawing calls.
