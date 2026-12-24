@@ -108,6 +108,23 @@ func (tiffDecoder) Decode(data []byte, req *DecodeRequest) (*Image, error) {
 	}
 	img := &Image{Format: tiffName, Details: tiffInfoOf(f, pages)}
 	region := req.Region.Canon()
+	if req.FrameLimit > 0 && req.FrameLimit < len(pages) {
+		pages = pages[:req.FrameLimit]
+	}
+	// The pages are summed before the first is decoded.
+	var size int64
+	for _, p := range pages {
+		r := p.bounds()
+		if !region.Empty() {
+			r = region.Intersect(r)
+		}
+		size += int64(r.Dx()) * int64(r.Dy()) * int64(p.fmt.BytesPerPixel())
+	}
+	if len(pages) > 1 {
+		if err := lim.checkFramesBytes(tiffName, size, len(data)); err != nil {
+			return nil, err
+		}
+	}
 	var total int64
 	for _, p := range pages {
 		r := p.bounds()

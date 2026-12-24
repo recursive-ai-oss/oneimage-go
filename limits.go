@@ -24,7 +24,9 @@ type Limits struct {
 	MaxMetadataBytes int64
 	// MaxExpansionRatio bounds decompressed bytes per compressed byte for
 	// deflate, LZW and similar. Default 1100, just above deflate's own
-	// maximum of about 1032.
+	// maximum of about 1032. It also bounds the decoded bytes of all the frames
+	// of an animation, a multi-page TIFF or an icon together, once they pass
+	// 1 GiB.
 	MaxExpansionRatio float64
 	// MaxInputBytes bounds how much a reader is drained into memory by Decode
 	// and Identify. Default 1 GiB.
@@ -179,6 +181,22 @@ func (l Limits) CheckFrame(format string, width, height int) error {
 		return &LimitError{Format: format, Limit: "pixels per frame", Value: px, Max: l.MaxPixels}
 	}
 	return nil
+}
+
+// framesFreeBytes is the memory all frames of one file may take together
+// whatever the file's size.
+const framesFreeBytes = 1 << 30
+
+// checkFramesBytes bounds the memory of all the frames a decode is about to
+// keep, bytes in all, from input bytes of file. A few bytes can declare a
+// frame as large as the canvas, so beyond framesFreeBytes the frames must
+// also stay within the expansion ratio.
+func (l Limits) checkFramesBytes(format string, bytes int64, input int) error {
+	if bytes <= framesFreeBytes || float64(bytes) <= l.MaxExpansionRatio*float64(input) {
+		return nil
+	}
+	allowed := max(framesFreeBytes, int64(l.MaxExpansionRatio*float64(input)))
+	return &LimitError{Format: format, Limit: "expansion ratio", Value: bytes, Max: allowed}
 }
 
 // CheckTotal verifies that frames frames of the given size stay within the

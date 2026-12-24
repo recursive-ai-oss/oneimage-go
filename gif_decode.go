@@ -347,6 +347,13 @@ func (gifDecoder) Decode(data []byte, req *DecodeRequest) (*Image, error) {
 	if err := lim.CheckFrameBytes(gifName, cw, ch, 4); err != nil {
 		return nil, err
 	}
+	kept := len(f.frames)
+	if req.FrameLimit > 0 {
+		kept = min(kept, req.FrameLimit)
+	}
+	if err := lim.checkFramesBytes(gifName, int64(kept)*int64(cw)*int64(ch)*4, len(data)); err != nil {
+		return nil, err
+	}
 	img := &Image{Format: gifName, LoopCount: f.loopCount(), Metadata: f.meta, Details: f.info()}
 	canvas := make([]uint8, cw*ch*4)
 	screen := image.Rect(0, 0, cw, ch)

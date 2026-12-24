@@ -81,7 +81,7 @@ func (pngDecoder) Decode(data []byte, req *DecodeRequest) (*Image, error) {
 	if err != nil {
 		return nil, err
 	}
-	w := &pngWork{f: f, lim: lim, par: workersFor(req.Parallelism), frameLimit: req.FrameLimit}
+	w := &pngWork{f: f, lim: lim, par: workersFor(req.Parallelism), frameLimit: req.FrameLimit, input: len(data)}
 	img := &Image{Format: pngName, Metadata: f.meta}
 	pi := f.info
 	img.Details = &pi
@@ -106,6 +106,8 @@ type pngWork struct {
 	// par is the goroutine cap of the call (see DecodeRequest.Parallelism).
 	par int
 	zr  *flate.Reader
+	// input is the size of the file.
+	input int
 	// frameLimit, when positive, stops an animation after that many frames.
 	frameLimit int
 }
@@ -585,6 +587,13 @@ func (w *pngWork) decodeAnimation(img *Image) error {
 		full = 65535
 	}
 	if err := lim.CheckFrameBytes(pngName, hdr.w, hdr.h, fmtRGBA.BytesPerPixel()); err != nil {
+		return err
+	}
+	kept := len(f.frames)
+	if w.frameLimit > 0 {
+		kept = min(kept, w.frameLimit)
+	}
+	if err := lim.checkFramesBytes(pngName, int64(kept)*int64(hdr.w)*int64(hdr.h)*int64(fmtRGBA.BytesPerPixel()), w.input); err != nil {
 		return err
 	}
 	canvas := NewPixmap(image.Rect(0, 0, hdr.w, hdr.h), fmtRGBA)

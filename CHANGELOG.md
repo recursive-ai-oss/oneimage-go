@@ -7,6 +7,10 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Security
 
+- **A small animation, multi-page TIFF or icon can no longer take gigabytes.** All frames, pages or entries of one
+  file are added up before they are decoded: past 1 GiB they must also stay within `MaxExpansionRatio` times the
+  file size. Entries of an icon that share their data now count against `MaxTotalPixels` too. Decoding an
+  animation, TIFF or icon with `WithFrameLimit` stops after those frames.
 - **A JPEG with very many scans is refused.** Every scan costs a pass over the blocks it covers however little data
   it holds, so a file of 190 KB could take a minute of CPU. All scans together may now go over at most 100 times
   the picture's blocks (ordinary progressive files need fewer than ten), or 4,194,304 blocks for small pictures;
