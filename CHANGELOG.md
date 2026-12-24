@@ -5,6 +5,10 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- Requires onepdf 1.0.3.
+
 ## [1.2.0] - 2026-12-24
 
 ### Added
@@ -62,6 +66,12 @@ versions follow [Semantic Versioning](https://semver.org/).
   an `feDisplacementMap` whose map is tainted passes its input through (Filter Effects 1 sections 15.1 and 15.2).
 - **SVG: `feConvolveMatrix` with `divisor="0"`** uses the default divisor instead of producing nothing
   (Filter Effects 1 section 9.9).
+
+### Known issues
+
+- A page of a scanned PDF can lose rows when its image is Group 3 fax data with byte-aligned rows and no end-of-line codes,
+  and a row starts with 1,792 or more white pixels. Earlier versions do the same. The fault is in onepdf up to 1.0.3; a
+  later onepdf release will fix it, and updating that module will be enough.
 
 ## [1.1.0] - 2026-12-09
 
