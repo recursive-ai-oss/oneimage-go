@@ -5,6 +5,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-24
+
 ### Added
 
 - **SVG: `Document.ApplyFilter`.** Runs a filter element of a document over a picture from elsewhere, as the
