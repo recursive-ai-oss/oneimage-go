@@ -37,6 +37,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   there can come out slightly darker. This applies to SVG and to the drawing calls.
 - SVG: many shapes painted by one gradient or pattern, and many nested viewports or markers, no longer take seconds
   and gigabytes: stops and pattern tiles are made once a render, and a viewport clip is as large as the viewport.
+- SVG: `feMorphology` with a large radius no longer takes time in proportion to the radius (a file under 2 KB took
+  half a minute of CPU), with the same pixels.
 - A cancelled context now stops the decoding of an animation, a multi-page TIFF or an icon between frames.
 
 ### Changed
