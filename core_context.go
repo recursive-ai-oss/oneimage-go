@@ -71,6 +71,15 @@ func (c *decodeConfig) cancelled() error {
 	return c.ctx.Err()
 }
 
+// cancelled returns the request's context error once it is done: decoders of
+// many frames ask between one and the next.
+func (r *DecodeRequest) cancelled() error {
+	if r.Context == nil {
+		return nil
+	}
+	return r.Context.Err()
+}
+
 // reader wraps r so reads stop with the context's error.
 func (c *decodeConfig) reader(r io.Reader) io.Reader {
 	if c.ctx == nil {

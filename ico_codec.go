@@ -188,6 +188,9 @@ func (icoDecoder) Decode(data []byte, req *DecodeRequest) (*Image, error) {
 	}
 	spans = spans[:kept]
 	for i, s := range spans {
+		if err := req.cancelled(); err != nil {
+			return nil, err
+		}
 		entry := data[s[0] : s[0]+s[1]]
 		var fr image.Image
 		if info.Entries[i].PNG {

@@ -442,6 +442,9 @@ func (webpDecoder) Decode(data []byte, req *DecodeRequest) (*Image, error) {
 	}
 	canvas := NewPixmap(image.Rect(0, 0, f.cw, f.ch), NRGBA8)
 	for i := range frames {
+		if err := req.cancelled(); err != nil {
+			return nil, err
+		}
 		fr := &f.frames[i]
 		if err := lim.CheckFrame(webpName, fr.w, fr.h); err != nil {
 			return nil, err

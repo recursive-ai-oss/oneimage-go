@@ -138,6 +138,9 @@ func (tiffDecoder) Decode(data []byte, req *DecodeRequest) (*Image, error) {
 		if total > lim.MaxTotalPixels {
 			return nil, &LimitError{Format: tiffName, Limit: "total pixels", Value: total, Max: lim.MaxTotalPixels}
 		}
+		if err := req.cancelled(); err != nil {
+			return nil, err
+		}
 		fr, err := p.decode(r)
 		if err != nil {
 			return nil, err

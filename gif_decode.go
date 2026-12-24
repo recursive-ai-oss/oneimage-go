@@ -442,6 +442,9 @@ func (gifDecoder) Decode(data []byte, req *DecodeRequest) (*Image, error) {
 			if fd[i-base].lzwErr != nil {
 				return nil, fd[i-base].lzwErr
 			}
+			if err := req.cancelled(); err != nil {
+				return nil, err
+			}
 			idx, pal := fd[i-base].idx, fd[i-base].pal
 
 			// Dispose of the previous frame, then draw this one.

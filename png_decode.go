@@ -81,7 +81,7 @@ func (pngDecoder) Decode(data []byte, req *DecodeRequest) (*Image, error) {
 	if err != nil {
 		return nil, err
 	}
-	w := &pngWork{f: f, lim: lim, par: workersFor(req.Parallelism), frameLimit: req.FrameLimit, input: len(data)}
+	w := &pngWork{f: f, lim: lim, par: workersFor(req.Parallelism), frameLimit: req.FrameLimit, input: len(data), cancelled: req.cancelled}
 	img := &Image{Format: pngName, Metadata: f.meta}
 	pi := f.info
 	img.Details = &pi
@@ -108,6 +108,8 @@ type pngWork struct {
 	zr  *flate.Reader
 	// input is the size of the file.
 	input int
+	// cancelled reports that the call's context is done.
+	cancelled func() error
 	// frameLimit, when positive, stops an animation after that many frames.
 	frameLimit int
 }
@@ -603,6 +605,9 @@ func (w *pngWork) decodeAnimation(img *Image) error {
 	havePrev := false
 	prevDispose := uint8(0)
 	for i := range f.frames {
+		if err := w.cancelled(); err != nil {
+			return err
+		}
 		fr := &f.frames[i]
 		c := fr.ctl
 		// Dispose the previous frame before drawing this one.

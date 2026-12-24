@@ -7,6 +7,7 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Security
 
+- A cancelled context now stops the decoding of an animation, a multi-page TIFF or an icon between frames.
 - SVG: a small document can no longer paint without end through copies. What one render paints in all is bounded by
   the new `svg.Limits.MaxPaintedPixels` (default 1<<34, about ten times what dense maps and charts paint at 4000
   pixels); beyond it rendering fails with a `LimitError`, and a cancelled context stops a long render.
