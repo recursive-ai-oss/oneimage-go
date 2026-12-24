@@ -193,6 +193,10 @@ func (bd *budget) decodeAggregate(p *dictParams, ac *arithCtx, mq *mqDecoder, hr
 			tp.tRDW, tp.tRDH = standardTable(15), standardTable(15)
 			tp.tRDX, tp.tRDY = standardTable(15), standardTable(15)
 			tp.tRSIZE = standardTable(1)
+			// The code table is built anew for every such symbol.
+			if err := bd.count(total); err != nil {
+				return nil, err
+			}
 			lines := make([]huffLine, total)
 			for i := range lines {
 				lines[i] = huffLine{low: int64(i), prefLen: uint8(codeLen)}

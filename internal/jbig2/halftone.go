@@ -85,6 +85,9 @@ func (bd *budget) decodeHalftone(data []byte, p *halftoneParams) (*bitmap, error
 		return nil, formatErr("halftone region without patterns")
 	}
 	pw, ph := p.pats.pats[0].w, p.pats.pats[0].h
+	if err := bd.place(cells, int64(pw)*int64(ph)); err != nil {
+		return nil, err
+	}
 	gridPos := func(mg, ng int) (int, int) {
 		x := (p.gx + int64(mg)*p.ry + int64(ng)*p.rx) >> 8
 		y := (p.gy + int64(mg)*p.rx - int64(ng)*p.ry) >> 8

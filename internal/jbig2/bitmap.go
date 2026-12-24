@@ -21,6 +21,26 @@ type budget struct {
 	decoded   int64
 	retained  int64
 	instances int64
+	placed    int64
+}
+
+// count adds n to the symbol instances of the stream.
+func (bd *budget) count(n int) error {
+	bd.instances += int64(n)
+	if bd.instances > bd.lim.MaxInstances {
+		return limitErr("too many symbol instances")
+	}
+	return nil
+}
+
+// place counts the pixels of n bitmaps about to be drawn, each of size
+// pixels. A few bytes can name many large ones over the same place.
+func (bd *budget) place(n, size int64) error {
+	if size > 0 && n > (bd.lim.MaxPlacedPixels-bd.placed)/size {
+		return limitErr("too many pixels placed")
+	}
+	bd.placed += n * size
+	return nil
 }
 
 // alloc returns a zeroed bitmap, refusing sizes beyond the limits before

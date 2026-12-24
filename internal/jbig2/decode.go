@@ -439,6 +439,9 @@ func (d *decoder) dictsAndTables(s *segment) (syms []*bitmap, tables []*huffTabl
 			if len(syms)+len(sd.syms) > d.bd.lim.MaxSymbols {
 				return nil, nil, nil, limitErr("too many imported symbols")
 			}
+			if err := d.bd.count(len(sd.syms)); err != nil {
+				return nil, nil, nil, err
+			}
 			syms = append(syms, sd.syms...)
 			last = sd
 		} else if t, ok := d.tables[r]; ok {

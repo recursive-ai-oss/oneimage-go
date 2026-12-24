@@ -7,6 +7,7 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Security
 
+- A JBIG2 picture in a PDF of a few hundred bytes no longer takes minutes: the patterns and symbols drawn in one picture are at most 2^32 pixels, however they overlap, and the symbols a segment takes over from dictionaries count toward the limit on symbol instances.
 - A metafile of a few kilobytes whose records each cover the whole picture no longer takes minutes to render: one render paints at most `metafile.Limits.MaxPaintPasses` times the pixels of the picture (default 1,000, never below 1<<29 pixels).
 - A PSD of a few kilobytes no longer takes gigabytes or minutes: a vector mask is only as large as its path, mask pixels count against `MaxTotalPixels`, flattening the layers of a file without a merged image paints at most `psd.Limits.MaxPaintPasses` canvases (default 1,000, never below 1<<29 pixels), and ZIP-compressed layers past `psd.Limits.MaxZIPLayerBytes` (default 1 GiB) that are also 100 times the file are refused.
 - A small TIFF whose strips or tiles name the same bytes thousands of times, whose progressive JPEG strips each hold very many scans, or whose directories lie over each other no longer takes minutes of CPU or gigabytes. One call reads at most 64 MiB of compressed strip data, or four times the file (off with a negative `MaxExpansionRatio`); JPEG strips share the free blocks of `MaxJPEGScanPasses`; and all directories together hold at most 1,048,576 entries, or a sixth of the file size.
