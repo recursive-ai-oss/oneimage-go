@@ -1,11 +1,15 @@
 package svg
 
-import "image"
+import (
+	"image"
+	"math"
+)
 
 // A render is bounded by the pixels it paints in all, however they come to be
 // painted: every copy that use, markers and patterns make counts again, and so
 // does every offscreen layer, mask and filter step. The sum is held to
-// Limits.MaxPaintedPixels.
+// Limits.MaxPaintPasses times the pixels of the picture, and never below
+// freePaint.
 
 const (
 	// workFlush is how much a renderer counts before it adds to the sum the
@@ -17,6 +21,18 @@ const (
 	// workShape is what any painted shape counts besides.
 	workShape = 256
 )
+
+// freePaint is what any picture may paint, however small. Tests lower it.
+var freePaint int64 = 1 << 29
+
+// paintBudget is what a render of a width x height picture may paint.
+func paintBudget(passes, width, height int) int64 {
+	pixels := max(1, int64(width)*int64(height))
+	if int64(passes) > math.MaxInt64/pixels {
+		return math.MaxInt64
+	}
+	return max(freePaint, int64(passes)*pixels)
+}
 
 // charge counts n painted pixels.
 func (r *renderer) charge(n int64) error {
@@ -37,7 +53,7 @@ func (r *renderer) chargeArea(rc image.Rectangle) error {
 func (r *renderer) flushWork() error {
 	total := r.budget.painted.Add(r.pending)
 	r.pending = 0
-	if max := r.lim.MaxPaintedPixels; total > max {
+	if max := max(r.budget.maxPaint, freePaint); total > max {
 		// Which band passes the limit first varies; the report does not.
 		return errLimit("painted pixels", max+1, max)
 	}

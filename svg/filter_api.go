@@ -124,6 +124,7 @@ func (d *Document) ApplyFilterContext(ctx context.Context, id string, src image.
 	r.ctx = ctx
 	r.canvas = canvas
 	r.pictureBlur = true
+	r.budget.maxPaint = paintBudget(d.cfg.limits.MaxPaintPasses, w, h)
 	st := r.rootStyle()
 	vp := [2]float64{float64(w) / cfg.scale, float64(h) / cfg.scale}
 	box := rect{-cfg.ox, -cfg.oy, vp[0] - cfg.ox, vp[1] - cfg.oy}

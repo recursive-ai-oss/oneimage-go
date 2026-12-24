@@ -222,11 +222,15 @@ func (d *Document) renderRegion(ctx context.Context, width, height int, region i
 	}
 	nb := (region.Dy() + bandRows - 1) / bandRows
 	budgets := make([]*sharedBudget, nb)
+	// The whole picture sets what may be painted, so that a region of a
+	// picture that renders whole renders too.
+	rb.maxPaint = paintBudget(d.cfg.limits.MaxPaintPasses, width, height)
 	budgets[0] = rb
 	for i := 1; i < nb; i++ {
 		budgets[i] = newBudget(d.cfg.budget.segments.Load())
 		// What is painted adds up over the bands.
 		budgets[i].painted = rb.painted
+		budgets[i].maxPaint = rb.maxPaint
 		budgets[i].tiles = rb.tiles
 	}
 	errs := make([]error, nb)

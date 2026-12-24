@@ -13,6 +13,8 @@ import (
 // What is painted adds up over every copy, layer, mask, filter and tile, and
 // over the bands of a large render.
 func TestPaintedPixelsLimit(t *testing.T) {
+	// Without the floor the multiple alone decides.
+	defer svg.SetFreePaint(0)()
 	full := `<rect width="100%" height="100%"/>`
 	for _, c := range []struct {
 		name, defs, copied string
@@ -33,7 +35,7 @@ func TestPaintedPixelsLimit(t *testing.T) {
 			for _, copies := range []int{3, 500} {
 				doc := `<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="1000"><defs>` + c.defs + `</defs>` +
 					strings.Repeat(c.copied, copies) + `</svg>`
-				d, err := svg.Parse([]byte(doc), svg.WithLimits(svg.Limits{MaxPaintedPixels: int64(200 * size * size)}))
+				d, err := svg.Parse([]byte(doc), svg.WithLimits(svg.Limits{MaxPaintPasses: 200}))
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -71,4 +73,17 @@ func (c *countedContext) Err() error {
 		return context.Canceled
 	}
 	return nil
+}
+
+// Every picture may paint 1<<29 pixels, however small it is.
+func TestSmallPicturesMayPaintMuch(t *testing.T) {
+	doc := `<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100">` + strings.Repeat(`<rect width="100" height="100"/>`, 3000) + `</svg>`
+	d, err := svg.Parse([]byte(doc))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 3,000 passes over the picture, far fewer than 1<<29 pixels.
+	if _, err := d.Render(0, 0); err != nil {
+		t.Fatal(err)
+	}
 }

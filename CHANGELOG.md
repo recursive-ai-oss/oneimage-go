@@ -9,8 +9,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 - A cancelled context now stops the decoding of an animation, a multi-page TIFF or an icon between frames.
 - SVG: a small document can no longer paint without end through copies. What one render paints in all is bounded by
-  the new `svg.Limits.MaxPaintedPixels` (default 1<<34, about ten times what dense maps and charts paint at 4000
-  pixels); beyond it rendering fails with a `LimitError`, and a cancelled context stops a long render.
+  the new `svg.Limits.MaxPaintPasses` (default 1,000 times the pixels of the picture, and never below 1<<29
+  pixels; dense maps and charts need about a hundred times); beyond it rendering fails with a `LimitError`, and a cancelled context stops a long render.
 - SVG: many shapes painted by one gradient or pattern, and many nested viewports or markers, no longer take seconds
   and gigabytes: stops and pattern tiles are made once a render, and a viewport clip is as large as the viewport.
 - **A small animation, multi-page TIFF or icon can no longer take gigabytes.** All frames, pages or entries of one
