@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"recursiveai.org/go/oneimage"
@@ -55,21 +56,23 @@ func TestCancelStopsCopies(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ctx := &countedContext{Context: context.Background(), left: 50}
+	ctx := &countedContext{Context: context.Background()}
+	ctx.left.Store(50)
 	_, err = d.RenderContext(ctx, 0, 0)
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("got %v", err)
 	}
 }
 
-// countedContext is done after it has been asked a number of times.
+// countedContext is done after it has been asked a number of times. The bands
+// of a render ask it side by side.
 type countedContext struct {
 	context.Context
-	left int
+	left atomic.Int64
 }
 
 func (c *countedContext) Err() error {
-	if c.left--; c.left < 0 {
+	if c.left.Add(-1) < 0 {
 		return context.Canceled
 	}
 	return nil
