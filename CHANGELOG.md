@@ -9,8 +9,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 - **A JPEG with very many scans is refused.** Every scan costs a pass over the blocks it covers however little data
   it holds, so a file of 190 KB could take a minute of CPU. All scans together may now go over at most 100 times
-  the picture's blocks (ordinary progressive files need fewer than ten); beyond that decoding fails with a
-  `LimitError`. The new `Limits.MaxScanPasses` raises or lifts the bound.
+  the picture's blocks (ordinary progressive files need fewer than ten), or 4,194,304 blocks for small pictures;
+  beyond that decoding fails with a `LimitError`. The new `Limits.MaxJPEGScanPasses` raises or lifts the bound.
 
 ### Changed
 

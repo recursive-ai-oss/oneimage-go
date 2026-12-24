@@ -308,9 +308,14 @@ func (d *jpegDec) scan(b []byte) error {
 	return nil
 }
 
+// jpegFreeScanBlocks is the number of blocks the scans of any file may go over
+// whatever its size: extreme scripts of scans stay valid for small pictures,
+// where they cost little.
+const jpegFreeScanBlocks = 1 << 22
+
 // countScan adds the blocks a scan is about to go over, total MCUs of
 // blocksPerMCU blocks (one block when the scan has a single component), and
-// refuses the scan when all scans together would pass Limits.MaxScanPasses.
+// refuses the scan when all scans together would pass Limits.MaxJPEGScanPasses.
 func (d *jpegDec) countScan(total, blocksPerMCU int64, single bool) error {
 	if single {
 		blocksPerMCU = 1
@@ -320,7 +325,7 @@ func (d *jpegDec) countScan(total, blocksPerMCU int64, single bool) error {
 		own += int64(d.comps[i].pbw) * int64(d.comps[i].pbh)
 	}
 	d.scanned += total * blocksPerMCU
-	if limit := int64(d.lim.MaxScanPasses); d.scanned > limit*own {
+	if limit := int64(d.lim.MaxJPEGScanPasses); d.scanned > limit*own && d.scanned > jpegFreeScanBlocks {
 		return &LimitError{Format: jpegName, Limit: "scan passes", Value: (d.scanned + own - 1) / own, Max: limit}
 	}
 	return nil

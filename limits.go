@@ -35,16 +35,17 @@ type Limits struct {
 	// pixel limit alone would let a 2^28-pixel RGBA frame take a gigabyte.
 	// Default 512 MiB.
 	MaxFrameBytes int64
-	// MaxScanPasses bounds the work of a JPEG with many scans: all its scans
-	// together may go over at most this many times the blocks of the picture.
-	// Every scan costs a pass over the blocks it covers however little data it
-	// holds, and ordinary progressive files need fewer than ten passes.
-	// Default 100.
-	MaxScanPasses int
+	// MaxJPEGScanPasses bounds the work of a JPEG with many scans. Every scan
+	// costs a pass over the blocks it covers however little data it holds. All
+	// scans together may go over at most this many times the 8x8 blocks the
+	// picture stores; a file within 1<<22 blocks in all is never refused, so
+	// that small pictures may hold any script of scans. Ordinary progressive
+	// files need fewer than ten passes. Default 100.
+	MaxJPEGScanPasses int
 }
 
-// defaultMaxScanPasses is the default of [Limits.MaxScanPasses].
-const defaultMaxScanPasses = 100
+// defaultMaxJPEGScanPasses is the default of [Limits.MaxJPEGScanPasses].
+const defaultMaxJPEGScanPasses = 100
 
 // Hard caps that apply even to [UnrestrictedLimits], so sizes always fit the
 // int arithmetic the library uses.
@@ -77,7 +78,7 @@ func DefaultLimits() Limits {
 		MaxExpansionRatio: 1100,
 		MaxInputBytes:     1 << 30,
 		MaxFrameBytes:     512 << 20,
-		MaxScanPasses:     defaultMaxScanPasses,
+		MaxJPEGScanPasses: defaultMaxJPEGScanPasses,
 	}
 }
 
@@ -93,7 +94,7 @@ func UnrestrictedLimits() Limits {
 		MaxExpansionRatio: -1,
 		MaxInputBytes:     -1,
 		MaxFrameBytes:     -1,
-		MaxScanPasses:     -1,
+		MaxJPEGScanPasses: -1,
 	}
 }
 
@@ -150,11 +151,11 @@ func (l Limits) Resolved() Limits {
 	if l.MaxFrameBytes < 0 {
 		l.MaxFrameBytes = math.MaxInt64
 	}
-	if l.MaxScanPasses == 0 {
-		l.MaxScanPasses = d.MaxScanPasses
+	if l.MaxJPEGScanPasses == 0 {
+		l.MaxJPEGScanPasses = d.MaxJPEGScanPasses
 	}
-	if l.MaxScanPasses < 0 || l.MaxScanPasses > math.MaxInt32 {
-		l.MaxScanPasses = math.MaxInt32
+	if l.MaxJPEGScanPasses < 0 || l.MaxJPEGScanPasses > math.MaxInt32 {
+		l.MaxJPEGScanPasses = math.MaxInt32
 	}
 	return l
 }

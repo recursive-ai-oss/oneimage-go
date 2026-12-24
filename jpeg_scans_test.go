@@ -8,10 +8,10 @@ import (
 	"recursiveai.org/go/oneimage"
 )
 
-// jpegManyScans builds a progressive 64x64 gray file with one DC scan and then
-// ac scans that each end the band of all 64 blocks at once, so that a scan of
+// jpegManyScans builds a progressive gray file of side x side pixels with one DC scan and then
+// ac scans that each end the band of all blocks with a few end-of-band runs, so that a scan of
 // a few bytes still goes over the whole picture.
-func jpegManyScans(ac int) []byte {
+func jpegManyScans(side, ac int) []byte {
 	seg := func(out []byte, marker byte, body ...byte) []byte {
 		out = append(out, 0xFF, marker)
 		out = binary.BigEndian.AppendUint16(out, uint16(len(body)+2))
@@ -28,40 +28,47 @@ func jpegManyScans(ac int) []byte {
 		q[i] = 16
 	}
 	out = seg(out, 0xDB, q...)
-	out = seg(out, 0xC2, 8, 0, 64, 0, 64, 1, 1, 0x11, 0)
+	out = seg(out, 0xC2, 8, byte(side>>8), byte(side), byte(side>>8), byte(side), 1, 1, 0x11, 0)
 	out = seg(out, 0xC4, huff(0, 0)...)
-	out = seg(out, 0xC4, huff(1, 0x60)...) // end of band for 64 blocks and more
+	out = seg(out, 0xC4, huff(1, 0xE0)...) // end of band for 16384 blocks and more
 	out = seg(out, 0xDA, 1, 1, 0, 0, 0, 0)
-	out = append(out, make([]byte, 8)...)
+	blocks := (side / 8) * (side / 8)
+	out = append(out, make([]byte, blocks/8)...)
 	for range ac {
 		out = seg(out, 0xDA, 1, 1, 0, 1, 63, 0)
-		out = append(out, 0x01) // the code, six length bits of zero, padding
+		out = append(out, make([]byte, 8)...) // four times the code and 14 length bits of zero
 	}
 	return append(out, 0xFF, 0xD9)
 }
 
 func TestJPEGScanPassLimit(t *testing.T) {
 	for _, c := range []struct {
-		scans, max int
-		ok         bool
+		side, scans, max int
+		ok               bool
 	}{
-		{100, 0, true},
-		{101, 0, false},
-		{10000, 0, false},
-		{101, 101, true},
-		{10000, -1, true},
-		{3, 2, false},
+		// 65536 blocks: the multiple decides.
+		{2048, 100, 0, true},
+		{2048, 101, 0, false},
+		{2048, 101, 101, true},
+		{2048, 1000, -1, true},
+		{2048, 1000, 0, false},
+		// 16384 blocks: 100 passes are below the 1<<22 blocks any file may cost.
+		{1024, 256, 0, true},
+		{1024, 257, 0, false},
+		{1024, 257, 2, false},
+		{64, 10000, 0, true},
 	} {
-		_, err := oneimage.DecodeBytes(jpegManyScans(c.scans-1), oneimage.WithLimits(oneimage.Limits{MaxScanPasses: c.max}))
+		lim := oneimage.Limits{MaxJPEGScanPasses: c.max, MaxExpansionRatio: -1}
+		_, err := oneimage.DecodeBytes(jpegManyScans(c.side, c.scans-1), oneimage.WithLimits(lim))
 		if c.ok {
 			if err != nil {
-				t.Errorf("%d scans, limit %d: %v", c.scans, c.max, err)
+				t.Errorf("%+v: %v", c, err)
 			}
 			continue
 		}
 		var le *oneimage.LimitError
-		if !errors.As(err, &le) || le.Limit != "scan passes" || le.Value != le.Max+1 {
-			t.Errorf("%d scans, limit %d: got %v, want the scan pass limit at the first pass too many", c.scans, c.max, err)
+		if !errors.As(err, &le) || le.Limit != "scan passes" {
+			t.Errorf("%+v: got %v, want the scan pass limit", c, err)
 		}
 	}
 }

@@ -234,8 +234,8 @@ func WithSourceLimits(l oneimage.Limits) Option {
 		if l.MaxFrameBytes != 0 {
 			p.srcLimits.MaxFrameBytes = l.MaxFrameBytes
 		}
-		if l.MaxScanPasses != 0 {
-			p.srcLimits.MaxScanPasses = l.MaxScanPasses
+		if l.MaxJPEGScanPasses != 0 {
+			p.srcLimits.MaxJPEGScanPasses = l.MaxJPEGScanPasses
 		}
 		return nil
 	}
