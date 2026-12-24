@@ -253,8 +253,19 @@ func (r *renderer) strokeOutline(c *rctx, path geom.Path) (*geom.Flat, bool) {
 	if len(ofl.Pts) <= 2*strokeResolveMaxPoints {
 		if res, ok := boolean.ResolveQuick(&ofl); ok {
 			ofl = res
-		} else if res, err := boolean.Resolve(&ofl, boolean.NonZero); err == nil {
-			ofl = res
+		} else {
+			res, work, err := boolean.ResolveStroke(&ofl)
+			if err == nil {
+				ofl = res
+			}
+			// Resolving is work the painted pixels don't show, so what goes
+			// beyond an honest outline's counts as painted pixels. A sum over
+			// the limit stays over it and the next check reports it.
+			extra := max(0, int64(work.Crossings)-strokeFreeCrossings)*workCrossing +
+				max(0, work.Tests-strokeFreeTests)/workTests
+			if extra > 0 {
+				_ = r.charge(extra)
+			}
 		}
 	}
 	return &ofl, true
@@ -511,15 +522,27 @@ func inheritedAttr(n *node, name string) (string, bool) {
 	return "", false
 }
 
-// styleOf computes the style of n by resolving its ancestors from the root.
+// styleOf computes the style of n by resolving its ancestors from the root,
+// once a render for each element: every reference to a clip path, mask, marker
+// or pattern asks again. The result is shared and must not be changed.
 func (r *renderer) styleOf(n *node) *style {
 	var chain []*node
+	var st *style
 	for p := n; p != nil; p = p.parent {
+		if st = r.styled[p]; st != nil {
+			break
+		}
 		chain = append(chain, p)
 	}
-	st := r.rootStyle()
+	if st == nil {
+		st = r.rootStyle()
+	}
+	if r.styled == nil {
+		r.styled = map[*node]*style{}
+	}
 	for i := len(chain) - 1; i >= 0; i-- {
 		st = r.resolveStyle(chain[i], st)
+		r.styled[chain[i]] = st
 	}
 	return st
 }
@@ -527,6 +550,7 @@ func (r *renderer) styleOf(n *node) *style {
 // hrefChain follows xlink:href of n through elements accepted by ok,
 // stopping at cycles and at the reference depth.
 func (r *renderer) hrefChain(n *node, ok func(*node) bool) []*node {
+	r.reread(n)
 	chain := []*node{n}
 	seen := map[*node]bool{n: true}
 	for len(chain) <= r.lim.MaxReferenceDepth {
@@ -535,6 +559,7 @@ func (r *renderer) hrefChain(n *node, ok func(*node) bool) []*node {
 			break
 		}
 		seen[t] = true
+		r.reread(t)
 		chain = append(chain, t)
 	}
 	return chain
@@ -614,6 +639,9 @@ func (r *renderer) gradientPainter(g *node, opacity float64, c *rctx, bb rect) (
 			if !k.isText() && k.ns == nsSVG && k.name == "stop" {
 				stopsSrc = n
 				break
+			}
+			if !k.isText() {
+				r.reread(k)
 			}
 		}
 		if stopsSrc != nil {

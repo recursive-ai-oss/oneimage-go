@@ -20,6 +20,14 @@ const (
 	workPoint = 16
 	// workShape is what any painted shape counts besides.
 	workShape = 256
+	// strokeFreeCrossings is how many crossings of one stroke outline with
+	// itself cost nothing extra, and workCrossing what each one after that
+	// counts; strokeFreeTests and workTests (tests to the pixel) likewise
+	// for the pairs of edges looked at.
+	strokeFreeCrossings = 1 << 16
+	workCrossing        = 1 << 8
+	strokeFreeTests     = 1 << 24
+	workTests           = 4
 )
 
 // freePaint is what any picture may paint, however small. Tests lower it.

@@ -201,6 +201,13 @@ type Limits struct {
 	// shapes. Default 1,000; dense maps and charts paint about a hundred times
 	// their canvas. A region of a picture has the budget of the whole.
 	MaxPaintPasses int
+	// MaxInstancedContent bounds what references make a render read again: an
+	// element drawn through use, a marker, pattern, mask or clip path, and a
+	// gradient, pattern, filter or text path each time it is referred to,
+	// count 16, and each of their attributes and properties 16 more than its
+	// characters. It stops a long attribute behind thousands of copies.
+	// Default 268,435,456.
+	MaxInstancedContent int
 }
 
 // DefaultLimits returns the limits a zero [Limits] stands for.
@@ -212,7 +219,7 @@ func DefaultLimits() Limits {
 		MaxCSSMatchSteps: 100_000_000, MaxTextCharacters: 1_000_000, MaxInstances: 500_000,
 		MaxReferenceDepth: 32, MaxLayerDepth: 32, MaxImageDepth: 3, MaxImageBytes: 16 << 20,
 		MaxTotalImageBytes: 64 << 20, MaxFilterPixels: 64_000_000, MaxFilterDepth: 4,
-		MaxPatternTilePixels: 16_000_000, MaxPaintPasses: 1000,
+		MaxPatternTilePixels: 16_000_000, MaxPaintPasses: 1000, MaxInstancedContent: 1 << 28,
 	}
 }
 
@@ -234,7 +241,7 @@ func (l *Limits) fields() []*int {
 		&l.MaxPathSegments, &l.MaxCSSBytes, &l.MaxCSSRules, &l.MaxCSSMatchSteps, &l.MaxTextCharacters,
 		&l.MaxInstances, &l.MaxReferenceDepth, &l.MaxLayerDepth, &l.MaxImageDepth, &l.MaxImageBytes,
 		&l.MaxTotalImageBytes, &l.MaxFilterPixels, &l.MaxFilterDepth, &l.MaxPatternTilePixels,
-		&l.MaxPaintPasses}
+		&l.MaxPaintPasses, &l.MaxInstancedContent}
 }
 
 // resolved fills zero fields with the defaults and turns negative fields into
@@ -271,6 +278,7 @@ func (l Limits) resolved() Limits {
 	f(&l.MaxFilterDepth, d.MaxFilterDepth)
 	f(&l.MaxPatternTilePixels, d.MaxPatternTilePixels)
 	f(&l.MaxPaintPasses, d.MaxPaintPasses)
+	f(&l.MaxInstancedContent, d.MaxInstancedContent)
 	return l
 }
 
@@ -296,7 +304,9 @@ type config struct {
 type sharedBudget struct {
 	imageBytes atomic.Int64
 	segments   atomic.Int64
-	textChars  atomic.Int64
+	// read is the content read again for references (see reread).
+	read      atomic.Int64
+	textChars atomic.Int64
 	// painted is shared by all the bands of a render.
 	painted *atomic.Int64
 	// maxPaint is what may be painted in all.

@@ -220,6 +220,7 @@ func (r *renderer) drawMarker(mk *node, c *rctx, v *mvertex, isStart bool, bb re
 	}
 	r.inUse++
 	defer func() { r.inUse-- }()
+	r.reread(mk)
 	mst := r.styleOf(mk)
 	mw := r.attrLen(mk, "markerWidth", 'x', mst, c.vp, 3)
 	mh := r.attrLen(mk, "markerHeight", 'y', mst, c.vp, 3)

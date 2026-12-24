@@ -194,11 +194,19 @@ func (r *renderer) clipMask(cp *node, c *rctx, bbox rect, bbOK bool, lr image.Re
 	}
 	w, h := lr.Dx(), lr.Dy()
 	cov := make([]float32, w*h)
+	r.reread(cp)
 	cst := r.styleOf(cp)
 	r.inUse++
 	defer func() { r.inUse-- }()
 	for _, k := range cp.kids {
-		if k.isText() || k.ns != nsSVG || isDisplayNone(k) {
+		if k.isText() {
+			continue
+		}
+		r.reread(k)
+		if err := r.cancelled(); err != nil {
+			return nil, err
+		}
+		if k.ns != nsSVG || isDisplayNone(k) {
 			continue
 		}
 		if err := r.countInstance(); err != nil {
@@ -225,6 +233,7 @@ func (r *renderer) clipMask(cp *node, c *rctx, bbox rect, bbOK bool, lr image.Re
 			}
 			km = km.mul(translate(r.attrLen(k, "x", 'x', ks, c.vp, 0), r.attrLen(k, "y", 'y', ks, c.vp, 0)))
 			child = t
+			r.reread(t)
 			ks = r.resolveStyle(t, ks)
 			if tt, ok := r.elemTransform(t, &rctx{ctm: ident, st: ks, vp: c.vp}, ks, nil); ok {
 				km = km.mul(tt)
@@ -383,6 +392,7 @@ func (r *renderer) maskCoverage(mn *node, c *rctx, bbox rect, bbOK bool, lr imag
 	if contentOBB {
 		m = m.mul(bboxMatrix(bbox))
 	}
+	r.reread(mn)
 	mst := r.styleOf(mn)
 	cc := &rctx{ctm: m, st: mst, vp: c.vp, dst: l}
 	if err := r.drawChildren(mn, cc); err != nil {

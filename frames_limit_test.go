@@ -164,3 +164,22 @@ func TestFramesTogetherAreBounded(t *testing.T) {
 		}
 	}
 }
+
+// Every entry of an icon counts at its picture's size, however the entries
+// share their data: 1,000 entries of 1036x1036 are within 2^30 pixels and of
+// 1037x1037 are not.
+func TestIconEntriesCountAgainstTotalPixels(t *testing.T) {
+	for _, c := range []struct {
+		side int
+		ok   bool
+	}{{1036, true}, {1037, false}} {
+		data := manySameICO(manySamePNG(c.side, 1, true), 1000)
+		im, err := oneimage.DecodeBytes(data, oneimage.WithFrameLimit(1))
+		var le *oneimage.LimitError
+		if c.ok && (err != nil || len(im.Frames) != 1) {
+			t.Errorf("1000 entries of %d: %v", c.side, err)
+		} else if !c.ok && (!errors.As(err, &le) || le.Limit != "total pixels") {
+			t.Errorf("1000 entries of %d: got %v, want the total pixels limit", c.side, err)
+		}
+	}
+}

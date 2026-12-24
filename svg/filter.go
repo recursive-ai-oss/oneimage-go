@@ -739,7 +739,18 @@ func (r *renderer) filterElementReach(fe *node, c *rctx, bb func() (rect, bool))
 	}
 	total := 0.0
 	for _, k := range content.kids {
-		if k.isText() || k.ns != nsSVG || !strings.HasPrefix(k.name, "fe") {
+		if k.isText() {
+			continue
+		}
+		// A primitive reads its own children too (transfer functions, merge
+		// nodes, lights).
+		r.reread(k)
+		for _, g := range k.kids {
+			if !g.isText() {
+				r.reread(g)
+			}
+		}
+		if k.ns != nsSVG || !strings.HasPrefix(k.name, "fe") {
 			continue
 		}
 		switch k.name {

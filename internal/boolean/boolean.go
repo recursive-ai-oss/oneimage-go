@@ -141,10 +141,60 @@ func Do(op Op, a *geom.Flat, ra Rule, b *geom.Flat, rb Rule) (geom.Flat, error) 
 	if len(segs) == 0 {
 		return geom.Flat{}, nil
 	}
-	pieces, err := snapRound(segs)
+	pieces, _, err := snapRound(segs, budget{MaxPieces, MaxTests})
 	if err != nil {
 		return geom.Flat{}, err
 	}
+	return assemble(op, pieces, ra, rb)
+}
+
+// What a stroke outline may ask of a resolve: at least StrokeCrossings
+// crossings with itself, or StrokeCrossingsPerEdge for each of its edges, and
+// at least StrokeTests pairs of edges to look at, or StrokeTestsPerEdge each.
+// An honest outline crosses itself about once or twice per edge; one that
+// runs over itself again and again has crossings in the square of its edges,
+// and resolving them costs seconds and gigabytes.
+const (
+	StrokeCrossings        = 1 << 18
+	StrokeCrossingsPerEdge = 4
+	StrokeTests            = 1 << 26
+	StrokeTestsPerEdge     = 64
+)
+
+// Work is what a resolve found to do.
+type Work struct {
+	Crossings int   // proper crossings of input edges
+	Tests     int64 // pairs of edges, and edges and grid points, looked at
+}
+
+// budget is the most a resolve may do.
+type budget struct {
+	crossings int
+	tests     int64
+}
+
+// ResolveStroke is Resolve under the non-zero rule for a stroke outline. It
+// gives up with ErrLimit, early, when the outline crosses itself too often;
+// the caller then fills the outline as it is, which the non-zero rule covers
+// the same way except along anti-aliased edges that run over one another.
+// The work done is returned in either case.
+func ResolveStroke(a *geom.Flat) (geom.Flat, Work, error) {
+	segs, err := addSegments(nil, a, 0)
+	if err != nil || len(segs) == 0 {
+		return geom.Flat{}, Work{}, err
+	}
+	pieces, w, err := snapRound(segs, budget{
+		max(StrokeCrossings, StrokeCrossingsPerEdge*len(segs)),
+		max(StrokeTests, StrokeTestsPerEdge*int64(len(segs))),
+	})
+	if err != nil {
+		return geom.Flat{}, w, err
+	}
+	res, err := assemble(Union, pieces, NonZero, NonZero)
+	return res, w, err
+}
+
+func assemble(op Op, pieces []piece, ra, rb Rule) (geom.Flat, error) {
 	inside := func(w [2]int32) bool {
 		ia := inRule(w[0], ra)
 		ib := inRule(w[1], rb)
@@ -214,12 +264,12 @@ type hotSet struct {
 
 func (h *hotSet) key(cx, cy int64) uint64 { return uint64(cx)<<32 | uint64(cy)&0xffffffff }
 
-func snapRound(segs []seg) ([]piece, error) {
+func snapRound(segs []seg, most budget) ([]piece, Work, error) {
 	// 1. crossings of input edges, rounded to the grid, join the vertices as hot pixels
 	var tests int64
-	cross, err := crossings(segs, &tests)
+	cross, err := crossings(segs, &tests, min(most.crossings, MaxPieces), min(most.tests, MaxTests))
 	if err != nil {
-		return nil, err
+		return nil, Work{len(cross), tests}, err
 	}
 	all := make([]pt, 0, 2*len(segs)+len(cross))
 	for _, s := range segs {
@@ -257,8 +307,8 @@ func snapRound(segs []seg) ([]piece, error) {
 			}
 			return true
 		})
-		if tests > MaxTests {
-			return nil, ErrLimit
+		if tests > min(most.tests, MaxTests) {
+			return nil, Work{len(cross), tests}, ErrLimit
 		}
 		// order along the edge by the projection of the centres
 		dx, dy := s.b.x-s.a.x, s.b.y-s.a.y
@@ -302,7 +352,7 @@ func snapRound(segs []seg) ([]piece, error) {
 		}
 		emit(s.b)
 		if len(pieces) > MaxPieces {
-			return nil, ErrLimit
+			return nil, Work{len(cross), tests}, ErrLimit
 		}
 	}
 
@@ -335,7 +385,7 @@ func snapRound(segs []seg) ([]piece, error) {
 			pieces = append(pieces, p)
 		}
 	}
-	return pieces, nil
+	return pieces, Work{len(cross), tests}, nil
 }
 
 func newHotSet(hot []pt) *hotSet {
@@ -443,7 +493,7 @@ func hitsPixel(s seg, h pt) bool {
 // crossings finds the proper crossings of the input edges and returns them
 // rounded to the grid. Touching edges need no entry: the touching vertex is
 // already a hot pixel.
-func crossings(segs []seg, tests *int64) ([]pt, error) {
+func crossings(segs []seg, tests *int64, maxCross int, maxTests int64) ([]pt, error) {
 	order := make([]int32, len(segs))
 	for i := range order {
 		order[i] = int32(i)
@@ -479,13 +529,13 @@ func crossings(segs []seg, tests *int64) ([]pt, error) {
 			*tests++
 			if p, ok := properCrossing(s, t); ok {
 				out = append(out, p)
-				if len(out) > MaxPieces {
-					return nil, ErrLimit
+				if len(out) > maxCross {
+					return out, ErrLimit
 				}
 			}
 		}
-		if *tests > MaxTests {
-			return nil, ErrLimit
+		if *tests > maxTests {
+			return out, ErrLimit
 		}
 		active = append(active, si)
 	}

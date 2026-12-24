@@ -460,6 +460,7 @@ func (r *renderer) collectText(n *node, st *style, vp [2]float64) ([]tchar, map[
 			tc.addText(k.text, f.st, f.n, f.path)
 			continue
 		}
+		r.rereadUsed(k)
 		if k.ns != nsSVG || isDisplayNone(k) || !r.conditionsPass(k) {
 			continue
 		}
@@ -1421,6 +1422,7 @@ func (r *renderer) pathSampler(tp *node, cache map[*node]*pathSampler) *pathSamp
 	if t == nil || t.ns != nsSVG {
 		return ps
 	}
+	r.reread(t)
 	var path geom.Path
 	var ok bool
 	switch t.name {

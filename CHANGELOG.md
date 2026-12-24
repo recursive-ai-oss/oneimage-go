@@ -7,20 +7,34 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Security
 
-- A cancelled context now stops the decoding of an animation, a multi-page TIFF or an icon between frames.
-- SVG: a small document can no longer paint without end through copies. What one render paints in all is bounded by
-  the new `svg.Limits.MaxPaintPasses` (default 1,000 times the pixels of the picture, and never below 1<<29
-  pixels; dense maps and charts need about a hundred times); beyond it rendering fails with a `LimitError`, and a cancelled context stops a long render.
-- SVG: many shapes painted by one gradient or pattern, and many nested viewports or markers, no longer take seconds
-  and gigabytes: stops and pattern tiles are made once a render, and a viewport clip is as large as the viewport.
 - **A small animation, multi-page TIFF or icon can no longer take gigabytes.** All frames, pages or entries of one
-  file are added up before they are decoded: past 1 GiB they must also stay within `MaxExpansionRatio` times the
-  file size. Entries of an icon that share their data now count against `MaxTotalPixels` too. Decoding an
-  animation, TIFF or icon with `WithFrameLimit` stops after those frames.
+  file are added up from their headers before any is decoded: an animation counts the full canvas for every frame,
+  a TIFF every page, an icon every entry at its picture's size even when entries share data, against
+  `MaxTotalPixels`.
+- **Calls that return all frames now refuse some files that decoded before:** `Decode`, `DecodeContext`,
+  `DecodeBytes`, `DecodeBytesContext`, `Source.Image` and `Source.Frame` hold every frame in memory, so past 1 GiB
+  the frames must also stay within `MaxExpansionRatio` times the file size. A user sees a `LimitError` named
+  "expansion ratio", for example for a 12 KB GIF of 500 frames on a 1000x1000 canvas. `WithFrameLimit` decodes the
+  first frames of such a file; raising `MaxExpansionRatio` decodes all of it.
 - **A JPEG with very many scans is refused.** Every scan costs a pass over the blocks it covers however little data
   it holds, so a file of 190 KB could take a minute of CPU. All scans together may now go over at most 100 times
   the picture's blocks (ordinary progressive files need fewer than ten), or 4,194,304 blocks for small pictures;
-  beyond that decoding fails with a `LimitError`. The new `Limits.MaxJPEGScanPasses` raises or lifts the bound.
+  beyond that decoding fails with a `LimitError`. The new `Limits.MaxJPEGScanPasses` (default 100) raises or lifts
+  the bound.
+- SVG: a small document can no longer paint without end through copies. What one render paints in all is bounded by
+  the new `svg.Limits.MaxPaintPasses` (default 1,000 times the pixels of the picture, and never below 1<<29
+  pixels; dense maps and charts need about a hundred times); beyond it rendering fails with a `LimitError`, and a
+  cancelled context stops a long render.
+- SVG: a long attribute, or a long run of skipped elements, behind thousands of references is no longer read
+  without bound. What `use`, markers, patterns, masks, clip paths, gradients, filters and text paths make a render
+  read again is bounded by the new `svg.Limits.MaxInstancedContent` (default 268,435,456); beyond it rendering fails
+  with a `LimitError`.
+- A stroked path that runs over itself again and again no longer takes seconds and gigabytes: past 262,144
+  self-crossings (and four per edge) its outline is filled without merging the overlaps, so anti-aliased edges
+  there can come out slightly darker. This applies to SVG and to the drawing calls.
+- SVG: many shapes painted by one gradient or pattern, and many nested viewports or markers, no longer take seconds
+  and gigabytes: stops and pattern tiles are made once a render, and a viewport clip is as large as the viewport.
+- A cancelled context now stops the decoding of an animation, a multi-page TIFF or an icon between frames.
 
 ### Changed
 
