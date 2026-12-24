@@ -7,6 +7,7 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Security
 
+- An icon or cursor whose many entries name one PNG picture no longer decodes it, and its colour profile, once per entry.
 - **A small animation, multi-page TIFF or icon can no longer take gigabytes.** All frames, pages or entries of one
   file are added up from their headers before any is decoded: an animation counts the full canvas for every frame,
   a TIFF every page, an icon every entry at its picture's size even when entries share data, against
