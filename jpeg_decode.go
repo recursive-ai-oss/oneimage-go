@@ -2,6 +2,7 @@ package oneimage
 
 import (
 	"image"
+	"sync/atomic"
 )
 
 // The JPEG decoder: marker parsing (T.81 Annex B), scan decoding for the
@@ -91,6 +92,10 @@ func (p *jpegICC) assemble() []byte {
 type jpegDec struct {
 	// scanned counts the blocks the scans so far have gone over.
 	scanned int64
+	// excess is what scanned goes over MaxJPEGScanPasses passes; the strips
+	// of one TIFF add theirs up in excessPool.
+	excess     int64
+	excessPool *atomic.Int64
 
 	data []byte
 	lim  Limits

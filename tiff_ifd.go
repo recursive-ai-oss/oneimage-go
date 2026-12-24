@@ -3,6 +3,7 @@ package oneimage
 import (
 	"encoding/binary"
 	"math"
+	"sync/atomic"
 )
 
 // TIFF container parsing: the header (TIFF 6.0 section 2, BigTIFF version 43),
@@ -95,6 +96,12 @@ type tiffFile struct {
 	big  bool
 	lim  Limits
 	par  int // goroutine cap of the call
+
+	// stripBytes adds up the encoded bytes of the strips and tiles this call
+	// decodes, and jpegExcess the blocks their JPEG scans go over beyond what
+	// each may by itself.
+	stripBytes int64
+	jpegExcess atomic.Int64
 }
 
 type tiffIFD struct {
@@ -211,12 +218,18 @@ func (f *tiffFile) readIFD(off uint64) (ifd tiffIFD, next uint64, err error) {
 	return ifd, next, nil
 }
 
+// tiffFreeEntries is the number of directory entries any file may hold.
+const tiffFreeEntries = 1 << 20
+
 // readIFDs walks the chain of directories. A chain that revisits a directory
 // is damaged; more than limit directories is a limit error.
 func (f *tiffFile) readIFDs(first uint64, limit int) ([]tiffIFD, error) {
 	var out []tiffIFD
 	seen := map[uint64]struct{}{}
 	off := first
+	// Directories of a sound file do not overlap, so all their entries fit the
+	// file; ones that do can declare a great many from a few bytes.
+	entries, maxEntries := 0, max(tiffFreeEntries, len(f.data)/6)
 	for off != 0 {
 		if _, dup := seen[off]; dup {
 			return nil, tiffFormatErr("the directory chain loops back to offset %d", off)
@@ -228,6 +241,9 @@ func (f *tiffFile) readIFDs(first uint64, limit int) ([]tiffIFD, error) {
 		ifd, next, err := f.readIFD(off)
 		if err != nil {
 			return nil, err
+		}
+		if entries += cap(ifd.entries); entries > maxEntries {
+			return nil, &LimitError{Format: tiffName, Limit: "directory entries", Value: int64(entries), Max: int64(maxEntries)}
 		}
 		out = append(out, ifd)
 		off = next
