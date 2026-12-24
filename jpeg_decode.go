@@ -85,6 +85,9 @@ func (p *jpegICC) assemble() []byte {
 }
 
 type jpegDec struct {
+	// scanned counts the blocks the scans so far have gone over.
+	scanned int64
+
 	data []byte
 	lim  Limits
 	par  int // goroutine cap of the call

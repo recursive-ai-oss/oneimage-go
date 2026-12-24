@@ -232,6 +232,9 @@ func (d *jpegDec) scan(b []byte) error {
 	ri := d.restart
 	rst := 0
 	total := mcuW * mcuH
+	if err := d.countScan(int64(total), int64(blocksPerMCU), single); err != nil {
+		return err
+	}
 	if !d.prog && !d.arith && ri > 0 && d.par > 1 && d.scanRestartParallel(sc, mcuW, mcuH, single) {
 		return nil
 	}
@@ -292,6 +295,24 @@ func (d *jpegDec) scan(b []byte) error {
 		c.scanID++
 	}
 	d.scans++
+	return nil
+}
+
+// countScan adds the blocks a scan is about to go over, total MCUs of
+// blocksPerMCU blocks (one block when the scan has a single component), and
+// refuses the scan when all scans together would pass Limits.MaxScanPasses.
+func (d *jpegDec) countScan(total, blocksPerMCU int64, single bool) error {
+	if single {
+		blocksPerMCU = 1
+	}
+	var own int64
+	for i := range d.comps {
+		own += int64(d.comps[i].pbw) * int64(d.comps[i].pbh)
+	}
+	d.scanned += total * blocksPerMCU
+	if limit := int64(d.lim.MaxScanPasses); d.scanned > limit*own {
+		return &LimitError{Format: jpegName, Limit: "scan passes", Value: (d.scanned + own - 1) / own, Max: limit}
+	}
 	return nil
 }
 

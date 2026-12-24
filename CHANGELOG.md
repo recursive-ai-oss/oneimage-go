@@ -5,6 +5,13 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Security
+
+- **A JPEG with very many scans is refused.** Every scan costs a pass over the blocks it covers however little data
+  it holds, so a file of 190 KB could take a minute of CPU. All scans together may now go over at most 100 times
+  the picture's blocks (ordinary progressive files need fewer than ten); beyond that decoding fails with a
+  `LimitError`. The new `Limits.MaxScanPasses` raises or lifts the bound.
+
 ### Changed
 
 - Requires onepdf 1.0.3.
