@@ -14,6 +14,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- JPEG: progressive scans that only end bands, and refinement scans over sparse blocks, decode several times faster,
+  with the same pixels.
 - Requires onepdf 1.0.3.
 
 ## [1.2.0] - 2026-12-24
