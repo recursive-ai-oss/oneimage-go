@@ -919,6 +919,9 @@ func (r *renderer) patternPainter(pn *node, opacity float64, c *rctx, bb rect) (
 		tile = r.budget.tiles.get(key)
 	}
 	if tile == nil {
+		if err := r.charge(int64(itw) * int64(ith)); err != nil {
+			return nil, false, err
+		}
 		tile = newLayer(image.Rect(0, 0, itw, ith))
 		st := r.styleOf(content)
 		tc := &rctx{ctm: cm, st: st, vp: vp, dst: tile}

@@ -191,6 +191,15 @@ type Limits struct {
 	// MaxPatternTilePixels bounds a pattern tile in device pixels; a larger
 	// tile is drawn coarser, not refused. Default 16 million.
 	MaxPatternTilePixels int
+	// MaxPaintedPixels bounds the pixels one render paints in all: what every
+	// shape, text and image fills, what every layer composites, and the
+	// buffers of masks, clips, filters and pattern tiles, with each copy made
+	// by use, markers and patterns counted again. A small document can ask for
+	// any amount of this within the other limits. Default 1<<34 (over 17
+	// thousand million), about ten times what dense maps and charts paint at
+	// 4000 pixels, so it stops runaway documents after tens of seconds of CPU
+	// time; lower it, or set a deadline on the context, for tighter bounds.
+	MaxPaintedPixels int64
 }
 
 // DefaultLimits returns the limits a zero [Limits] stands for.
@@ -202,7 +211,7 @@ func DefaultLimits() Limits {
 		MaxCSSMatchSteps: 100_000_000, MaxTextCharacters: 1_000_000, MaxInstances: 500_000,
 		MaxReferenceDepth: 32, MaxLayerDepth: 32, MaxImageDepth: 3, MaxImageBytes: 16 << 20,
 		MaxTotalImageBytes: 64 << 20, MaxFilterPixels: 64_000_000, MaxFilterDepth: 4,
-		MaxPatternTilePixels: 16_000_000,
+		MaxPatternTilePixels: 16_000_000, MaxPaintedPixels: 1 << 34,
 	}
 }
 
@@ -214,6 +223,7 @@ func UnrestrictedLimits() Limits {
 	for _, f := range l.fields() {
 		*f = -1
 	}
+	l.MaxPaintedPixels = -1
 	return l
 }
 
@@ -259,6 +269,11 @@ func (l Limits) resolved() Limits {
 	f(&l.MaxFilterPixels, d.MaxFilterPixels)
 	f(&l.MaxFilterDepth, d.MaxFilterDepth)
 	f(&l.MaxPatternTilePixels, d.MaxPatternTilePixels)
+	if l.MaxPaintedPixels == 0 {
+		l.MaxPaintedPixels = d.MaxPaintedPixels
+	} else if l.MaxPaintedPixels < 0 {
+		l.MaxPaintedPixels = math.MaxInt64
+	}
 	return l
 }
 
@@ -285,13 +300,14 @@ type sharedBudget struct {
 	imageBytes atomic.Int64
 	segments   atomic.Int64
 	textChars  atomic.Int64
-	// tiles is shared by all the bands of a render.
-	tiles *tileCache
+	// painted is shared by all the bands of a render.
+	painted *atomic.Int64
+	tiles   *tileCache
 }
 
 // newBudget returns a budget that already holds the given path segments.
 func newBudget(segments int64) *sharedBudget {
-	b := &sharedBudget{tiles: new(tileCache)}
+	b := &sharedBudget{painted: new(atomic.Int64), tiles: new(tileCache)}
 	b.segments.Store(segments)
 	return b
 }

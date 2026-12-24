@@ -438,6 +438,9 @@ func (r *renderer) runFilterItem(it *filterItem, c *rctx, l *layer, bb func() (r
 	if it.ref != nil {
 		out, err = fc.runElement(it.ref)
 	} else {
+		if err := r.chargeArea(reg); err != nil {
+			return nil, err
+		}
 		out, err = fc.runFunction(it)
 	}
 	if err != nil {
@@ -493,6 +496,9 @@ func (fc *fctx) runElement(fe *node) (*fimg, error) {
 	}
 	if count > r.lim.MaxFilterPrimitives {
 		return nil, errLimit("filter primitives", int64(count), int64(r.lim.MaxFilterPrimitives))
+	}
+	if err := r.charge(int64(count) * int64(fc.reg.Dx()) * int64(fc.reg.Dy())); err != nil {
+		return nil, err
 	}
 	fst := r.styleOf(content)
 	for _, k := range content.kids {

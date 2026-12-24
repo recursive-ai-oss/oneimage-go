@@ -54,7 +54,9 @@ type renderer struct {
 	inUse    int
 	cycCache map[*node]bool
 	patDepth int
-	// stops are the colour stops of the gradients already read.
+	// pending is painted pixels not yet added to the budget, and stops the
+	// colour stops of the gradients already read.
+	pending     int64
 	stops       map[*node][]stopT
 	layerPool   [][]float32     // zeroed buffers of finished layers
 	filterOwner *node           // the element whose filter is running
@@ -223,6 +225,8 @@ func (d *Document) renderRegion(ctx context.Context, width, height int, region i
 	budgets[0] = rb
 	for i := 1; i < nb; i++ {
 		budgets[i] = newBudget(d.cfg.budget.segments.Load())
+		// What is painted adds up over the bands.
+		budgets[i].painted = rb.painted
 		budgets[i].tiles = rb.tiles
 	}
 	errs := make([]error, nb)
@@ -319,7 +323,10 @@ func (d *Document) drawOnto(r *renderer, l *layer, base mat) error {
 			}
 		}
 	}
-	return r.renderRoot(root, &rctx{ctm: m, st: st, vp: vp, dst: l})
+	if err := r.renderRoot(root, &rctx{ctm: m, st: st, vp: vp, dst: l}); err != nil {
+		return err
+	}
+	return r.flushWork()
 }
 
 func (r *renderer) renderRoot(root *node, c *rctx) error {
@@ -791,6 +798,15 @@ func (r *renderer) drawEffects(n *node, c *rctx, draw func(*rctx) error) error {
 	defer func() { r.layerDepth-- }()
 	l := r.getLayer(lrect)
 	defer r.putLayer(l)
+	// Each clip or mask is another buffer of the layer's size; the layer itself
+	// counts what is composited from it, below.
+	for _, on := range [...]bool{clipNode != nil, clipShape != nil, maskNode != nil, maskLayers != nil, fok} {
+		if on {
+			if err := r.chargeArea(l.r); err != nil {
+				return err
+			}
+		}
+	}
 	cc := *fc
 	cc.dst = l
 	if err := draw(&cc); err != nil {
@@ -846,6 +862,9 @@ func (r *renderer) drawEffects(n *node, c *rctx, draw func(*rctx) error) error {
 			return err
 		}
 		l.multiplyMask(m)
+	}
+	if err := r.chargeArea(compositeArea(c.dst, l, comp)); err != nil {
+		return err
 	}
 	compositeLayerComp(c.dst, l, float32(opacity), mode, comp)
 	return nil
@@ -929,6 +948,9 @@ func (r *renderer) withClipPath(c *rctx, p geom.Path, m mat, draw func(*rctx) er
 	if box.x0 <= box.x1 && box.y0 <= box.y1 {
 		at := func(v float64) int { return int(min(max(v, -1<<30), 1<<30)) }
 		lr = lr.Intersect(image.Rect(at(math.Floor(box.x0))-1, at(math.Floor(box.y0))-1, at(math.Ceil(box.x1))+1, at(math.Ceil(box.y1))+1))
+	}
+	if err := r.chargeArea(lr); err != nil {
+		return err
 	}
 	l := r.getLayer(lr)
 	defer r.putLayer(l)

@@ -236,6 +236,10 @@ func (r *renderer) clipMask(cp *node, c *rctx, bbox rect, bbOK bool, lr image.Re
 		if ks.hidden {
 			continue
 		}
+		// Each child of a clip path is drawn into a mask of its own.
+		if err := r.chargeArea(lr); err != nil {
+			return nil, err
+		}
 		var childCov []float32
 		switch child.name {
 		case "text":
@@ -371,6 +375,9 @@ func (r *renderer) maskCoverage(mn *node, c *rctx, bbox rect, bbOK bool, lr imag
 	r.layerDepth++
 	r.inUse++
 	defer func() { r.layerDepth--; r.inUse-- }()
+	if err := r.chargeArea(lr); err != nil {
+		return nil, err
+	}
 	l := newLayer(lr)
 	m := c.ctm
 	if contentOBB {
