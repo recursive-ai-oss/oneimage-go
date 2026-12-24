@@ -25,6 +25,10 @@ versions follow [Semantic Versioning](https://semver.org/).
   the new `svg.Limits.MaxPaintPasses` (default 1,000 times the pixels of the picture, and never below 1<<29
   pixels; dense maps and charts need about a hundred times); beyond it rendering fails with a `LimitError`, and a
   cancelled context stops a long render.
+- SVG: a kilobyte of groups that each use the next twice, with a gradient, pattern, mask, clip path or filter on
+  them, can no longer run for hours while being measured: elements measured through `use` are held to twice
+  `MaxInstances`. Filters and patterns full of ignored elements, chains of mask links and very small mask, clip and
+  filter buffers referred to thousands of times are also counted against the existing limits.
 - SVG: a long attribute, or a long run of skipped elements, behind thousands of references is no longer read
   without bound. What `use`, markers, patterns, masks, clip paths, gradients, filters and text paths make a render
   read again is bounded by the new `svg.Limits.MaxInstancedContent` (default 268,435,456); beyond it rendering fails

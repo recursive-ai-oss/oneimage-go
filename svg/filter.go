@@ -497,7 +497,7 @@ func (fc *fctx) runElement(fe *node) (*fimg, error) {
 	if count > r.lim.MaxFilterPrimitives {
 		return nil, errLimit("filter primitives", int64(count), int64(r.lim.MaxFilterPrimitives))
 	}
-	if err := r.charge(int64(count) * int64(fc.reg.Dx()) * int64(fc.reg.Dy())); err != nil {
+	if err := r.charge(int64(count) * (int64(fc.reg.Dx())*int64(fc.reg.Dy()) + workShape)); err != nil {
 		return nil, err
 	}
 	fst := r.styleOf(content)
@@ -508,6 +508,8 @@ func (fc *fctx) runElement(fe *node) (*fimg, error) {
 		if err := r.cancelled(); err != nil {
 			return nil, err
 		}
+		// A primitive reads its children again at every application.
+		r.budget.read.Add(int64(len(k.kids)))
 		fc.prim = k
 		fc.pst = r.resolveStyle(k, fst)
 		out, err := fc.primitive(k)

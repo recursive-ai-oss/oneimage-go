@@ -18,7 +18,8 @@ const (
 	// workPoint is what one point of a flattened outline counts, for the edge
 	// it adds to the rasteriser.
 	workPoint = 16
-	// workShape is what any painted shape counts besides.
+	// workShape is what any painted shape, buffer or filter primitive counts
+	// besides.
 	workShape = 256
 	// strokeFreeCrossings is how many crossings of one stroke outline with
 	// itself cost nothing extra, and workCrossing what each one after that
@@ -51,9 +52,10 @@ func (r *renderer) charge(n int64) error {
 	return r.flushWork()
 }
 
-// chargeArea counts a buffer of the pixels of rc.
+// chargeArea counts a buffer of the pixels of rc, and what making one costs
+// however small it is.
 func (r *renderer) chargeArea(rc image.Rectangle) error {
-	return r.charge(int64(rc.Dx()) * int64(rc.Dy()))
+	return r.charge(int64(rc.Dx())*int64(rc.Dy()) + workShape)
 }
 
 // flushWork adds what is pending to the render's sum and reports a sum beyond

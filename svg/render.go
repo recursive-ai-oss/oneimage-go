@@ -53,7 +53,11 @@ type renderer struct {
 	budget   *sharedBudget
 	inUse    int
 	cycCache map[*node]bool
-	patDepth int
+	// measured counts elements measured for bounding boxes through
+	// references; maskLoops remembers which masks lead back to themselves.
+	measured  int64
+	maskLoops map[*node]bool
+	patDepth  int
 	// pending is painted pixels not yet added to the budget, and stops the
 	// colour stops of the gradients already read.
 	pending     int64
@@ -70,6 +74,9 @@ type renderer struct {
 func (r *renderer) cancelled() error {
 	if max := int64(r.lim.MaxInstancedContent); r.budget.read.Load() > max {
 		return errLimit("instanced content", max+1, max)
+	}
+	if max := r.maxMeasured(); r.measured > max {
+		return errLimit("instances", max+1, max)
 	}
 	if r.ctx == nil {
 		return nil

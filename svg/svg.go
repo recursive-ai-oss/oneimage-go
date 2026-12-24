@@ -170,7 +170,10 @@ type Limits struct {
 	// the same document does; see [Limits] on what the later bands cost.
 	MaxTextCharacters int
 	// MaxInstances bounds the elements drawn through use, symbol, markers,
-	// patterns, masks and clip paths. Default 500,000.
+	// patterns, masks and clip paths. Elements measured through use for a
+	// bounding box, which a gradient, pattern, mask, clip path or filter on
+	// it asks for, are counted apart and held to twice as many. Default
+	// 500,000.
 	MaxInstances int
 	// MaxReferenceDepth bounds chains of references (use to use, clip path
 	// to clip path, pattern, marker, filter and mask chains). Default 32.
@@ -195,17 +198,18 @@ type Limits struct {
 	// the pixels of the whole picture at the size rendered: what every shape,
 	// text and image fills, what every layer composites, and the buffers of
 	// masks, clips, filters and pattern tiles, with each copy made by use,
-	// markers and patterns counted again. A small document can ask for any
+	// markers and patterns counted again. Each shape, buffer and filter
+	// primitive counts 256 pixels besides. A small document can ask for any
 	// amount of this within the other limits. Every picture may paint 1<<29
 	// pixels, whatever its size, so that small pictures may hold very many
 	// shapes. Default 1,000; dense maps and charts paint about a hundred times
 	// their canvas. A region of a picture has the budget of the whole.
 	MaxPaintPasses int
 	// MaxInstancedContent bounds what references make a render read again: an
-	// element drawn through use, a marker, pattern, mask or clip path, and a
-	// gradient, pattern, filter or text path each time it is referred to,
-	// count 16, and each of their attributes and properties 16 more than its
-	// characters. It stops a long attribute behind thousands of copies.
+	// element drawn through use, a marker, pattern, mask or clip path, or
+	// measured through use, and a gradient, pattern, filter or text path each
+	// time it is referred to, count 16, each of their attributes and
+	// properties 16 more than its characters, and each child 1. It stops a long attribute behind thousands of copies.
 	// Default 268,435,456.
 	MaxInstancedContent int
 	// MaxTotalImagePixels bounds the decoded pixels of the raster pictures
