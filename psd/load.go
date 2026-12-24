@@ -16,6 +16,7 @@ import (
 type ReadOption func(*readConfig)
 
 type readConfig struct {
+	once      bool // the document is rendered once, so no tiles are kept
 	lim       Limits
 	ilim      oneimage.Limits
 	drawFills bool
@@ -36,6 +37,9 @@ func WithParallelism(n int) ReadOption { return func(c *readConfig) { c.par = n 
 // instead of straight colours. The default is false (the matte is removed).
 // Only [NewFormat] reads it; [Parse] always works on the layers.
 func WithKeepMatte(on bool) ReadOption { return func(c *readConfig) { c.keepMatte = on } }
+
+// onceOnly marks a document read only to be flattened.
+func onceOnly(c *readConfig) { c.once = true }
 
 // WithLimits sets the PSD structure limits (default [DefaultLimits]).
 func WithLimits(l Limits) ReadOption { return func(c *readConfig) { c.lim = l } }
@@ -297,6 +301,9 @@ func buildFile(p *parsed, c *readConfig) (*File, error) {
 		dd = 8 // CMYK converts to 8-bit RGB
 	}
 	dopts := layers.DocumentOptions{Format: docFormat(dd), Spill: c.spill}
+	if c.once {
+		dopts.RenderCacheBytes = -1
+	}
 	doc, err := layers.NewDocument(h.w, h.h, dopts)
 	if err != nil {
 		return nil, err

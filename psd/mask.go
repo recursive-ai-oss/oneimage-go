@@ -97,7 +97,21 @@ func (f *File) readMask(l layers.Layer, rec *rawLayer, p *parsed, c *readConfig,
 		if area.Empty() {
 			area = f.doc.Bounds()
 		}
-		if vec, ok := vectorRaster(vm.Data, area, f.doc.Width(), f.doc.Height()); ok {
+		if subs, filled, ok := parseVectorMask(vm.Data); ok && len(subs) > 0 {
+			docW, docH := f.doc.Width(), f.doc.Height()
+			boxes, used, cost := vectorPlan(subs, filled, area, docW, docH)
+			// Outside its paths a mask that does not start filled is empty,
+			// so it need be no larger than they are. A feathered raster mask
+			// blurs from its own edges, so that one keeps its size.
+			if !filled && (raster == nil || raster.Feather() == 0) {
+				area = used
+			}
+			// The pixels the mask takes count with the layers' own.
+			p.pixels += max(int64(area.Dx())*int64(area.Dy()), cost)
+			if p.pixels > c.ilim.MaxTotalPixels {
+				return limitErr("total layer pixels", p.pixels, c.ilim.MaxTotalPixels)
+			}
+			vec := vectorRaster(subs, filled, boxes, area, docW, docH)
 			st.vectorMask = true
 			if raster == nil {
 				m, err := layers.NewLayerMaskFromImage(vec, area.Min.X, area.Min.Y)

@@ -6,10 +6,12 @@ import (
 	"errors"
 	"image"
 	"io"
+	"math"
 	"sync"
 
 	"recursiveai.org/go/oneimage"
 	"recursiveai.org/go/oneimage/internal/par"
+	"recursiveai.org/go/oneimage/layers"
 )
 
 func image16rect(w, h int) image.Rectangle { return image.Rect(0, 0, w, h) }
@@ -223,12 +225,15 @@ func cmykProfile(rs []Resource) *oneimage.Profile {
 
 // fromLayers renders the layered document when the file has no merged image.
 func (d Decoder) fromLayers(ctx context.Context, data []byte, lim oneimage.Limits, par int) (*oneimage.Image, error) {
-	f, err := ParseContext(ctx, data, WithLimits(d.Limits), WithImageLimits(lim), WithParallelism(par))
+	f, err := ParseContext(ctx, data, WithLimits(d.Limits), WithImageLimits(lim), WithParallelism(par), onceOnly)
 	if err != nil {
 		return nil, err
 	}
 	if f.doc.Root().Len() == 0 {
 		return nil, fmtErr("the file has no merged image and no layers")
+	}
+	if err := checkPaint(f.doc, d.Limits.Resolved().MaxPaintPasses); err != nil {
+		return nil, err
 	}
 	img, err := f.doc.RenderContext(ctx)
 	if err != nil {
@@ -395,3 +400,49 @@ func (p *parsed) mergedSamples(lim Limits, ilim oneimage.Limits) (*samples, erro
 }
 
 var _ io.Reader
+
+// paintFreePixels is what flattening may paint whatever the canvas's size.
+const paintFreePixels = 1 << 29
+
+// checkPaint adds up what flattening the layers of doc paints: a small file
+// may hold thousands of layers that each cover a large canvas.
+func checkPaint(doc *layers.Document, passes int) error {
+	canvas := doc.Bounds()
+	size := int64(canvas.Dx()) * int64(canvas.Dy())
+	limit := int64(math.MaxInt64)
+	if int64(passes) <= limit/size {
+		limit = max(paintFreePixels, int64(passes)*size)
+	}
+	var painted int64
+	// walk returns the box of what the group's layers cover.
+	var walk func(g *layers.GroupLayer) image.Rectangle
+	walk = func(g *layers.GroupLayer) image.Rectangle {
+		var box image.Rectangle
+		for _, l := range g.Layers() {
+			if !l.Visible() || painted > limit {
+				continue
+			}
+			area := canvas
+			switch t := l.(type) {
+			case *layers.PixelLayer:
+				r := t.Pixels().Rect
+				area = r.Sub(r.Min).Add(t.Offset()).Intersect(canvas)
+			case *layers.GroupLayer:
+				area = walk(t)
+			}
+			n := int64(area.Dx()) * int64(area.Dy())
+			times := int64(1)
+			if st := l.Style(); st != nil {
+				times += int64(len(st.Effects))
+			}
+			painted += n * times
+			box = box.Union(area)
+		}
+		return box
+	}
+	walk(doc.Root())
+	if painted > limit {
+		return limitErr("painted pixels", painted, limit)
+	}
+	return nil
+}
