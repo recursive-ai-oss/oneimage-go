@@ -93,24 +93,8 @@ func (f *File) readMask(l layers.Layer, rec *rawLayer, p *parsed, c *readConfig,
 		raster = m
 	}
 	if vm != nil && flags&8 == 0 || vm != nil && raster == nil {
-		area := image.Rect(rec.left, rec.top, max(rec.right, rec.left), max(rec.bottom, rec.top))
-		if area.Empty() {
-			area = f.doc.Bounds()
-		}
-		if subs, filled, ok := parseVectorMask(vm.Data); ok && len(subs) > 0 {
+		if subs, filled, boxes, area, _, ok := planMask(rec, f.doc.Width(), f.doc.Height()); ok {
 			docW, docH := f.doc.Width(), f.doc.Height()
-			boxes, used, cost := vectorPlan(subs, filled, area, docW, docH)
-			// Outside its paths a mask that does not start filled is empty,
-			// so it need be no larger than they are. A feathered raster mask
-			// blurs from its own edges, so that one keeps its size.
-			if !filled && (raster == nil || raster.Feather() == 0) {
-				area = used
-			}
-			// The pixels the mask takes count with the layers' own.
-			p.pixels += max(int64(area.Dx())*int64(area.Dy()), cost)
-			if p.pixels > c.ilim.MaxTotalPixels {
-				return limitErr("total layer pixels", p.pixels, c.ilim.MaxTotalPixels)
-			}
 			vec := vectorRaster(subs, filled, boxes, area, docW, docH)
 			st.vectorMask = true
 			if raster == nil {
@@ -157,4 +141,54 @@ func multiplyMasks(m *layers.LayerMask, vec *image.Gray, area image.Rectangle) *
 	out.SetDensity(m.Density())
 	out.SetFeather(m.Feather())
 	return out
+}
+
+// vectorBlock is the layer's vector mask block, nil when it has none.
+func vectorBlock(rec *rawLayer) *Block {
+	if b := rec.block("vmsk"); b != nil {
+		return b
+	}
+	return rec.block("vsms")
+}
+
+// planMask works out what rasterising the layer's vector mask on a docW by
+// docH document takes: its paths, the area of the mask and the number of
+// pixels to be gone over. ok is false when there is nothing to rasterise.
+func planMask(rec *rawLayer, docW, docH int) (subs []vsubpath, filled bool, boxes []image.Rectangle, area image.Rectangle, cost int64, ok bool) {
+	vm := vectorBlock(rec)
+	if vm == nil {
+		return
+	}
+	// A raster mask beside the vector one may already be the rendered path,
+	// and a feathered one blurs from its own edges.
+	mh, headed := parseMaskHeader(rec.maskData)
+	var user, real bool
+	for _, ch := range rec.chans {
+		user = user || ch.id == -2
+		real = real || ch.id == -3
+	}
+	raster := headed && (user || real && mh.hasReal)
+	flags := mh.flags
+	if mh.hasReal && real {
+		flags = mh.realFlags
+	}
+	if raster && flags&8 != 0 {
+		return
+	}
+	subs, filled, ok = parseVectorMask(vm.Data)
+	if !ok || len(subs) == 0 {
+		ok = false
+		return
+	}
+	area = image.Rect(rec.left, rec.top, max(rec.right, rec.left), max(rec.bottom, rec.top))
+	if area.Empty() {
+		area = image.Rect(0, 0, docW, docH)
+	}
+	boxes, used, cost := vectorPlan(subs, filled, area, docW, docH)
+	// Outside its paths a mask that does not start filled is empty, so it need
+	// be no larger than they are.
+	if !filled && !(raster && mh.feather > 0) {
+		area = used
+	}
+	return subs, filled, boxes, area, max(int64(area.Dx())*int64(area.Dy()), cost), true
 }

@@ -316,6 +316,15 @@ func buildFile(p *parsed, c *readConfig) (*File, error) {
 	if h.mode == ModeCMYK {
 		cmykProf = cmykProfile(p.resources)
 	}
+	// The pixels of every vector mask count with the layers' own, and all of
+	// them before the first is rasterised.
+	pixels := p.pixels
+	for i := range p.layers {
+		_, _, _, _, cost, _ := planMask(&p.layers[i], h.w, h.h)
+		if pixels += cost; pixels > c.ilim.MaxTotalPixels {
+			return nil, limitErr("total layer pixels", pixels, c.ilim.MaxTotalPixels)
+		}
+	}
 	f.loadPatterns(p, c)
 	stack := []*groupFrame{{}}
 	var budgetPix int64
