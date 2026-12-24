@@ -76,8 +76,12 @@ func clampPlays(n uint32) int {
 }
 
 func (pngDecoder) Decode(data []byte, req *DecodeRequest) (*Image, error) {
+	return decodePNG(data, req, pngParseOpts{})
+}
+
+func decodePNG(data []byte, req *DecodeRequest, o pngParseOpts) (*Image, error) {
 	lim := req.Limits.Resolved()
-	f, err := parsePNG(data, lim, pngParseOpts{})
+	f, err := parsePNG(data, lim, o)
 	if err != nil {
 		return nil, err
 	}

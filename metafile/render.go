@@ -126,6 +126,9 @@ func (d *Document) RenderContext(ctx context.Context, opts ...Option) (*oneimage
 	sx, sy := safeDivOne(float64(c.w), pr.Width()), safeDivOne(float64(c.h), pr.Height())
 	r.base = Matrix{sx, 0, 0, sy, -pr.Left * sx, -pr.Top * sy}
 	r.cur = r.base
+	if err := checkPaint(d.cmds, r.base, c.w, c.h, d.passes); err != nil {
+		return nil, err
+	}
 	if len(d.cmds) >= renderBandMinCmds && c.w*c.h >= 1<<14 {
 		if done, err := r.renderPrepared(ctx, d.cmds); done {
 			if err != nil {

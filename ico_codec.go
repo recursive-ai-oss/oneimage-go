@@ -187,6 +187,13 @@ func (icoDecoder) Decode(data []byte, req *DecodeRequest) (*Image, error) {
 		return nil, err
 	}
 	spans = spans[:kept]
+	// Entries may name the same bytes: a PNG picture is decoded once and
+	// copied for the others.
+	type decoded struct {
+		size int
+		pm   *Pixmap
+	}
+	pngs := map[int]decoded{}
 	for i, s := range spans {
 		if err := req.cancelled(); err != nil {
 			return nil, err
@@ -194,11 +201,20 @@ func (icoDecoder) Decode(data []byte, req *DecodeRequest) (*Image, error) {
 		entry := data[s[0] : s[0]+s[1]]
 		var fr image.Image
 		if info.Entries[i].PNG {
-			sub, err := pngDecoder{}.Decode(entry, &DecodeRequest{Limits: lim, FrameLimit: 1})
-			if err != nil {
-				return nil, fmt.Errorf("entry %d: %w", i, err)
+			// A picture that decoded from fewer bytes decodes the same from more.
+			if p, ok := pngs[s[0]]; ok && s[1] >= p.size {
+				fr = p.pm.Clone()
+			} else {
+				// The entry's own metadata is not kept, so it is not decompressed.
+				sub, err := decodePNG(entry, &DecodeRequest{Limits: lim, FrameLimit: 1}, pngParseOpts{light: true})
+				if err != nil {
+					return nil, fmt.Errorf("entry %d: %w", i, err)
+				}
+				fr = sub.Frames[0].Image
+				if pm, ok := fr.(*Pixmap); ok {
+					pngs[s[0]] = decoded{s[1], pm}
+				}
 			}
-			fr = sub.Frames[0].Image
 		} else {
 			d, err := parseDIB(entry, lim, true)
 			if err != nil {

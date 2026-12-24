@@ -3,6 +3,7 @@ package psd
 import (
 	"image"
 	"image/color"
+	"math"
 
 	"recursiveai.org/go/oneimage"
 )
@@ -77,44 +78,115 @@ func subpathPath(s vsubpath, w, h float64) (oneimage.Path, bool) {
 	return p, err == nil
 }
 
-// vectorRaster rasterises the mask's paths over area (document pixels, the
-// paths are in document fractions) with the non-zero rule; subpaths combine
-// by their operation (combine, subtract, intersect, exclude).
-func vectorRaster(data []byte, area image.Rectangle, docW, docH int) (*image.Gray, bool) {
-	subs, filled, ok := parseVectorMask(data)
-	if !ok || len(subs) == 0 || area.Empty() {
-		return nil, false
+// vectorPlan works out what rasterising the paths over area (document pixels,
+// the path coordinates being in document fractions) takes: the box of each
+// subpath, the part of area they can cover together (one pixel at area's
+// corner when none does) and the number of pixels to be gone over.
+func vectorPlan(subs []vsubpath, filled bool, area image.Rectangle, docW, docH int) (boxes []image.Rectangle, used image.Rectangle, cost int64) {
+	pixels := func(r image.Rectangle) int64 { return int64(r.Dx()) * int64(r.Dy()) }
+	coord := func(v float64) int { return int(max(-1<<30, min(1<<30, v))) }
+	var support image.Rectangle
+	if filled {
+		support = area
 	}
+	first := true
+	boxes = make([]image.Rectangle, len(subs))
+	for i, s := range subs {
+		if len(s.knots) < 2 || !s.closed {
+			continue
+		}
+		x0, y0, x1, y1 := math.Inf(1), math.Inf(1), math.Inf(-1), math.Inf(-1)
+		for _, k := range s.knots {
+			for j := 0; j < 6; j += 2 {
+				x0, x1 = min(x0, k[j]*float64(docW)), max(x1, k[j]*float64(docW))
+				y0, y1 = min(y0, k[j+1]*float64(docH)), max(y1, k[j+1]*float64(docH))
+			}
+		}
+		b := image.Rect(coord(math.Floor(x0))-1, coord(math.Floor(y0))-1, coord(math.Ceil(x1))+1, coord(math.Ceil(y1))+1).Intersect(area)
+		boxes[i] = b
+		cost += pixels(b)
+		used = used.Union(b)
+		switch {
+		case first && !filled:
+			support = b
+		case s.op == 3:
+			cost += pixels(support) - pixels(support.Intersect(b))
+			support = support.Intersect(b)
+		case s.op != 2:
+			support = support.Union(b)
+		}
+		first = false
+	}
+	if used.Empty() {
+		used = image.Rectangle{Min: area.Min, Max: area.Min.Add(image.Pt(1, 1))}.Intersect(area)
+	}
+	return boxes, used, cost
+}
+
+// vectorRaster rasterises the mask's paths over area with the non-zero rule;
+// subpaths combine by their operation (combine, subtract, intersect, exclude).
+// Each path is drawn only in its box from vectorPlan, clipped to area.
+func vectorRaster(subs []vsubpath, filled bool, boxes []image.Rectangle, area image.Rectangle, docW, docH int) *image.Gray {
 	w, h := area.Dx(), area.Dy()
 	acc := make([]float64, w*h)
+	var support image.Rectangle // where acc may be other than zero
 	if filled {
 		for i := range acc {
 			acc[i] = 1
 		}
+		support = image.Rect(0, 0, w, h)
 	}
 	first := true
-	for _, s := range subs {
+	for k, s := range subs {
 		p, ok := subpathPath(s, float64(docW), float64(docH))
 		if !ok || !s.closed {
 			continue
 		}
-		pm := oneimage.NewPixmap(image.Rect(0, 0, w, h), oneimage.NRGBA8)
-		if err := pm.FillPath(oneimage.SolidBrush(color.NRGBA{255, 255, 255, 255}), p.Translate(float64(-area.Min.X), float64(-area.Min.Y))); err != nil {
-			continue
+		b := boxes[k].Intersect(area)
+		var pm *oneimage.Pixmap
+		if !b.Empty() {
+			pm = oneimage.NewPixmap(image.Rect(0, 0, b.Dx(), b.Dy()), oneimage.NRGBA8)
+			if err := pm.FillPath(oneimage.SolidBrush(color.NRGBA{255, 255, 255, 255}), p.Translate(float64(-b.Min.X), float64(-b.Min.Y))); err != nil {
+				continue
+			}
 		}
-		for i := range acc {
-			c := float64(pm.Pix8[i*4+3]) / 255
-			switch {
-			case first && !filled:
-				acc[i] = c
-			case s.op == 2:
-				acc[i] *= 1 - c
-			case s.op == 3:
-				acc[i] *= c
-			case s.op == 0:
-				acc[i] = acc[i] + c - 2*acc[i]*c
-			default:
-				acc[i] = 1 - (1-acc[i])*(1-c)
+		b = b.Sub(area.Min)
+		if b.Empty() {
+			b = image.Rectangle{}
+		}
+		switch {
+		case first && !filled:
+			support = b
+		case s.op == 3:
+			// Intersecting clears what lies outside this path.
+			for y := support.Min.Y; y < support.Max.Y; y++ {
+				for x := support.Min.X; x < support.Max.X; x++ {
+					if !image.Pt(x, y).In(b) {
+						acc[y*w+x] = 0
+					}
+				}
+			}
+			support = support.Intersect(b)
+		case s.op != 2:
+			support = support.Union(b)
+		}
+		for y := b.Min.Y; y < b.Max.Y; y++ {
+			row := acc[y*w+b.Min.X : y*w+b.Max.X]
+			alpha := pm.Pix8[(y-b.Min.Y)*pm.Stride:]
+			for x := range row {
+				c := float64(alpha[x*4+3]) / 255
+				switch {
+				case first && !filled:
+					row[x] = c
+				case s.op == 2:
+					row[x] *= 1 - c
+				case s.op == 3:
+					row[x] *= c
+				case s.op == 0:
+					row[x] = row[x] + c - 2*row[x]*c
+				default:
+					row[x] = 1 - (1-row[x])*(1-c)
+				}
 			}
 		}
 		first = false
@@ -123,7 +195,7 @@ func vectorRaster(data []byte, area image.Rectangle, docW, docH int) (*image.Gra
 	for i, v := range acc {
 		g.Pix[i] = uint8(max(0, min(255, int(v*255+0.5))))
 	}
-	return g, true
+	return g
 }
 
 // vectorBounds is the bounding box of the mask's anchors, in document pixels.

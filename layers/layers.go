@@ -904,6 +904,11 @@ func NewLayerMaskFromImage(img image.Image, x, y int) (*LayerMask, error) {
 	w, h := pm.Rect.Dx(), pm.Rect.Dy()
 	g := oneimage.NewPixmap(image.Rect(0, 0, w, h), oneimage.Gray8)
 	for y := 0; y < h; y++ {
+		if pm.Format == oneimage.Gray8 {
+			// A gray pixel is its own red channel.
+			copy(g.Pix8[y*g.Stride:y*g.Stride+w], pm.Pix8[y*pm.Stride:])
+			continue
+		}
 		for x := 0; x < w; x++ {
 			g.Pix8[y*g.Stride+x] = color.NRGBAModel.Convert(pm.At(pm.Rect.Min.X+x, pm.Rect.Min.Y+y)).(color.NRGBA).R
 		}

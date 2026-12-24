@@ -195,8 +195,10 @@ type parsed struct {
 	resources  []Resource
 	resTail    []byte
 	layers     []rawLayer
-	alphaFirst bool // negative layer count: the first extra channel is transparency
-	layerInfo  bool // the document has a layer info section
+	alphaFirst bool  // negative layer count: the first extra channel is transparency
+	size       int   // the bytes of the file
+	pixels     int64 // the pixels of the layers and masks, against MaxTotalPixels
+	layerInfo  bool  // the document has a layer info section
 	infoBlock  string
 	globalMask []byte
 	docBlocks  []Block
@@ -213,7 +215,7 @@ func parseContainer(d []byte, lim Limits, ilim oneimage.Limits, wantLayers bool)
 	if string(r.take(4)) != "8BPS" {
 		return nil, fmtErr("not a Photoshop document: the signature is not 8BPS")
 	}
-	p := &parsed{}
+	p := &parsed{size: len(d)}
 	version := r.u16()
 	if r.err == nil && version != 1 && version != 2 {
 		return nil, fmtErr("version %d is neither 1 (PSD) nor 2 (PSB)", version)
@@ -363,9 +365,11 @@ func (p *parsed) parseLayerSection(lm *reader, lim Limits, ilim oneimage.Limits,
 	}
 	p.layers = make([]rawLayer, 0, min(cnt, 1024))
 	var totalPix int64
+	var zipBytes int64
 	type chlen struct {
-		id  int
-		len int64
+		id    int
+		len   int64
+		bytes int64 // what the channel decodes to
 	}
 	var lens [][]chlen
 	var decoded int64
@@ -376,7 +380,7 @@ func (p *parsed) parseLayerSection(lm *reader, lim Limits, ilim oneimage.Limits,
 		cls := make([]chlen, 0, min(nch, 64))
 		for c := 0; c < nch && ir.err == nil; c++ {
 			id := int(int16(ir.u16()))
-			cls = append(cls, chlen{id, ir.length(large)})
+			cls = append(cls, chlen{id, ir.length(large), 0})
 		}
 		if string(ir.take(4)) != "8BIM" && ir.err == nil {
 			return fmtErr("a layer record lacks the 8BIM blend signature")
@@ -428,7 +432,7 @@ func (p *parsed) parseLayerSection(lm *reader, lim Limits, ilim oneimage.Limits,
 		if len(l.maskData) >= 18 {
 			mh, mok = parseMaskHeader(l.maskData)
 		}
-		for _, ch := range l.chans {
+		for c, ch := range l.chans {
 			cw, chh := l.w(), l.h()
 			if ch.id == -2 && mok {
 				cw, chh = mh.rect.Dx(), mh.rect.Dy()
@@ -441,10 +445,17 @@ func (p *parsed) parseLayerSection(lm *reader, lim Limits, ilim oneimage.Limits,
 			if err := ilim.CheckFrame(Name, cw, chh); err != nil {
 				return err
 			}
+			if ch.id == -2 || ch.id == -3 {
+				totalPix += int64(cw) * int64(chh)
+				if totalPix > ilim.MaxTotalPixels {
+					return limitErr("total layer pixels", totalPix, ilim.MaxTotalPixels)
+				}
+			}
 			n := int64(rowBytes(cw, p.hdr.depth)) * int64(chh)
 			if n > lim.MaxChannelBytes {
 				return limitErr("channel bytes", n, lim.MaxChannelBytes)
 			}
+			cls[c].bytes = n
 			decoded += n
 			if decoded > lim.MaxDecodedChannelBytes {
 				return limitErr("decoded channel bytes", decoded, lim.MaxDecodedChannelBytes)
@@ -459,9 +470,18 @@ func (p *parsed) parseLayerSection(lm *reader, lim Limits, ilim oneimage.Limits,
 			if cl.len > int64(ir.left()) {
 				return fmtErr("channel data runs past the layer info")
 			}
-			p.layers[i].chans[c].data = ir.take(cl.len)
+			data := ir.take(cl.len)
+			p.layers[i].chans[c].data = data
+			if len(data) >= 2 && data[0] == 0 && (data[1] == 2 || data[1] == 3) {
+				zipBytes += cl.bytes
+			}
 		}
 	}
+	// Deflate can expand a thousandfold, so a small file may ask for any amount.
+	if zipBytes > lim.MaxZIPLayerBytes && zipBytes/100 >= int64(p.size) {
+		return limitErr("ZIP layer bytes", zipBytes, max(lim.MaxZIPLayerBytes, 100*int64(p.size)))
+	}
+	p.pixels = totalPix
 	return nil
 }
 

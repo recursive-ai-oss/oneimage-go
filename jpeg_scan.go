@@ -325,6 +325,16 @@ func (d *jpegDec) countScan(total, blocksPerMCU int64, single bool) error {
 		own += int64(d.comps[i].pbw) * int64(d.comps[i].pbh)
 	}
 	d.scanned += total * blocksPerMCU
+	// The strips of a TIFF share the free blocks: what one goes over beyond
+	// its own passes counts against all of them.
+	if d.excessPool != nil {
+		if over := d.scanned - int64(d.lim.MaxJPEGScanPasses)*own; over > d.excess {
+			if d.excessPool.Add(over-d.excess) > jpegFreeScanBlocks {
+				return &LimitError{Format: jpegName, Limit: "scan passes", Max: int64(d.lim.MaxJPEGScanPasses)}
+			}
+			d.excess = over
+		}
+	}
 	if limit := int64(d.lim.MaxJPEGScanPasses); d.scanned > limit*own && d.scanned > jpegFreeScanBlocks {
 		return &LimitError{Format: jpegName, Limit: "scan passes", Value: (d.scanned + own - 1) / own, Max: limit}
 	}

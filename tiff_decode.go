@@ -505,6 +505,35 @@ func (p *tiffPage) precheck(jobs []tiffJob) error {
 		if ratio > 0 && float64(rawLen) > ratio*float64(len(span))+1<<16 {
 			return &LimitError{Format: tiffName, Limit: "expansion ratio", Max: int64(ratio)}
 		}
+		if err := p.countStripBytes(len(span)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// tiffFreeStripBytes is what one call may read from strips and tiles whatever
+// the file's size.
+const tiffFreeStripBytes = 64 << 20
+
+// countStripBytes counts one strip or tile to be decoded. Strips may name the
+// same bytes, and each is read in full, so that a small file could have
+// gigabytes read; a sound file holds each strip once. It is off when
+// MaxExpansionRatio is.
+func (p *tiffPage) countStripBytes(n int) error {
+	if p.lim.MaxExpansionRatio >= noRatioCap {
+		return nil
+	}
+	// An uncompressed strip costs what it puts out.
+	if p.Compression == TIFFCompressionNone {
+		return nil
+	}
+	if p.Compression == TIFFCompressionJPEG {
+		n += len(p.jtables)
+	}
+	p.f.stripBytes += int64(n)
+	if m := max(tiffFreeStripBytes, 4*int64(len(p.f.data))); p.f.stripBytes > m {
+		return &LimitError{Format: tiffName, Limit: "strip bytes", Value: p.f.stripBytes, Max: m}
 	}
 	return nil
 }

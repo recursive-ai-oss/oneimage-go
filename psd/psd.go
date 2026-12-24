@@ -160,6 +160,19 @@ type Limits struct {
 	// MaxEffectsPerLayer is the most layer effects read from one layer
 	// (default 32). Further effects are kept in the file but not drawn.
 	MaxEffectsPerLayer int
+	// MaxPaintPasses bounds what decoding a file without a merged image may
+	// paint while flattening its layers (default 1000). Each visible layer
+	// counts its area on the canvas (a fill or adjustment layer the whole
+	// canvas, a group the union of its members), and that area again for each
+	// of its effects. The sum may not exceed this many canvases, or 1<<29
+	// pixels if that is more. [Parse] and the renders of a document are not
+	// bounded by it.
+	MaxPaintPasses int
+	// MaxZIPLayerBytes is what the ZIP-compressed channels of all layers and
+	// masks may decode to whatever the file's size (default 1 GiB). A file
+	// past it is refused when they also decode to more than 100 times the
+	// size of the file.
+	MaxZIPLayerBytes int64
 }
 
 // UnrestrictedLimits returns limits that are all off (negative), for files you
@@ -167,14 +180,16 @@ type Limits struct {
 func UnrestrictedLimits() Limits {
 	return Limits{MaxLayers: -1, MaxNesting: -1, MaxBlobBytes: -1, MaxTotalBlobBytes: -1,
 		MaxChannelBytes: -1, MaxDecodedChannelBytes: -1, MaxDescriptorDepth: -1,
-		MaxDescriptorItems: -1, MaxEffectsPerLayer: -1}
+		MaxDescriptorItems: -1, MaxEffectsPerLayer: -1,
+		MaxPaintPasses: -1, MaxZIPLayerBytes: -1}
 }
 
 // DefaultLimits returns the limits a zero [Limits] stands for.
 func DefaultLimits() Limits {
 	return Limits{MaxLayers: 20000, MaxNesting: 64, MaxBlobBytes: 64 << 20, MaxTotalBlobBytes: 256 << 20,
 		MaxChannelBytes: 1 << 30, MaxDecodedChannelBytes: 16 << 30, MaxDescriptorDepth: 32,
-		MaxDescriptorItems: 65536, MaxEffectsPerLayer: 32}
+		MaxDescriptorItems: 65536, MaxEffectsPerLayer: 32,
+		MaxPaintPasses: 1000, MaxZIPLayerBytes: 1 << 30}
 }
 
 // Resolved returns l with defaults filled in and negative fields turned into
@@ -204,6 +219,8 @@ func (l Limits) Resolved() Limits {
 	ri(&l.MaxDescriptorDepth, d.MaxDescriptorDepth)
 	ri(&l.MaxDescriptorItems, d.MaxDescriptorItems)
 	ri(&l.MaxEffectsPerLayer, d.MaxEffectsPerLayer)
+	ri(&l.MaxPaintPasses, d.MaxPaintPasses)
+	rl(&l.MaxZIPLayerBytes, d.MaxZIPLayerBytes)
 	return l
 }
 

@@ -24,6 +24,11 @@ type Limits struct {
 	MaxRetainedBytes int64
 	// MaxInstances bounds symbol instances drawn in a stream (default 1<<25).
 	MaxInstances int64
+	// MaxPlacedPixels bounds the pixels of the symbols and patterns drawn
+	// into regions, one over another as they may be (default 1<<32). The
+	// symbols a segment takes over from dictionaries count against
+	// MaxInstances.
+	MaxPlacedPixels int64
 	// MaxDecodedPixels bounds the pixels allocated and decoded in total
 	// (default 1<<29).
 	MaxDecodedPixels int64
@@ -68,6 +73,9 @@ func (l Limits) withDefaults() Limits {
 	}
 	if l.MaxInstances <= 0 {
 		l.MaxInstances = 1 << 25
+	}
+	if l.MaxPlacedPixels <= 0 {
+		l.MaxPlacedPixels = 1 << 32
 	}
 	if l.MaxDecodedPixels <= 0 {
 		l.MaxDecodedPixels = 1 << 29

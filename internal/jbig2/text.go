@@ -149,9 +149,8 @@ func (bd *budget) decodeText(p *textParams, td *textDecoder) (*bitmap, error) {
 			if n >= p.numInstances {
 				return nil, formatErr("text region has more symbol instances than declared")
 			}
-			bd.instances++
-			if bd.instances > bd.lim.MaxInstances {
-				return nil, limitErr("too many symbol instances")
+			if err := bd.count(1); err != nil {
+				return nil, err
 			}
 			if curS > 1<<40 || curS < -(1<<40) || stripT > 1<<40 || stripT < -(1<<40) {
 				return nil, formatErr("symbol instance coordinate out of range")
@@ -216,6 +215,9 @@ func (bd *budget) decodeText(p *textParams, td *textDecoder) (*bitmap, error) {
 				y -= h - 1
 			}
 			if x > -int64(1<<31) && x < 1<<31 && y > -int64(1<<31) && y < 1<<31 {
+				if err := bd.place(1, int64(ib.w)*int64(ib.h)); err != nil {
+					return nil, err
+				}
 				combine(reg, ib, int(x), int(y), p.combOp)
 			}
 			if !p.transposed && (p.refCorner == cornerTopLeft || p.refCorner == cornerBottomLeft) {

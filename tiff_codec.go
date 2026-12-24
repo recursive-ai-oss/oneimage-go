@@ -44,13 +44,16 @@ func (w *tiffWork) rawBuf(n int) []byte {
 // the chunk span holds.
 func (w *tiffWork) decompress(p *tiffPage, span []byte, rawLen, fullLen, cw, rows, nsc, rowBytes int) ([]byte, error) {
 	data := span
+	if p.Compression == TIFFCompressionNone && len(data) > rawLen {
+		data = data[:rawLen]
+	}
 	if p.fillOrder == 2 {
 		// FillOrder 2: the bits of every byte are stored in reverse (TIFF 6.0 section 8).
-		if cap(w.tmp) < len(span) {
-			w.tmp = make([]byte, len(span))
+		if cap(w.tmp) < len(data) {
+			w.tmp = make([]byte, len(data))
 		}
-		t := w.tmp[:len(span)]
-		for i, b := range span {
+		t := w.tmp[:len(data)]
+		for i, b := range data {
 			t[i] = tiffBitRev[b]
 		}
 		data = t
@@ -242,6 +245,7 @@ func (w *tiffWork) jpegChunk(p *tiffPage, data []byte, rawLen, cw, rows, nsc, ro
 	d := newJPEGDec(stream, p.lim, 1, nil)
 	d.tiffRGB = p.Photometric != 6
 	d.tiffMode = true
+	d.excessPool = &p.f.jpegExcess
 	pm, err := d.decode()
 	if err != nil {
 		return nil, err
